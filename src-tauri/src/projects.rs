@@ -1,0 +1,399 @@
+﻿//! Workspaces, domains, tags, projects, activity, dashboard and search. All logic takes `&Connection`.
+use crate::scan::Candidate;
+use crate::util::*;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+type R<T> = Result<T, String>;
+fn e<T: ToString>(x: T) -> String { x.to_string() }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Workspace { pub id: String, pub name: String, pub color: String, pub project_count: i64 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Domain { pub id: String, pub workspace_id: String, pub name: String }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String, pub name: String, pub description: String, pub status: String, pub priority: String,
+    pub project_type: String, pub tech_stack: String, pub workspace_id: Option<String>, pub domain_id: Option<String>,
+    pub tags: Vec<String>, pub start_date: Option<String>, pub target_date: Option<String>,
+    pub primary_path: Option<String>, pub github_url: Option<String>, pub live_url: Option<String>,
+    pub created_at: i64, pub updated_at: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInput {
+    pub name: String, pub description: String, pub status: String, pub priority: String,
+    pub project_type: String, pub tech_stack: String, pub workspace_id: Option<String>, pub domain_id: Option<String>,
+    pub tags: Vec<String>, pub start_date: Option<String>, pub target_date: Option<String>,
+    pub path: Option<String>, pub github_url: Option<String>, pub live_url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectEvent { pub id: i64, pub project_id: String, pub event_type: String, pub message: String, pub created_at: i64 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardStats {
+    pub total: i64, pub active: i64, pub paused: i64, pub completed: i64,
+    pub open_tasks: i64, pub blocked_tasks: i64, pub overdue_tasks: i64,
+    pub recently_updated: Vec<Project>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit { pub kind: String, pub id: String, pub project_id: String, pub title: String, pub subtitle: String }
+
+pub fn event(conn: &Connection, project_id: &str, kind: &str, message: &str) -> rusqlite::Result<()> {
+    conn.execute("INSERT INTO project_events(project_id,event_type,message,created_at) VALUES(?1,?2,?3,?4)",
+        params![project_id, kind, message, now()])?;
+    Ok(())
+}
+
+// ---------- workspaces / domains ----------
+pub fn list_workspaces(conn: &Connection) -> R<Vec<Workspace>> {
+    let mut s = conn.prepare("SELECT w.id,w.name,w.color,(SELECT COUNT(*) FROM projects p WHERE p.workspace_id=w.id) FROM workspaces w ORDER BY w.sort_order,w.name").map_err(e)?;
+    let rows = s.query_map([], |r| Ok(Workspace { id: r.get(0)?, name: r.get(1)?, color: r.get(2)?, project_count: r.get(3)? })).map_err(e)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(e)
+}
+
+fn clean_name(field: &str, v: &str) -> R<String> {
+    let v = v.trim();
+    if v.is_empty() { return Err(format!("{field} is required")); }
+    if v.chars().count() > 80 { return Err(format!("{field} must be 80 characters or fewer")); }
+    Ok(v.to_string())
+}
+
+pub fn create_workspace(conn: &Connection, name: &str) -> R<Workspace> {
+    let name = clean_name("Workspace name", name)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let order: i64 = conn.query_row("SELECT COALESCE(MAX(sort_order),0)+1 FROM workspaces", [], |r| r.get(0)).map_err(e)?;
+    conn.execute("INSERT INTO workspaces(id,name,sort_order,created_at) VALUES(?1,?2,?3,?4)", params![id, name, order, now()])
+        .map_err(|x| if x.to_string().contains("UNIQUE") { "A workspace with that name already exists".into() } else { e(x) })?;
+    Ok(Workspace { id, name, color: "#7569e8".into(), project_count: 0 })
+}
+
+pub fn rename_workspace(conn: &Connection, id: &str, name: &str) -> R<()> {
+    let name = clean_name("Workspace name", name)?;
+    let n = conn.execute("UPDATE workspaces SET name=?1 WHERE id=?2", params![name, id])
+        .map_err(|x| if x.to_string().contains("UNIQUE") { "A workspace with that name already exists".into() } else { e(x) })?;
+    if n == 0 { Err("Workspace not found".into()) } else { Ok(()) }
+}
+
+/// Only empty workspaces can be deleted; projects are never orphaned or removed implicitly.
+pub fn delete_workspace(conn: &Connection, id: &str) -> R<()> {
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM projects WHERE workspace_id=?1", [id], |r| r.get(0)).map_err(e)?;
+    if n > 0 { return Err("Move or archive this workspace's projects before deleting it".into()); }
+    conn.execute("DELETE FROM workspaces WHERE id=?1", [id]).map_err(e)?;
+    Ok(())
+}
+
+pub fn list_domains(conn: &Connection) -> R<Vec<Domain>> {
+    let mut s = conn.prepare("SELECT id,workspace_id,name FROM domains ORDER BY name").map_err(e)?;
+    let rows = s.query_map([], |r| Ok(Domain { id: r.get(0)?, workspace_id: r.get(1)?, name: r.get(2)? })).map_err(e)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(e)
+}
+
+pub fn create_domain(conn: &Connection, workspace_id: &str, name: &str) -> R<Domain> {
+    let name = clean_name("Domain name", name)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    conn.execute("INSERT INTO domains(id,workspace_id,name) VALUES(?1,?2,?3)", params![id, workspace_id, name])
+        .map_err(|x| if x.to_string().contains("UNIQUE") { "That domain already exists in this workspace".into() } else { e(x) })?;
+    Ok(Domain { id, workspace_id: workspace_id.into(), name })
+}
+
+// ---------- projects ----------
+const SELECT: &str = "SELECT p.id,p.name,p.description,p.status,p.priority,p.project_type,p.tech_stack,p.workspace_id,p.domain_id,
+  p.start_date,p.target_date,
+  (SELECT path FROM project_locations WHERE project_id=p.id AND is_primary=1 LIMIT 1),
+  (SELECT url FROM project_links WHERE project_id=p.id AND kind='github' LIMIT 1),
+  (SELECT url FROM project_links WHERE project_id=p.id AND kind='live' LIMIT 1),
+  p.created_at,p.updated_at FROM projects p";
+
+fn read_project(conn: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
+    let id: String = r.get(0)?;
+    let mut s = conn.prepare_cached("SELECT t.name FROM tags t JOIN project_tags pt ON pt.tag_id=t.id WHERE pt.project_id=?1 ORDER BY t.name")?;
+    let tags = s.query_map([&id], |x| x.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Project {
+        id, name: r.get(1)?, description: r.get(2)?, status: r.get(3)?, priority: r.get(4)?, project_type: r.get(5)?,
+        tech_stack: r.get(6)?, workspace_id: r.get(7)?, domain_id: r.get(8)?, tags,
+        start_date: r.get(9)?, target_date: r.get(10)?, primary_path: r.get(11)?, github_url: r.get(12)?, live_url: r.get(13)?,
+        created_at: r.get(14)?, updated_at: r.get(15)?,
+    })
+}
+
+pub fn list_projects(conn: &Connection) -> R<Vec<Project>> {
+    let mut s = conn.prepare(&format!("{SELECT} ORDER BY p.updated_at DESC, p.name")).map_err(e)?;
+    let rows = s.query_map([], |r| read_project(conn, r)).map_err(e)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(e)
+}
+
+pub fn get_project(conn: &Connection, id: &str) -> R<Project> {
+    conn.query_row(&format!("{SELECT} WHERE p.id=?1"), [id], |r| read_project(conn, r)).optional().map_err(e)?.ok_or_else(|| "Project not found".into())
+}
+
+fn validate(i: &ProjectInput) -> R<String> {
+    let name = clean_name("Project name", &i.name)?;
+    if i.description.chars().count() > 4000 { return Err("Description is too long (max 4000 characters)".into()); }
+    one_of("status", &i.status, STATUSES)?;
+    one_of("priority", &i.priority, PRIORITIES)?;
+    one_of("project type", &i.project_type, PROJECT_TYPES)?;
+    valid_date("Start date", &i.start_date)?;
+    valid_date("Target date", &i.target_date)?;
+    if let (Some(a), Some(b)) = (i.start_date.as_deref().filter(|s| !s.is_empty()), i.target_date.as_deref().filter(|s| !s.is_empty())) {
+        if b < a { return Err("Target date cannot be before the start date".into()); }
+    }
+    valid_url("GitHub URL", &i.github_url)?;
+    valid_url("Live URL", &i.live_url)?;
+    if i.tags.len() > 20 { return Err("At most 20 tags per project".into()); }
+    Ok(name)
+}
+
+fn apply_relations(conn: &Connection, id: &str, i: &ProjectInput) -> R<()> {
+    if let Some(ws) = i.workspace_id.as_deref().filter(|s| !s.is_empty()) {
+        let ok: i64 = conn.query_row("SELECT COUNT(*) FROM workspaces WHERE id=?1", [ws], |r| r.get(0)).map_err(e)?;
+        if ok == 0 { return Err("Workspace not found".into()); }
+    }
+    if let Some(d) = i.domain_id.as_deref().filter(|s| !s.is_empty()) {
+        let ok: i64 = conn.query_row("SELECT COUNT(*) FROM domains WHERE id=?1 AND workspace_id IS ?2", params![d, i.workspace_id], |r| r.get(0)).map_err(e)?;
+        if ok == 0 { return Err("Domain does not belong to the selected workspace".into()); }
+    }
+    if let Some(path) = i.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        let n = normalize_path(path);
+        let owner: Option<String> = conn.query_row("SELECT project_id FROM project_locations WHERE normalized_path=?1", [&n], |r| r.get(0)).optional().map_err(e)?;
+        if owner.as_deref().is_some_and(|o| o != id) { return Err("This folder is already assigned to another project".into()); }
+        conn.execute("DELETE FROM project_locations WHERE project_id=?1", [id]).map_err(e)?;
+        conn.execute("INSERT INTO project_locations(project_id,path,normalized_path,is_primary) VALUES(?1,?2,?3,1)", params![id, path, n]).map_err(e)?;
+    } else {
+        conn.execute("DELETE FROM project_locations WHERE project_id=?1", [id]).map_err(e)?;
+    }
+    for (kind, url) in [("github", &i.github_url), ("live", &i.live_url)] {
+        conn.execute("DELETE FROM project_links WHERE project_id=?1 AND kind=?2", params![id, kind]).map_err(e)?;
+        if let Some(u) = url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+            conn.execute("INSERT INTO project_links(project_id,kind,url) VALUES(?1,?2,?3)", params![id, kind, u]).map_err(e)?;
+        }
+    }
+    conn.execute("DELETE FROM project_tags WHERE project_id=?1", [id]).map_err(e)?;
+    for t in i.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        if t.chars().count() > 40 { return Err("Tags must be 40 characters or fewer".into()); }
+        conn.execute("INSERT OR IGNORE INTO tags(name) VALUES(?1)", [t]).map_err(e)?;
+        conn.execute("INSERT OR IGNORE INTO project_tags(project_id,tag_id) SELECT ?1,id FROM tags WHERE name=?2", params![id, t]).map_err(e)?;
+    }
+    Ok(())
+}
+
+fn empty_to_none(v: &Option<String>) -> Option<&str> { v.as_deref().map(str::trim).filter(|s| !s.is_empty()) }
+
+pub fn create_project(conn: &Connection, i: &ProjectInput) -> R<Project> {
+    let name = validate(i)?;
+    let tx = conn.unchecked_transaction().map_err(e)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let t = now();
+    tx.execute("INSERT INTO projects(id,name,description,status,priority,project_type,tech_stack,workspace_id,domain_id,start_date,target_date,created_at,updated_at)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
+        params![id, name, i.description, i.status, i.priority, i.project_type, i.tech_stack.trim(),
+            empty_to_none(&i.workspace_id), empty_to_none(&i.domain_id), empty_to_none(&i.start_date), empty_to_none(&i.target_date), t]).map_err(e)?;
+    apply_relations(&tx, &id, i)?;
+    event(&tx, &id, "created", "Project created").map_err(e)?;
+    tx.commit().map_err(e)?;
+    get_project(conn, &id)
+}
+
+pub fn update_project(conn: &Connection, id: &str, i: &ProjectInput) -> R<Project> {
+    let name = validate(i)?;
+    let tx = conn.unchecked_transaction().map_err(e)?;
+    let n = tx.execute("UPDATE projects SET name=?1,description=?2,status=?3,priority=?4,project_type=?5,tech_stack=?6,workspace_id=?7,domain_id=?8,start_date=?9,target_date=?10,updated_at=?11 WHERE id=?12",
+        params![name, i.description, i.status, i.priority, i.project_type, i.tech_stack.trim(),
+            empty_to_none(&i.workspace_id), empty_to_none(&i.domain_id), empty_to_none(&i.start_date), empty_to_none(&i.target_date), now(), id]).map_err(e)?;
+    if n == 0 { return Err("Project not found".into()); }
+    apply_relations(&tx, id, i)?;
+    event(&tx, id, "updated", "Project details updated").map_err(e)?;
+    tx.commit().map_err(e)?;
+    get_project(conn, id)
+}
+
+pub fn add_discovered(conn: &Connection, c: &Candidate, workspace_id: Option<&str>) -> R<Project> {
+    let n = normalize_path(&c.path);
+    // Trust the filesystem, not the caller: re-validate that the path exists and is a directory.
+    if !std::path::Path::new(&c.path).is_dir() { return Err("Folder no longer exists".into()); }
+    let exists: Option<String> = conn.query_row("SELECT project_id FROM project_locations WHERE normalized_path=?1", [&n], |r| r.get(0)).optional().map_err(e)?;
+    if exists.is_some() { return Err("This folder is already tracked".into()); }
+    let input = ProjectInput {
+        name: c.name.clone(), description: format!("Discovered {} project", c.language), status: "active".into(),
+        priority: "medium".into(), project_type: "other".into(), tech_stack: c.language.clone(),
+        workspace_id: workspace_id.map(String::from).or(Some("ws-personal".into())), domain_id: None, tags: vec![],
+        start_date: None, target_date: None, path: Some(c.path.clone()),
+        github_url: c.git_remote.clone().filter(|r| r.starts_with("http") || r.starts_with("git@")), live_url: None,
+    };
+    let p = create_project(conn, &input)?;
+    conn.execute("DELETE FROM ignored_candidates WHERE normalized_path=?1", [&n]).map_err(e)?;
+    event(conn, &p.id, "discovered", "Project added from directory discovery").map_err(e)?;
+    Ok(p)
+}
+
+pub fn ignore_candidate(conn: &Connection, path: &str) -> R<()> {
+    conn.execute("INSERT OR REPLACE INTO ignored_candidates(normalized_path,path,ignored_at) VALUES(?1,?2,?3)", params![normalize_path(path), path, now()]).map_err(e)?;
+    Ok(())
+}
+
+pub fn unignore_candidate(conn: &Connection, path: &str) -> R<()> {
+    conn.execute("DELETE FROM ignored_candidates WHERE normalized_path=?1", [normalize_path(path)]).map_err(e)?;
+    Ok(())
+}
+
+pub fn project_events(conn: &Connection, project_id: &str) -> R<Vec<ProjectEvent>> {
+    let mut s = conn.prepare("SELECT id,project_id,event_type,message,created_at FROM project_events WHERE project_id=?1 ORDER BY id DESC LIMIT 100").map_err(e)?;
+    let rows = s.query_map([project_id], |r| Ok(ProjectEvent { id: r.get(0)?, project_id: r.get(1)?, event_type: r.get(2)?, message: r.get(3)?, created_at: r.get(4)? })).map_err(e)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(e)
+}
+
+pub fn dashboard(conn: &Connection, today: &str) -> R<DashboardStats> {
+    let count = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> R<i64> { conn.query_row(sql, p, |r| r.get(0)).map_err(e) };
+    let by = |s: &str| count("SELECT COUNT(*) FROM projects WHERE status=?1", &[&s]);
+    let recently_updated = list_projects(conn)?.into_iter().take(5).collect();
+    Ok(DashboardStats {
+        total: count("SELECT COUNT(*) FROM projects", &[])?, active: by("active")?, paused: by("paused")?, completed: by("completed")?,
+        open_tasks: count("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled')", &[])?,
+        blocked_tasks: count("SELECT COUNT(*) FROM tasks WHERE status='blocked'", &[])?,
+        overdue_tasks: count("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled') AND due_date IS NOT NULL AND due_date<?1", &[&today])?,
+        recently_updated,
+    })
+}
+
+pub fn search(conn: &Connection, q: &str) -> R<Vec<SearchHit>> {
+    let q = q.trim();
+    if q.is_empty() { return Ok(vec![]); }
+    let like = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let mut out = Vec::new();
+    let mut s = conn.prepare("SELECT DISTINCT p.id,p.name,p.status FROM projects p LEFT JOIN project_tags pt ON pt.project_id=p.id LEFT JOIN tags t ON t.id=pt.tag_id
+        LEFT JOIN project_locations l ON l.project_id=p.id
+        WHERE p.name LIKE ?1 ESCAPE '\\' OR p.description LIKE ?1 ESCAPE '\\' OR p.tech_stack LIKE ?1 ESCAPE '\\' OR t.name LIKE ?1 ESCAPE '\\' OR l.path LIKE ?1 ESCAPE '\\' LIMIT 25").map_err(e)?;
+    for r in s.query_map([&like], |r| Ok(SearchHit { kind: "project".into(), id: r.get(0)?, project_id: r.get(0)?, title: r.get(1)?, subtitle: r.get::<_, String>(2)? })).map_err(e)? {
+        out.push(r.map_err(e)?);
+    }
+    let mut s = conn.prepare("SELECT t.id,t.project_id,t.title,p.name FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.title LIKE ?1 ESCAPE '\\' OR t.description LIKE ?1 ESCAPE '\\' LIMIT 25").map_err(e)?;
+    for r in s.query_map([&like], |r| Ok(SearchHit { kind: "task".into(), id: r.get(0)?, project_id: r.get(1)?, title: r.get(2)?, subtitle: r.get(3)? })).map_err(e)? {
+        out.push(r.map_err(e)?);
+    }
+    Ok(out)
+}
+
+pub fn get_setting(conn: &Connection, key: &str) -> R<Option<String>> {
+    conn.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional().map_err(e)
+}
+
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
+    const ALLOWED: &[&str] = &["scan.exclude", "ui.theme", "ui.workspace"];
+    if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
+    if value.len() > 2000 { return Err("Setting value too long".into()); }
+    conn.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).map_err(e)?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn tests_input(name: &str) -> ProjectInput {
+    ProjectInput { name: name.into(), description: "".into(), status: "active".into(), priority: "medium".into(), project_type: "web".into(),
+        tech_stack: "".into(), workspace_id: Some("ws-personal".into()), domain_id: None, tags: vec![], start_date: None, target_date: None,
+        path: None, github_url: None, live_url: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::memory;
+
+    use super::tests_input as input;
+
+    #[test]
+    fn create_update_roundtrip_with_tags_and_links() {
+        let c = memory();
+        let mut i = input("Alpha");
+        i.tags = vec!["rust".into(), "Rust".into(), "cli".into()]; // case-insensitive dedupe
+        i.github_url = Some("https://github.com/a/alpha".into());
+        i.path = Some("D:/dev/alpha".into());
+        let p = create_project(&c, &i).unwrap();
+        assert_eq!(p.tags, vec!["cli", "rust"]);
+        assert_eq!(p.github_url.as_deref(), Some("https://github.com/a/alpha"));
+        i.name = "Alpha 2".into(); i.status = "paused".into(); i.tags = vec![];
+        let u = update_project(&c, &p.id, &i).unwrap();
+        assert_eq!((u.name.as_str(), u.status.as_str(), u.tags.len()), ("Alpha 2", "paused", 0));
+        assert_eq!(project_events(&c, &p.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn validation_rejects_bad_input() {
+        let c = memory();
+        assert!(create_project(&c, &input("  ")).is_err());
+        let mut i = input("X"); i.status = "nope".into();
+        assert!(create_project(&c, &i).is_err());
+        let mut i = input("X"); i.start_date = Some("2026-05-02".into()); i.target_date = Some("2026-05-01".into());
+        assert!(create_project(&c, &i).unwrap_err().contains("before"));
+        let mut i = input("X"); i.live_url = Some("javascript:alert(1)".into());
+        assert!(create_project(&c, &i).is_err());
+        let mut i = input("X"); i.workspace_id = Some("missing".into());
+        assert!(create_project(&c, &i).is_err());
+        assert_eq!(list_projects(&c).unwrap().len(), 0); // failed creates roll back fully
+    }
+
+    #[test]
+    fn folder_cannot_be_shared_between_projects() {
+        let c = memory();
+        let mut a = input("A"); a.path = Some("D:/dev/x".into());
+        create_project(&c, &a).unwrap();
+        let mut b = input("B"); b.path = Some("d:\\dev\\x\\".into());
+        assert!(create_project(&c, &b).unwrap_err().contains("already assigned"));
+        assert_eq!(list_projects(&c).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn workspaces_and_domains() {
+        let c = memory();
+        let w = create_workspace(&c, "Business").unwrap();
+        assert!(create_workspace(&c, "business").is_err());
+        let d = create_domain(&c, &w.id, "Client work").unwrap();
+        let mut i = input("Biz"); i.workspace_id = Some(w.id.clone()); i.domain_id = Some(d.id.clone());
+        let p = create_project(&c, &i).unwrap();
+        assert!(delete_workspace(&c, &w.id).is_err()); // non-empty
+        let mut bad = input("Wrong"); bad.domain_id = Some(d.id); // domain from another workspace
+        assert!(create_project(&c, &bad).is_err());
+        let _ = p;
+        rename_workspace(&c, &w.id, "Biz").unwrap();
+    }
+
+    #[test]
+    fn search_finds_projects_tasks_and_escapes_wildcards() {
+        let c = memory();
+        let mut i = input("Needle app"); i.tags = vec!["haystack".into()];
+        let p = create_project(&c, &i).unwrap();
+        create_project(&c, &input("Other")).unwrap();
+        crate::tasks::create_task(&c, &crate::tasks::TaskInput::new(&p.id, "Fix 100% bug")).unwrap();
+        assert_eq!(search(&c, "needle").unwrap().len(), 1);
+        assert_eq!(search(&c, "haystack").unwrap().len(), 1);
+        assert_eq!(search(&c, "100%").unwrap().len(), 1);
+        assert_eq!(search(&c, "%").unwrap().len(), 1); // only literal %, not "match all"
+    }
+
+    #[test]
+    fn dashboard_counts() {
+        let c = memory();
+        let p = create_project(&c, &input("A")).unwrap();
+        let mut t = crate::tasks::TaskInput::new(&p.id, "late"); t.due_date = Some("2020-01-01".into());
+        crate::tasks::create_task(&c, &t).unwrap();
+        let d = dashboard(&c, "2026-01-01").unwrap();
+        assert_eq!((d.total, d.active, d.open_tasks, d.overdue_tasks), (1, 1, 1, 1));
+    }
+
+    #[test]
+    fn settings_whitelist() {
+        let c = memory();
+        assert!(set_setting(&c, "evil", "x").is_err());
+        set_setting(&c, "ui.theme", "dark").unwrap();
+        assert_eq!(get_setting(&c, "ui.theme").unwrap().as_deref(), Some("dark"));
+    }
+}
