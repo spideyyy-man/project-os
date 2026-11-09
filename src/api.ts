@@ -1,14 +1,52 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { Candidate, DashboardStats, Project, ProjectEvent, ProjectInput } from "./types";
+import type {
+  Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanRoot,
+  SearchHit, Task, TaskInput, TaskStatus, Workspace,
+} from "./types";
 
 export const desktopAvailable = isTauri();
+
+/** Backend errors arrive as plain strings; surface them without a "Error:" wrapper. */
+export function errorMessage(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : "Unexpected error";
+}
+
+const call = <T,>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
+
 export const api = {
-  listProjects: () => invoke<Project[]>("list_projects"),
-  createProject: (input: ProjectInput) => invoke<Project>("create_project", { input }),
-  updateProject: (projectId: string, input: ProjectInput) => invoke<Project>("update_project", { projectId, input }),
-  scanProjects: (root: string) => invoke<Candidate[]>("scan_projects", { root }),
-  addDiscoveredProject: (candidate: Candidate) => invoke<Project>("add_discovered_project", { candidate }),
-  ignoreCandidate: (path: string) => invoke<void>("ignore_candidate", { path }),
-  dashboardStats: () => invoke<DashboardStats>("dashboard_stats"),
-  projectEvents: (projectId: string) => invoke<ProjectEvent[]>("project_events", { projectId }),
+  listWorkspaces: () => call<Workspace[]>("list_workspaces"),
+  createWorkspace: (name: string) => call<Workspace>("create_workspace", { name }),
+  renameWorkspace: (id: string, name: string) => call<void>("rename_workspace", { id, name }),
+  deleteWorkspace: (id: string) => call<void>("delete_workspace", { id }),
+  listDomains: () => call<Domain[]>("list_domains"),
+  createDomain: (workspaceId: string, name: string) => call<Domain>("create_domain", { workspaceId, name }),
+
+  listProjects: () => call<Project[]>("list_projects"),
+  createProject: (input: ProjectInput) => call<Project>("create_project", { input }),
+  updateProject: (projectId: string, input: ProjectInput) => call<Project>("update_project", { projectId, input }),
+  projectEvents: (projectId: string) => call<ProjectEvent[]>("project_events", { projectId }),
+  dashboardStats: (today: string) => call<DashboardStats>("dashboard_stats", { today }),
+  search: (query: string) => call<SearchHit[]>("search", { query }),
+  getSetting: (key: string) => call<string | null>("get_setting", { key }),
+  setSetting: (key: string, value: string) => call<void>("set_setting", { key, value }),
+
+  addScanRoot: (path: string) => call<ScanRoot>("add_scan_root", { path }),
+  listScanRoots: () => call<ScanRoot[]>("list_scan_roots"),
+  removeScanRoot: (id: number) => call<void>("remove_scan_root", { id }),
+  scanHistory: () => call<ScanHistory[]>("scan_history"),
+  scanProjects: (rootId: number) => call<Candidate[]>("scan_projects", { rootId }),
+  addDiscoveredProject: (candidate: Candidate, workspaceId: string | null) => call<Project>("add_discovered_project", { candidate, workspaceId }),
+  ignoreCandidate: (path: string) => call<void>("ignore_candidate", { path }),
+  unignoreCandidate: (path: string) => call<void>("unignore_candidate", { path }),
+
+  listPhases: (projectId: string) => call<Phase[]>("list_phases", { projectId }),
+  addPhase: (projectId: string, name: string, weight?: number) => call<Phase>("add_phase", { projectId, name, weight }),
+  deletePhase: (phaseId: string) => call<void>("delete_phase", { phaseId }),
+  suggestRoadmap: (projectType: string) => call<string[]>("suggest_roadmap", { projectType }),
+  applyRoadmap: (projectId: string, names: string[]) => call<Phase[]>("apply_roadmap", { projectId, names }),
+  listTasks: (projectId: string) => call<Task[]>("list_tasks", { projectId }),
+  createTask: (input: TaskInput) => call<Task>("create_task", { input }),
+  updateTask: (taskId: string, input: TaskInput) => call<Task>("update_task", { taskId, input }),
+  setTaskStatus: (taskId: string, status: TaskStatus) => call<Task>("set_task_status", { taskId, status }),
+  projectProgress: (projectId: string) => call<Progress>("project_progress", { projectId }),
 };
