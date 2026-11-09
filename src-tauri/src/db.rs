@@ -1,0 +1,139 @@
+﻿//! SQLite open + versioned migrations (PRAGMA user_version).
+use rusqlite::Connection;
+
+/// Migration v1 is the original scaffold schema, kept verbatim so existing databases upgrade in place.
+const V1: &str = "
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active', priority TEXT NOT NULL DEFAULT 'medium',
+  start_date TEXT, target_date TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_locations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  path TEXT NOT NULL, normalized_path TEXT NOT NULL UNIQUE, is_primary INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS project_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, url TEXT NOT NULL, UNIQUE(project_id, kind)
+);
+CREATE TABLE IF NOT EXISTS project_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL, message TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ignored_candidates (
+  normalized_path TEXT PRIMARY KEY, path TEXT NOT NULL, ignored_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_projects_updated ON projects(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_events_project ON project_events(project_id, created_at DESC);
+";
+
+/// v2: workspaces, domains, tags, project type/stack, phases, tasks, approved scan roots, scan history, settings.
+const V2: &str = "
+CREATE TABLE workspaces (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, color TEXT NOT NULL DEFAULT '#7569e8',
+  sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE TABLE domains (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, UNIQUE(workspace_id, name)
+);
+ALTER TABLE projects ADD COLUMN workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL;
+ALTER TABLE projects ADD COLUMN domain_id TEXT REFERENCES domains(id) ON DELETE SET NULL;
+ALTER TABLE projects ADD COLUMN project_type TEXT NOT NULL DEFAULT 'other';
+ALTER TABLE projects ADD COLUMN tech_stack TEXT NOT NULL DEFAULT '';
+CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE);
+CREATE TABLE project_tags (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE, PRIMARY KEY(project_id, tag_id)
+);
+CREATE TABLE phases (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, weight REAL NOT NULL DEFAULT 1.0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE tasks (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  phase_id TEXT REFERENCES phases(id) ON DELETE SET NULL,
+  parent_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'backlog', priority TEXT NOT NULL DEFAULT 'medium',
+  due_date TEXT, estimate_minutes INTEGER,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, completed_at INTEGER
+);
+CREATE TABLE scan_roots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, normalized_path TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE scan_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, root_path TEXT NOT NULL, found INTEGER NOT NULL,
+  new_candidates INTEGER NOT NULL, scanned_at INTEGER NOT NULL
+);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE INDEX idx_projects_workspace ON projects(workspace_id);
+CREATE INDEX idx_tasks_project ON tasks(project_id, status);
+CREATE INDEX idx_tasks_parent ON tasks(parent_id);
+CREATE INDEX idx_phases_project ON phases(project_id, position);
+INSERT INTO workspaces(id,name,color,sort_order,created_at)
+  VALUES('ws-personal','Personal','#7569e8',0,CAST(strftime('%s','now') AS INTEGER));
+UPDATE projects SET workspace_id='ws-personal' WHERE workspace_id IS NULL;
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2];
+
+pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+    let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+        // Each migration is atomic: schema change and version bump commit together.
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.execute_batch(&format!("PRAGMA user_version={};", i + 1))?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
+    let mut conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    migrate(&mut conn)?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+pub fn memory() -> Connection {
+    let mut c = Connection::open_in_memory().unwrap();
+    migrate(&mut c).unwrap();
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_fresh_db_to_latest() {
+        let c = memory();
+        let v = c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap() as usize;
+        assert_eq!(v, MIGRATIONS.len());
+        let ws: i64 = c.query_row("SELECT COUNT(*) FROM workspaces", [], |r| r.get(0)).unwrap();
+        assert_eq!(ws, 1);
+    }
+
+    #[test]
+    fn upgrades_legacy_v1_db_preserving_projects() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch(V1).unwrap();
+        c.execute_batch("PRAGMA user_version=1;").unwrap();
+        c.execute("INSERT INTO projects(id,name,created_at,updated_at) VALUES('p1','Old',1,1)", []).unwrap();
+        migrate(&mut c).unwrap();
+        let ws: String = c.query_row("SELECT workspace_id FROM projects WHERE id='p1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(ws, "ws-personal");
+    }
+
+    #[test]
+    fn migrate_is_idempotent() {
+        let mut c = memory();
+        migrate(&mut c).unwrap();
+    }
+}

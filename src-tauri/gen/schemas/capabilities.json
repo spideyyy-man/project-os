@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Project OS app window. Backend operations are exposed through explicit Tauri commands.","local":true,"windows":["main"],"permissions":["core:default"]}}
