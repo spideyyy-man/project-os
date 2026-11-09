@@ -222,6 +222,10 @@ pub fn add_discovered(conn: &Connection, c: &Candidate, workspace_id: Option<&st
     let n = normalize_path(&c.path);
     // Trust the filesystem, not the caller: re-validate that the path exists and is a directory.
     if !std::path::Path::new(&c.path).is_dir() { return Err("Folder no longer exists".into()); }
+    let mut roots = conn.prepare("SELECT normalized_path FROM scan_roots").map_err(e)?;
+    let inside = roots.query_map([], |r| r.get::<_, String>(0)).map_err(e)?
+        .filter_map(Result::ok).any(|r| n == r || n.starts_with(&format!("{r}\\")));
+    if !inside { return Err("Folder is not inside an approved scan location".into()); }
     let exists: Option<String> = conn.query_row("SELECT project_id FROM project_locations WHERE normalized_path=?1", [&n], |r| r.get(0)).optional().map_err(e)?;
     if exists.is_some() { return Err("This folder is already tracked".into()); }
     let input = ProjectInput {
@@ -387,6 +391,24 @@ mod tests {
         crate::tasks::create_task(&c, &t).unwrap();
         let d = dashboard(&c, "2026-01-01").unwrap();
         assert_eq!((d.total, d.active, d.open_tasks, d.overdue_tasks), (1, 1, 1, 1));
+    }
+
+    #[test]
+    fn discovered_project_must_be_inside_approved_root() {
+        let c = memory();
+        let root = std::env::temp_dir().join(format!("projos-add-{}", uuid::Uuid::new_v4()));
+        let proj = root.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join("go.mod"), "").unwrap();
+        let cand = |p: &std::path::Path| Candidate { path: p.to_string_lossy().to_string(), name: "proj".into(), markers: vec![], language: "Go".into(),
+            git_remote: None, last_modified: None, already_tracked: false, ignored: false, possible_match: None };
+        assert!(add_discovered(&c, &cand(&proj), None).unwrap_err().contains("approved"));
+        let r = crate::scan::add_root(&c, root.to_str().unwrap()).unwrap();
+        let found = crate::scan::scan_root(&c, r.id).unwrap();
+        let p = add_discovered(&c, &found[0], None).unwrap();
+        assert_eq!(p.workspace_id.as_deref(), Some("ws-personal"));
+        assert!(add_discovered(&c, &found[0], None).unwrap_err().contains("already tracked"));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
