@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanRoot,
-  SearchHit, Task, TaskInput, TaskStatus, Workspace,
+  SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory,
 } from "./types";
 
 export const desktopAvailable = isTauri();
@@ -49,4 +49,19 @@ export const api = {
   updateTask: (taskId: string, input: TaskInput) => call<Task>("update_task", { taskId, input }),
   setTaskStatus: (taskId: string, status: TaskStatus) => call<Task>("set_task_status", { taskId, status }),
   projectProgress: (projectId: string) => call<Progress>("project_progress", { projectId }),
+  listAllTasks: () => call<Task[]>("list_all_tasks"),
+  taskHistory: (taskId: string) => call<TaskHistory[]>("task_history", { taskId }),
+  setDependencies: (taskId: string, dependsOn: string[]) => call<Task>("set_dependencies", { taskId, dependsOn }),
+  updatePhase: (phaseId: string, name: string, weight: number) => call<void>("update_phase", { phaseId, name, weight }),
+  movePhase: (phaseId: string, delta: number) => call<Phase[]>("move_phase", { phaseId, delta }),
+
+  listMilestones: (projectId: string | null) => call<Milestone[]>("list_milestones", { projectId }),
+  addMilestone: (projectId: string, title: string, dueDate: string | null, phaseId: string | null) => call<Milestone>("add_milestone", { projectId, title, dueDate, phaseId }),
+  setMilestoneDone: (id: string, done: boolean) => call<void>("set_milestone_done", { id, done }),
+  deleteMilestone: (id: string) => call<void>("delete_milestone", { id }),
+  addWorkSession: (input: WorkSessionInput) => call<WorkSession>("add_work_session", { input }),
+  listWorkSessions: (projectId: string | null) => call<WorkSession[]>("list_work_sessions", { projectId }),
+  deleteWorkSession: (id: number) => call<void>("delete_work_session", { id }),
+  timeSummary: (projectId: string | null, since: string) => call<TimeSummary>("time_summary", { projectId, since }),
+  recommend: (today: string, availableMinutes: number | null) => call<Recommendation[]>("recommend", { today, availableMinutes }),
 };

@@ -1,31 +1,42 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ExternalLink, Folder, Github, ListChecks, Plus, Sparkles, X } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, Check, ExternalLink, Flag, Folder, Github, ListChecks, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { Phase, Priority, Progress, Project, ProjectEvent, Task, TaskStatus } from "../types";
-import { TASK_STATUSES, emptyTaskInput, formatDate, formatPercent, validateTask } from "../lib";
+import type { Milestone, Phase, Priority, Progress, Project, ProjectEvent, Task, TaskStatus, TimeSummary, WorkSession } from "../types";
+import { TASK_STATUSES, emptyTaskInput, formatDate, formatMinutes, formatPercent, todayISO, validateTask, weekStart } from "../lib";
+import { Board } from "./Board";
+import { CalendarView } from "./CalendarView";
+import { TaskModal } from "./TaskModal";
 
-type Tab = "overview" | "tasks" | "activity";
-interface Props { project: Project; workspaceName: string; onBack: () => void; onEdit: () => void; onChanged: () => void; onError: (s: string) => void }
+export type DetailTab = "overview" | "roadmap" | "tasks" | "time" | "activity";
+const TABS: { id: DetailTab; label: string }[] = [
+  { id: "overview", label: "Overview" }, { id: "roadmap", label: "Roadmap" }, { id: "tasks", label: "Tasks" },
+  { id: "time", label: "Time" }, { id: "activity", label: "Activity" },
+];
+
+interface Props {
+  project: Project; workspaceName: string; onBack: () => void; onEdit: () => void; onChanged: () => void; onError: (s: string) => void;
+  extraTabs?: { id: string; label: string; render: () => React.ReactNode }[];
+}
 
 const Field = ({ label, value }: { label: string; value: string | null }) => <div className="field"><small>{label}</small><strong>{value || "Not set"}</strong></div>;
 
-export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError }: Props) {
-  const [tab, setTab] = useState<Tab>("overview");
+export interface ProjectData { tasks: Task[]; phases: Phase[]; milestones: Milestone[]; progress: Progress | null }
+
+export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [] }: Props) {
+  const [tab, setTab] = useState<string>("overview");
   const [events, setEvents] = useState<ProjectEvent[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [phases, setPhases] = useState<Phase[]>([]);
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [suggestion, setSuggestion] = useState<string[] | null>(null);
+  const [data, setData] = useState<ProjectData>({ tasks: [], phases: [], milestones: [], progress: null });
 
   const load = useCallback(async () => {
     try {
-      const [ev, t, ph, pr] = await Promise.all([api.projectEvents(p.id), api.listTasks(p.id), api.listPhases(p.id), api.projectProgress(p.id)]);
-      setEvents(ev); setTasks(t); setPhases(ph); setProgress(pr);
+      const [ev, tasks, phases, pr, milestones] = await Promise.all([api.projectEvents(p.id), api.listTasks(p.id), api.listPhases(p.id), api.projectProgress(p.id), api.listMilestones(p.id)]);
+      setEvents(ev); setData({ tasks, phases, milestones, progress: pr });
     } catch (e) { onError(errorMessage(e)); }
   }, [p.id, onError]);
   useEffect(() => { void load(); }, [load]);
-
   const changed = async () => { await load(); onChanged(); };
+  const run = async (fn: () => Promise<unknown>) => { try { await fn(); await changed(); } catch (e) { onError(errorMessage(e)); } };
+  const progress = data.progress;
 
   return (
     <div className="page-wrap">
@@ -40,7 +51,7 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
         <span>{progress && progress.eligible > 0 ? `${progress.completed} of ${progress.eligible} tasks complete` : "Add tasks to calculate progress"}</span>
       </div>
       <div className="tabs" role="tablist">
-        {(["overview", "tasks", "activity"] as Tab[]).map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "tab active" : "tab"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
+        {[...TABS, ...extraTabs].map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "tab active" : "tab"} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
 
       {tab === "overview" && (
@@ -58,29 +69,100 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
           </div>
         </div>
       )}
-      {tab === "tasks" && <TasksTab project={p} tasks={tasks} phases={phases} progress={progress} suggestion={suggestion} setSuggestion={setSuggestion} onChanged={changed} onError={onError} />}
+      {tab === "roadmap" && <RoadmapTab project={p} data={data} run={run} onError={onError} />}
+      {tab === "tasks" && <TasksTab project={p} data={data} run={run} onChanged={changed} />}
+      {tab === "time" && <TimeTab project={p} tasks={data.tasks} onError={onError} />}
       {tab === "activity" && (
         <div className="panel"><div className="panel-heading"><div><h3>Activity timeline</h3><p>Recorded project changes (manual and system)</p></div><Activity size={17} /></div>
           {events.length ? events.map(e => <div className="event-row" key={e.id}><i /><div><strong>{e.message}</strong><small>{e.eventType} · {formatDate(e.createdAt)}</small></div></div>) : <div className="panel-empty">Project events will appear here.</div>}
         </div>
       )}
+      {extraTabs.find(t => t.id === tab)?.render()}
     </div>
   );
 }
 
-interface TasksProps {
-  project: Project; tasks: Task[]; phases: Phase[]; progress: Progress | null; suggestion: string[] | null;
-  setSuggestion: (v: string[] | null) => void; onChanged: () => Promise<void>; onError: (s: string) => void;
+type Run = (fn: () => Promise<unknown>) => Promise<void>;
+
+function RoadmapTab({ project, data, run, onError }: { project: Project; data: ProjectData; run: Run; onError: (s: string) => void }) {
+  const [suggestion, setSuggestion] = useState<string[] | null>(null);
+  const [phaseName, setPhaseName] = useState("");
+  const [ms, setMs] = useState({ title: "", due: "", phase: "" });
+  const today = todayISO();
+  const pp = (id: string) => data.progress?.phases.find(x => x.phaseId === id);
+
+  return (
+    <div>
+      {data.phases.length === 0 && (
+        <div className="stage-note"><Sparkles size={16} /><div>
+          <strong>Roadmap phases (optional)</strong>
+          <p>Suggestions depend on the project type. Nothing is created until you approve.</p>
+          {suggestion ? <>
+            <div className="suggest-list">{suggestion.map(n => <span key={n} className="tag">{n} <button aria-label={`Remove ${n}`} onClick={() => setSuggestion(suggestion.filter(x => x !== n))}><X size={11} /></button></span>)}</div>
+            <div className="btn-row">
+              <button className="primary-btn tiny" disabled={!suggestion.length} onClick={() => run(async () => { await api.applyRoadmap(project.id, suggestion); setSuggestion(null); })}>Approve {suggestion.length} phases</button>
+              <button className="secondary-btn tiny" onClick={() => setSuggestion(null)}>Dismiss</button>
+            </div></>
+            : <button className="secondary-btn tiny" onClick={() => api.suggestRoadmap(project.projectType).then(setSuggestion).catch(e => onError(errorMessage(e)))}>Suggest a {project.projectType} roadmap</button>}
+        </div></div>
+      )}
+      <div className="panel">
+        <div className="panel-heading"><div><h3>Phases</h3><p>Order and weight drive project progress (equal weights by default)</p></div></div>
+        {data.phases.map((ph, i) => (
+          <div className="attn-row" key={ph.id}>
+            <span><strong className="phase-name">{ph.name}</strong><small>{pp(ph.id)?.eligible ? `${formatPercent(pp(ph.id)!.percent)} · ${pp(ph.id)!.completed}/${pp(ph.id)!.eligible}` : "no tasks"}</small></span>
+            <span className="row-actions">
+              <label className="weight">weight <input type="number" min={0.1} max={100} step={0.5} defaultValue={ph.weight} aria-label={`Weight of ${ph.name}`}
+                onBlur={e => { const w = Number(e.target.value); if (w !== ph.weight) void run(() => api.updatePhase(ph.id, ph.name, w)); }} /></label>
+              <button className="icon-btn" disabled={i === 0} aria-label={`Move ${ph.name} up`} onClick={() => run(() => api.movePhase(ph.id, -1))}><ArrowUp size={14} /></button>
+              <button className="icon-btn" disabled={i === data.phases.length - 1} aria-label={`Move ${ph.name} down`} onClick={() => run(() => api.movePhase(ph.id, 1))}><ArrowDown size={14} /></button>
+              <button className="icon-btn" aria-label={`Remove phase ${ph.name}`} title="Removes the phase; its tasks are kept" onClick={() => { if (window.confirm(`Remove phase “${ph.name}”? Its tasks are kept.`)) void run(() => api.deletePhase(ph.id)); }}><Trash2 size={14} /></button>
+            </span>
+          </div>))}
+        <form className="task-add" onSubmit={e => { e.preventDefault(); if (phaseName.trim()) void run(() => api.addPhase(project.id, phaseName)).then(() => setPhaseName("")); }}>
+          <input value={phaseName} onChange={e => setPhaseName(e.target.value)} placeholder="Add a phase…" aria-label="New phase name" />
+          <button className="secondary-btn small" type="submit"><Plus size={15} /> Add phase</button>
+        </form>
+      </div>
+      <div className="panel" style={{ marginTop: 12 }}>
+        <div className="panel-heading"><div><h3>Milestones</h3><p>Completion is confirmed by you, never inferred</p></div><Flag size={17} /></div>
+        {data.milestones.length === 0 && <div className="panel-empty">No milestones yet.</div>}
+        {data.milestones.map(m => {
+          const linked = data.tasks.filter(t => t.milestoneId === m.id && t.status !== "cancelled");
+          const done = linked.filter(t => t.status === "completed").length;
+          const overdue = !m.completedAt && m.dueDate && m.dueDate < today;
+          return (
+            <div className="attn-row" key={m.id}>
+              <span><strong className={m.completedAt ? "phase-name done" : "phase-name"}>{m.title}</strong>
+                <small>{m.dueDate ? `due ${m.dueDate}` : "no date"}{overdue ? " · overdue" : ""} · {linked.length ? `${done}/${linked.length} linked tasks done` : "no linked tasks"}</small></span>
+              <span className="row-actions">
+                <button className="secondary-btn tiny" onClick={() => run(() => api.setMilestoneDone(m.id, !m.completedAt))}>{m.completedAt ? "Reopen" : <><Check size={13} /> Confirm complete</>}</button>
+                <button className="icon-btn" aria-label={`Delete milestone ${m.title}`} onClick={() => { if (window.confirm(`Delete milestone “${m.title}”? Linked tasks are kept.`)) void run(() => api.deleteMilestone(m.id)); }}><Trash2 size={14} /></button>
+              </span>
+            </div>);
+        })}
+        <form className="task-add" onSubmit={e => { e.preventDefault(); if (ms.title.trim()) void run(() => api.addMilestone(project.id, ms.title, ms.due || null, ms.phase || null)).then(() => setMs({ title: "", due: "", phase: "" })); }}>
+          <input value={ms.title} onChange={e => setMs({ ...ms, title: e.target.value })} placeholder="Add a milestone…" aria-label="New milestone title" />
+          <select value={ms.phase} onChange={e => setMs({ ...ms, phase: e.target.value })} aria-label="Milestone phase"><option value="">No phase</option>{data.phases.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <input type="date" value={ms.due} onChange={e => setMs({ ...ms, due: e.target.value })} aria-label="Milestone due date" />
+          <button className="secondary-btn small" type="submit"><Plus size={15} /> Add</button>
+        </form>
+      </div>
+    </div>
+  );
 }
 
-function TasksTab({ project, tasks, phases, progress, suggestion, setSuggestion, onChanged, onError }: TasksProps) {
+function TasksTab({ project, data, run, onChanged }: { project: Project; data: ProjectData; run: Run; onChanged: () => Promise<void> }) {
+  const [view, setView] = useState<"list" | "board" | "calendar">("list");
   const [title, setTitle] = useState("");
-  const [phaseId, setPhaseId] = useState<string>("");
+  const [phaseId, setPhaseId] = useState("");
   const [priority, setPriority] = useState<Priority>("medium");
   const [due, setDue] = useState("");
   const [error, setError] = useState("");
-  const [phaseName, setPhaseName] = useState("");
-  const run = async (fn: () => Promise<unknown>) => { try { await fn(); await onChanged(); } catch (e) { onError(errorMessage(e)); } };
+  const [editing, setEditing] = useState<Task | null>(null);
+  const { tasks, phases } = data;
+  const byId = new Map(tasks.map(t => [t.id, t]));
+  const unmet = (t: Task) => t.dependsOn.map(d => byId.get(d)).filter(d => d && d.status !== "completed" && d.status !== "cancelled") as Task[];
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -91,39 +173,31 @@ function TasksTab({ project, tasks, phases, progress, suggestion, setSuggestion,
     await run(() => api.createTask(input));
     setTitle(""); setDue("");
   }
-  const phaseProgress = (id: string | null) => progress?.phases.find(x => x.phaseId === id);
+  const setStatus = (t: Task, s: TaskStatus) => run(() => api.setTaskStatus(t.id, s));
   const groups: { id: string | null; name: string }[] = [...phases.map(p => ({ id: p.id, name: p.name })), { id: null, name: "Unphased" }];
-  const children = (id: string) => tasks.filter(t => t.parentId === id);
 
-  const TaskRow = ({ t, sub }: { t: Task; sub?: boolean }) => (
-    <div className={`task-row${sub ? " sub" : ""}${t.status === "completed" || t.status === "cancelled" ? " done" : ""}`}>
-      <input type="checkbox" aria-label={`Mark "${t.title}" complete`} checked={t.status === "completed"} onChange={e => run(() => api.setTaskStatus(t.id, e.target.checked ? "completed" : "in_progress"))} />
-      <div className="task-main"><strong>{t.title}</strong>{t.dueDate && <small>Due {t.dueDate}</small>}</div>
-      <span className={`prio ${t.priority}`}>{t.priority}</span>
-      <select aria-label={`Status of ${t.title}`} value={t.status} onChange={e => run(() => api.setTaskStatus(t.id, e.target.value as TaskStatus))}>
-        {TASK_STATUSES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-      </select>
-    </div>
-  );
+  const TaskRow = ({ t, sub }: { t: Task; sub?: boolean }) => {
+    const waiting = unmet(t);
+    return (
+      <div className={`task-row${sub ? " sub" : ""}${t.status === "completed" || t.status === "cancelled" ? " done" : ""}`}>
+        <input type="checkbox" aria-label={`Mark "${t.title}" complete`} checked={t.status === "completed"} onChange={e => setStatus(t, e.target.checked ? "completed" : "in_progress")} />
+        <div className="task-main">
+          <button className="link-btn" onClick={() => setEditing(t)}>{t.title}</button>
+          <small>{[t.dueDate && `Due ${t.dueDate}`, t.assignee && `@${t.assignee}`, waiting.length > 0 && `waiting on ${waiting.map(w => w.title).join(", ")}`, t.blocker && `blocker: ${t.blocker}`].filter(Boolean).join(" · ")}</small>
+        </div>
+        <span className={`prio ${t.priority}`}>{t.priority}</span>
+        <select aria-label={`Status of ${t.title}`} value={t.status} onChange={e => setStatus(t, e.target.value as TaskStatus)}>
+          {TASK_STATUSES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>
+      </div>
+    );
+  };
 
   return (
     <div>
-      {phases.length === 0 && (
-        <div className="stage-note">
-          <Sparkles size={16} />
-          <div>
-            <strong>Roadmap phases (optional)</strong>
-            <p>Phases are suggestions you approve. Nothing is created until you confirm.</p>
-            {suggestion ? <>
-              <div className="suggest-list">{suggestion.map(n => <span key={n} className="tag">{n} <button aria-label={`Remove ${n}`} onClick={() => setSuggestion(suggestion.filter(x => x !== n))}><X size={11} /></button></span>)}</div>
-              <div className="empty-actions" style={{ justifyContent: "flex-start", marginTop: 10 }}>
-                <button className="primary-btn tiny" disabled={!suggestion.length} onClick={() => run(async () => { await api.applyRoadmap(project.id, suggestion); setSuggestion(null); })}>Approve {suggestion.length} phases</button>
-                <button className="secondary-btn tiny" onClick={() => setSuggestion(null)}>Dismiss</button>
-              </div></>
-              : <button className="secondary-btn tiny" style={{ marginTop: 8 }} onClick={() => api.suggestRoadmap(project.projectType).then(setSuggestion).catch(e => onError(errorMessage(e)))}>Suggest a {project.projectType} roadmap</button>}
-          </div>
-        </div>
-      )}
+      <div className="view-switch" role="group" aria-label="Task view">
+        {(["list", "board", "calendar"] as const).map(v => <button key={v} className={view === v ? "active" : ""} aria-pressed={view === v} onClick={() => setView(v)}>{v[0].toUpperCase() + v.slice(1)}</button>)}
+      </div>
       <form className="task-add" onSubmit={add}>
         <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Add a task…" aria-label="New task title" aria-invalid={!!error} />
         <select value={phaseId} onChange={e => setPhaseId(e.target.value)} aria-label="Phase"><option value="">No phase</option>{phases.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
@@ -133,23 +207,63 @@ function TasksTab({ project, tasks, phases, progress, suggestion, setSuggestion,
       </form>
       {error && <span className="field-error" role="alert">{error}</span>}
       {tasks.length === 0 && <div className="empty-state compact"><ListChecks size={24} /><h3>No tasks yet</h3><p>Add the first task to start tracking real progress.</p></div>}
-      {tasks.length > 0 && groups.map(g => {
+      {tasks.length > 0 && view === "board" && <Board tasks={tasks} onOpen={setEditing} onMove={setStatus} />}
+      {tasks.length > 0 && view === "calendar" && <CalendarView items={[
+        ...tasks.filter(t => t.dueDate).map(t => ({ id: t.id, day: t.dueDate!, label: t.title, kind: t.status === "completed" ? "done" : "task", onClick: () => setEditing(t) })),
+        ...data.milestones.filter(m => m.dueDate).map(m => ({ id: m.id, day: m.dueDate!, label: `◆ ${m.title}`, kind: "milestone" })),
+      ]} />}
+      {tasks.length > 0 && view === "list" && groups.map(g => {
         const gt = tasks.filter(t => t.phaseId === g.id && !t.parentId);
         if (!gt.length && g.id === null) return null;
-        const pp = phaseProgress(g.id);
+        const pp = data.progress?.phases.find(x => x.phaseId === g.id);
         return (
           <div className="panel phase-panel" key={g.id ?? "none"}>
-            <div className="panel-heading"><div><h3>{g.name}</h3><p>{pp && pp.eligible ? `${pp.completed}/${pp.eligible} complete · ${formatPercent(pp.percent)}` : "No eligible tasks"}</p></div>
-              {g.id && <button className="text-btn" onClick={() => run(() => api.deletePhase(g.id!))} title="Removes the phase; its tasks are kept">Remove phase</button>}</div>
+            <div className="panel-heading"><div><h3>{g.name}</h3><p>{pp && pp.eligible ? `${pp.completed}/${pp.eligible} complete · ${formatPercent(pp.percent)}` : "No eligible tasks"}</p></div></div>
             {gt.length === 0 && <div className="panel-empty">No tasks in this phase.</div>}
-            {gt.map(t => <div key={t.id}><TaskRow t={t} />{children(t.id).map(c => <TaskRow key={c.id} t={c} sub />)}</div>)}
+            {gt.map(t => <div key={t.id}><TaskRow t={t} />{tasks.filter(c => c.parentId === t.id).map(c => <TaskRow key={c.id} t={c} sub />)}</div>)}
           </div>
         );
       })}
-      <form className="task-add phase-add" onSubmit={e => { e.preventDefault(); if (phaseName.trim()) void run(() => api.addPhase(project.id, phaseName)).then(() => setPhaseName("")); }}>
-        <input value={phaseName} onChange={e => setPhaseName(e.target.value)} placeholder="Add a phase…" aria-label="New phase name" />
-        <button className="secondary-btn small" type="submit"><Plus size={15} /> Add phase</button>
+      {editing && <TaskModal task={editing} tasks={tasks} phases={phases} milestones={data.milestones} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void onChanged(); }} />}
+    </div>
+  );
+}
+
+function TimeTab({ project, tasks, onError }: { project: Project; tasks: Task[]; onError: (s: string) => void }) {
+  const [sessions, setSessions] = useState<WorkSession[]>([]);
+  const [week, setWeek] = useState<TimeSummary | null>(null);
+  const [form, setForm] = useState({ kind: "actual" as "planned" | "actual", day: todayISO(), minutes: "60", taskId: "", note: "" });
+  const load = useCallback(() => Promise.all([api.listWorkSessions(project.id), api.timeSummary(project.id, weekStart(todayISO()))])
+    .then(([s, w]) => { setSessions(s); setWeek(w); }).catch(e => onError(errorMessage(e))), [project.id, onError]);
+  useEffect(() => { void load(); }, [load]);
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try { await api.addWorkSession({ projectId: project.id, taskId: form.taskId || null, kind: form.kind, day: form.day, minutes: Number(form.minutes), note: form.note }); setForm({ ...form, note: "" }); await load(); }
+    catch (err) { onError(errorMessage(err)); }
+  };
+  const taskTitle = (id: string | null) => tasks.find(t => t.id === id)?.title;
+  return (
+    <div>
+      <div className="stats-grid two">
+        <div className="stat-card"><span>Planned this week</span><strong>{week ? formatMinutes(week.plannedMinutes) : "—"}</strong><small>From planned sessions you entered</small></div>
+        <div className="stat-card"><span>Actual this week</span><strong>{week ? formatMinutes(week.actualMinutes) : "—"}</strong><small>Manually recorded; no time is inferred</small></div>
+      </div>
+      <form className="task-add" onSubmit={add}>
+        <select value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value as "planned" | "actual" })} aria-label="Session kind"><option value="actual">Actual</option><option value="planned">Planned</option></select>
+        <input type="date" value={form.day} onChange={e => setForm({ ...form, day: e.target.value })} aria-label="Day" />
+        <input type="number" min={1} max={1440} value={form.minutes} onChange={e => setForm({ ...form, minutes: e.target.value })} aria-label="Minutes" style={{ maxWidth: 90 }} />
+        <select value={form.taskId} onChange={e => setForm({ ...form, taskId: e.target.value })} aria-label="Task"><option value="">Whole project</option>{tasks.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
+        <input value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} placeholder="Note (optional)" aria-label="Note" />
+        <button className="primary-btn small" type="submit"><Plus size={15} /> Record</button>
       </form>
+      <div className="panel">
+        {sessions.length === 0 && <div className="panel-empty">No work sessions recorded.</div>}
+        {sessions.map(s => (
+          <div className="attn-row" key={s.id}>
+            <span><span className={`tag k-${s.kind}`}>{s.kind}</span> {s.day} · {formatMinutes(s.minutes)}{taskTitle(s.taskId) ? ` · ${taskTitle(s.taskId)}` : ""}{s.note ? ` · ${s.note}` : ""} <small>({s.source})</small></span>
+            <button className="icon-btn" aria-label="Delete session" onClick={() => api.deleteWorkSession(s.id).then(load).catch(e => onError(errorMessage(e)))}><Trash2 size={14} /></button>
+          </div>))}
+      </div>
     </div>
   );
 }

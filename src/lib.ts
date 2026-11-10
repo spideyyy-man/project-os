@@ -1,4 +1,4 @@
-import type { Project, ProjectInput, TaskInput, TaskStatus } from "./types";
+import type { Project, ProjectInput, Task, TaskInput, TaskStatus } from "./types";
 
 export const PROJECT_TYPES = ["web", "desktop", "mobile", "api", "ai", "research", "automation", "business", "learning", "experiment", "other"] as const;
 export const TASK_STATUSES: { value: TaskStatus; label: string }[] = [
@@ -24,8 +24,34 @@ export const toInput = (p: Project): ProjectInput => ({
 });
 
 export const emptyTaskInput = (projectId: string, phaseId: string | null = null): TaskInput => ({
-  projectId, phaseId, parentId: null, title: "", description: "", status: "backlog", priority: "medium", dueDate: null, estimateMinutes: null,
+  projectId, phaseId, parentId: null, milestoneId: null, title: "", description: "", status: "backlog", priority: "medium", dueDate: null,
+  estimateMinutes: null, actualMinutes: null, assignee: null, blocker: "",
 });
+
+export const toTaskInput = (t: Task): TaskInput => ({
+  projectId: t.projectId, phaseId: t.phaseId, parentId: t.parentId, milestoneId: t.milestoneId, title: t.title, description: t.description,
+  status: t.status, priority: t.priority, dueDate: t.dueDate, estimateMinutes: t.estimateMinutes, actualMinutes: t.actualMinutes,
+  assignee: t.assignee, blocker: t.blocker,
+});
+
+export const statusLabel = (s: string) => TASK_STATUSES.find(x => x.value === s)?.label ?? s;
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** Monday of the week containing `day` (YYYY-MM-DD). */
+export function weekStart(day: string): string {
+  const d = new Date(`${day}T00:00:00`);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return iso(d);
+}
+
+export const formatMinutes = (m: number) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`);
+
+/** Calendar grid: 6 weeks starting on the Monday on/before the 1st of the month (month is 0-based). */
+export function monthGrid(year: number, month: number): string[] {
+  const first = new Date(year, month, 1);
+  const start = new Date(year, month, 1 - ((first.getDay() + 6) % 7));
+  return Array.from({ length: 42 }, (_, i) => iso(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)));
+}
 
 export const parseTags = (raw: string) =>
   [...new Set(raw.split(",").map(t => t.trim()).filter(Boolean))];
@@ -48,5 +74,6 @@ export function validateTask(i: TaskInput): Record<string, string> {
   const errors: Record<string, string> = {};
   if (!i.title.trim()) errors.title = "Task title is required";
   if (i.estimateMinutes !== null && (!Number.isInteger(i.estimateMinutes) || i.estimateMinutes < 0)) errors.estimate = "Use whole minutes";
+  if (i.actualMinutes !== null && (!Number.isInteger(i.actualMinutes) || i.actualMinutes < 0)) errors.actual = "Use whole minutes";
   return errors;
 }

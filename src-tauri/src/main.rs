@@ -1,6 +1,7 @@
 ﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod db;
+mod planning;
 mod projects;
 mod scan;
 mod tasks;
@@ -11,7 +12,8 @@ use rusqlite::Connection;
 use scan::{Candidate, ScanHistory, ScanRoot};
 use std::sync::Mutex;
 use tauri::{Manager, State};
-use tasks::{Phase, Progress, Task, TaskInput};
+use planning::{Milestone, Recommendation, TimeSummary, WorkSession, WorkSessionInput};
+use tasks::{Phase, Progress, Task, TaskHistory, TaskInput};
 
 struct Db(Mutex<Connection>);
 
@@ -58,6 +60,21 @@ fn with<T>(db: &State<Db>, f: impl FnOnce(&Connection) -> R<T>) -> R<T> {
 #[tauri::command] fn update_task(task_id: String, input: TaskInput, db: State<Db>) -> R<Task> { with(&db, |c| tasks::update_task(c, &task_id, &input)) }
 #[tauri::command] fn set_task_status(task_id: String, status: String, db: State<Db>) -> R<Task> { with(&db, |c| tasks::set_task_status(c, &task_id, &status)) }
 #[tauri::command] fn project_progress(project_id: String, db: State<Db>) -> R<Progress> { with(&db, |c| tasks::project_progress(c, &project_id)) }
+#[tauri::command] fn list_all_tasks(db: State<Db>) -> R<Vec<Task>> { with(&db, tasks::list_all_tasks) }
+#[tauri::command] fn task_history(task_id: String, db: State<Db>) -> R<Vec<TaskHistory>> { with(&db, |c| tasks::task_history(c, &task_id)) }
+#[tauri::command] fn set_dependencies(task_id: String, depends_on: Vec<String>, db: State<Db>) -> R<Task> { with(&db, |c| tasks::set_dependencies(c, &task_id, &depends_on)) }
+#[tauri::command] fn update_phase(phase_id: String, name: String, weight: f64, db: State<Db>) -> R<()> { with(&db, |c| tasks::update_phase(c, &phase_id, &name, weight)) }
+#[tauri::command] fn move_phase(phase_id: String, delta: i64, db: State<Db>) -> R<Vec<Phase>> { with(&db, |c| tasks::move_phase(c, &phase_id, delta)) }
+
+#[tauri::command] fn list_milestones(project_id: Option<String>, db: State<Db>) -> R<Vec<Milestone>> { with(&db, |c| planning::list_milestones(c, project_id.as_deref())) }
+#[tauri::command] fn add_milestone(project_id: String, title: String, due_date: Option<String>, phase_id: Option<String>, db: State<Db>) -> R<Milestone> { with(&db, |c| planning::add_milestone(c, &project_id, &title, due_date, phase_id)) }
+#[tauri::command] fn set_milestone_done(id: String, done: bool, db: State<Db>) -> R<()> { with(&db, |c| planning::set_milestone_done(c, &id, done)) }
+#[tauri::command] fn delete_milestone(id: String, db: State<Db>) -> R<()> { with(&db, |c| planning::delete_milestone(c, &id)) }
+#[tauri::command] fn add_work_session(input: WorkSessionInput, db: State<Db>) -> R<WorkSession> { with(&db, |c| planning::add_work_session(c, &input)) }
+#[tauri::command] fn list_work_sessions(project_id: Option<String>, db: State<Db>) -> R<Vec<WorkSession>> { with(&db, |c| planning::list_work_sessions(c, project_id.as_deref())) }
+#[tauri::command] fn delete_work_session(id: i64, db: State<Db>) -> R<()> { with(&db, |c| planning::delete_work_session(c, id)) }
+#[tauri::command] fn time_summary(project_id: Option<String>, since: String, db: State<Db>) -> R<TimeSummary> { with(&db, |c| planning::time_summary(c, project_id.as_deref(), &since)) }
+#[tauri::command] fn recommend(today: String, available_minutes: Option<i64>, db: State<Db>) -> R<Vec<Recommendation>> { with(&db, |c| planning::recommend(c, &today, available_minutes, 5)) }
 
 fn main() {
     tauri::Builder::default()
@@ -74,7 +91,10 @@ fn main() {
             add_scan_root, list_scan_roots, remove_scan_root, scan_history, scan_projects, add_discovered_project,
             ignore_candidate, unignore_candidate,
             list_phases, add_phase, delete_phase, suggest_roadmap, apply_roadmap,
-            list_tasks, create_task, update_task, set_task_status, project_progress
+            list_tasks, create_task, update_task, set_task_status, project_progress,
+            list_all_tasks, task_history, set_dependencies, update_phase, move_phase,
+            list_milestones, add_milestone, set_milestone_done, delete_milestone,
+            add_work_session, list_work_sessions, delete_work_session, time_summary, recommend
         ])
         .run(tauri::generate_context!())
         .expect("error while running Project OS");
