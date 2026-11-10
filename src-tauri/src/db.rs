@@ -178,7 +178,44 @@ CREATE INDEX idx_decisions_project ON decisions(project_id, decided_on DESC);
 CREATE INDEX idx_debt_project ON tech_debt(project_id, status);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+/// v6 (Stage 5): time blocks, reminders, scheduled Claude jobs, executions, approvals, audit log.
+const V6: &str = "
+ALTER TABLE work_sessions ADD COLUMN start_time TEXT;
+CREATE TABLE reminders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, day TEXT NOT NULL, time TEXT, done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE TABLE scheduled_jobs (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL, name TEXT NOT NULL, prompt TEXT NOT NULL,
+  schedule TEXT NOT NULL CHECK(schedule IN ('manual','once','daily','weekly')), run_day TEXT, run_time TEXT, weekday INTEGER,
+  permission_mode TEXT NOT NULL DEFAULT 'plan' CHECK(permission_mode IN ('plan','acceptEdits')),
+  requires_approval INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','scheduled','paused')),
+  os_task TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE job_executions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES scheduled_jobs(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK(status IN ('pending_approval','executing','awaiting_approval','completed','failed','cancelled','rejected')),
+  trigger TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, pid INTEGER, started_at INTEGER, ended_at INTEGER,
+  exit_code INTEGER, output TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+);
+CREATE TABLE approval_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL CHECK(kind IN ('run_job','job_result')), execution_id INTEGER NOT NULL REFERENCES job_executions(id) ON DELETE CASCADE,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE, summary TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')), note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, decided_at INTEGER
+);
+CREATE TABLE audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_exec_job ON job_executions(job_id, id DESC);
+CREATE INDEX idx_approvals_status ON approval_requests(status);
+CREATE INDEX idx_reminders_day ON reminders(day);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
@@ -194,6 +231,7 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
 
 pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?; // the UI and background job runs share the file
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
     if current > 0 && current < MIGRATIONS.len() {
@@ -203,6 +241,15 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     }
     migrate(&mut conn)?;
     Ok(conn)
+}
+
+/// Consistent online copy of the database (`VACUUM INTO`) under `<dir>/backups/`. Restore = close the app and copy it back.
+pub fn backup(conn: &Connection, data_dir: &std::path::Path) -> Result<String, String> {
+    let dir = data_dir.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(format!("project-os-{}.sqlite", crate::util::now()));
+    conn.execute("VACUUM INTO ?1", [file.to_string_lossy()]).map_err(|e| e.to_string())?;
+    Ok(file.to_string_lossy().to_string())
 }
 
 #[cfg(test)]
