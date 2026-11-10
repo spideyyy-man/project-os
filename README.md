@@ -2,17 +2,15 @@
 
 A local-first project management workspace for tracking software projects, plans, milestones and Claude Code activity.
 
-## Stage 1
+## What it does
 
-- SQLite-backed project portfolio with versioned migrations
-- Workspaces, optional domains, tags, project types
-- Basic phases, tasks and transparent progress
-- Global search and persistent settings
-- Manual project creation and editing
-- Local directory discovery with human approval
-- Project paths and external links
-- Project activity history
-- Dashboard summary
+- Portfolio: workspaces, domains, tags, projects, approved-folder discovery
+- Planning: phases with weights, milestones, tasks, subtasks and dependencies; list, board and calendar views; explained next-task suggestions
+- Activity: read-only Git import, Claude Code session discovery and launch/resume, evidence with verified/inferred/unverified classification
+- Intelligence: knowledge with provenance and revisions, decision records, tech debt, composite health with reasons, insights, Markdown reports
+- Calendar and automation: time blocks with conflict detection, reminders, Claude prompts scheduled through Windows Task Scheduler, a permission policy, approvals and an audit log
+
+See `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md` and `progress.md`.
 
 ## Stack
 
@@ -50,8 +48,4 @@ No existing project folders are modified by Project OS.
 
 ## Roadmap
 
-1. Project foundation and discovery
-2. Phases, milestones, tasks and planning calendar
-3. Claude Code session discovery and resume
-4. Durable scheduled prompts and execution history
-5. Agent workflows, approvals and analytics
+Stages 0–5 are implemented; follow-ups are in `plans/ROADMAP.md`.

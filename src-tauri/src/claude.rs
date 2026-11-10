@@ -160,17 +160,26 @@ pub fn list_sessions(conn: &Connection, project_id: Option<&str>, limit: i64) ->
     }).collect()
 }
 
+/// Absolute path of the `claude` executable from PATH (never the current folder, so a `claude.bat` inside a repo is ignored).
+pub fn resolve_claude() -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).filter(|d| d.is_absolute()).find_map(|d| {
+        ["claude.exe", "claude.cmd", "claude.bat"].iter().map(|n| d.join(n)).find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string())
+    })
+}
+
 fn is_uuid(s: &str) -> bool {
     s.len() == 36 && s.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
 }
 
 /// Builds the `cmd` command line used to open a new console running Claude Code.
 /// Paths containing characters that cmd would interpret even inside quotes are refused.
-pub fn launch_command_line(dir: &str, resume: Option<&str>) -> R<String> {
-    if dir.contains(['"', '%', '^', '\n', '\r']) { return Err("This folder path contains characters that cannot be passed safely to the terminal".into()); }
+pub fn launch_command_line(dir: &str, claude: &str, resume: Option<&str>) -> R<String> {
+    let unsafe_chars = |s: &str| s.contains(['"', '%', '^', '\n', '\r']);
+    if unsafe_chars(dir) || unsafe_chars(claude) { return Err("This path contains characters that cannot be passed safely to the terminal".into()); }
     if let Some(id) = resume { if !is_uuid(id) { return Err("Invalid session id".into()); } }
     let resume = resume.map(|id| format!(" --resume {id}")).unwrap_or_default();
-    Ok(format!("/C start \"Claude Code\" /D \"{dir}\" cmd /K claude{resume}"))
+    Ok(format!("/C start \"Claude Code\" /D \"{dir}\" cmd /K \"\"{claude}\"{resume}\""))
 }
 
 /// Opens a visible terminal in the project's folder. Project OS does not control the session afterwards.
@@ -180,7 +189,9 @@ pub fn launch(conn: &Connection, project_id: &str, resume: Option<&str>) -> R<()
         let known: i64 = conn.query_row("SELECT COUNT(*) FROM claude_sessions WHERE id=?1", [id], |r| r.get(0)).map_err(e)?;
         if known == 0 { return Err("Unknown session".into()); }
     }
-    let line = launch_command_line(&dir.to_string_lossy(), resume)?;
+    let claude = crate::projects::get_setting(conn, "automation.claude_path")?.filter(|s| !s.trim().is_empty())
+        .or_else(resolve_claude).ok_or("Could not find claude on PATH; set its full path in Settings")?;
+    let line = launch_command_line(&dir.to_string_lossy(), &claude, resume)?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -268,11 +279,12 @@ not json at all
 
     #[test]
     fn launch_command_is_safe() {
-        assert_eq!(launch_command_line("D:\\dev\\my app", None).unwrap(), "/C start \"Claude Code\" /D \"D:\\dev\\my app\" cmd /K claude");
-        assert!(launch_command_line("D:\\dev\\a\" & calc", None).is_err());
-        assert!(launch_command_line("D:\\%PATH%", None).is_err());
-        assert!(launch_command_line("D:\\dev", Some("x & calc")).is_err());
-        assert!(launch_command_line("D:\\dev", Some("11111111-2222-3333-4444-555555555555")).unwrap().ends_with("--resume 11111111-2222-3333-4444-555555555555"));
+        let exe = "C:\\Users\\me\\.local\\bin\\claude.exe";
+        assert_eq!(launch_command_line("D:\\dev\\my app", exe, None).unwrap(), format!("/C start \"Claude Code\" /D \"D:\\dev\\my app\" cmd /K \"\"{exe}\"\""));
+        assert!(launch_command_line("D:\\dev\\a\" & calc", exe, None).is_err());
+        assert!(launch_command_line("D:\\%PATH%", exe, None).is_err());
+        assert!(launch_command_line("D:\\dev", exe, Some("x & calc")).is_err());
+        assert!(launch_command_line("D:\\dev", exe, Some("11111111-2222-3333-4444-555555555555")).unwrap().ends_with("--resume 11111111-2222-3333-4444-555555555555\""));
     }
 }
 

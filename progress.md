@@ -1,43 +1,49 @@
 ﻿# Progress
 
-## MORNING SUMMARY (overnight run, 2026-11-10)
+## STATUS (2026-11-10, afternoon session)
 
-**Bottom line:** Phase 0 is complete and Stage 1 is implemented and committed locally (no remote, nothing pushed). Backend is well tested; **the UI has not been looked at by a human or a browser** — please run it and walk `docs/STAGE_1_TEST_PLAN.md`.
+**Bottom line:** Stages 0–5 are implemented and committed locally (nothing pushed). Every backend rule is unit-tested. Every page and tab was rendered in a browser against a stubbed backend. The real app runs, but nobody has clicked through it yet, because the PC was locked during this session.
 
-### What was done
-- Recon + decisions: `findings.md`, `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `plans/ROADMAP.md`, `plans/RISKS.md`, `CLAUDE.md`.
-- Found the scaffold did **not compile** (missing `tauri::Manager`) and had **no icons** (tauri-build fails on Windows), no git repo, no tests, scanner followed symlinks and accepted any path. All fixed (placeholder icon generated — replace it).
-- Backend split into `db / scan / projects / tasks / util` modules with versioned migrations (your original schema kept as v1; existing DBs upgrade in place).
-- Stage 1 features: workspaces + domains + tags + project type/stack, validated project create/edit (rolled back on failure), approved scan roots + read-only discovery with duplicate/possible-duplicate detection, ignore/restore, scan history, configurable exclusions, phases/tasks/subtasks with transparent progress (unknown shown as "No data"), roadmap *suggestions* that need approval, activity timeline, global search, settings, dashboard counts.
-- Frontend split from one 98-line file into components; inline validation; backend errors shown inside the modal; removed remote Google Fonts (violated local-first CSP).
-- Safety: scans only inside approved roots, no symlink following, `add_discovered` re-checks the folder is inside an approved root, settings whitelist, URL scheme whitelist, workspace deletion refused while non-empty.
-
-### Verified (actually run)
+### Verified
 | Check | Result |
 |---|---|
-| `cargo test` | 23 passed, 0 failed |
-| `cargo check` / `cargo build` | clean, no warnings |
-| `npx tsc --noEmit` | clean |
-| `npm test` (vitest) | 6 passed |
-| `npm run build` | OK |
-| Launch debug exe + vite | process stayed alive; SQLite DB + WAL created in `%APPDATA%\dev.spideyy.projectos` |
+| `cargo test` | 56 passed, 0 failed (+2 manual `--ignored` checks below) |
+| `cargo check` | no warnings |
+| `npx tsc --noEmit`, `npm test` (12), `npm run build` | all pass |
+| Real Claude transcripts (`cargo test real_transcripts -- --ignored`) | 45 sessions parsed in ~2 s; folders and prompts correct |
+| Real Task Scheduler (`cargo test schtasks_accepts_xml -- --ignored`) | generated XML accepted, next run correct; test task deleted afterwards |
+| Process execution | echo / failing exit code / missing program / timeout kill / cancel mid-run / prompt on stdin, all tested with real processes |
+| Browser render (Playwright, stubbed `invoke` with sample data) | all 10 pages and 9 project tabs render, no console errors except a missing favicon |
+| `npm run tauri dev` | app starts; migrations v1→v7 applied to your existing DB (a `.pre-vN.bak` snapshot is written before each upgrade) |
 
-### Not verified / failed / incomplete
-- **No screenshot or interaction test of the UI** (no interactive desktop in the session; Playwright MCP timed out; screen capture was black). Layout/visual critique and impeccable/taste review were **not** done.
-- No automated E2E and no React component tests (jsdom/testing-library not installed; avoided adding deps unasked).
-- Not built: milestones, dependencies, Kanban/calendar views, light theme, dashboard customisation, project delete/archive UI, domain editing. These are Stage 2 (or Stage 1 polish) in `plans/ROADMAP.md`.
-- Scan holds the DB lock while walking the filesystem (fine for normal roots; see RISKS #3).
-- Run used Sonnet 5.5 (pinned by `run.cmd`) although the model router recommended Opus 5.5 for architecture work; no code-review subagents were run.
-- Old `docs/superpowers/plans/2026-11-10-stage-1-stabilization.md` left as-is; it is superseded.
+### Security review (subagent) and what was fixed
+Fixed:
+- **Cancel** is a DB flag. The runner kills its own process tree, so a reused pid can never be killed.
+- **Runs are bound to what was approved.** Each run snapshots its prompt and permission mode (migration v7). Editing a job cancels its pending runs. The policy is re-checked at start.
+- **Untrusted repos:**
+  - Jobs run `claude -p --setting-sources user --strict-mcp-config` with the prompt on stdin, so the repo's hooks and `.mcp.json` aren't loaded and the prompt can't be read as a flag.
+  - Launch uses an absolute path to `claude`.
+  - Git runs with `--no-optional-locks -c core.fsmonitor=false`.
+- **Discovered folders** are canonicalized before the approved-root check, so `..` can't escape.
+- **Smaller fixes:** the date sent by the frontend is validated, `pause_job` checks the job exists, `request_run` is atomic (IMMEDIATE transaction), and recovery skips runs that only just started.
 
-### Recommended next steps
-1. `npm run tauri dev`, walk `docs/STAGE_1_TEST_PLAN.md`, fix visual issues.
-2. Run `/code-review` and an impeccable critique pass on the UI.
-3. Replace the placeholder icon (`npx tauri icon <png>`).
-4. Start Stage 2 (milestones, dependencies, Kanban, next-task recommendation).
+Not changed (accepted, documented):
+- Manually created projects may point at any folder you type (your own choice).
+- Transcript lines have no size cap.
+
+### Incomplete / limitations
+- No automated end-to-end test through the real Tauri window (`tauri-driver` not installed).
+- No React component tests.
+- Build/test/deploy results are entered by hand; there's no CI integration.
+- Desktop-only layout: the minimum window width is 1050 px, so there is no phone layout.
+- Workspace rename/delete and confirmations use `prompt()`/`confirm()`.
+- Placeholder app icon.
+
+### Next steps
+1. Unlock the PC. The dev app should still be open; if not, run `npm run tauri dev`. Then walk `docs/STAGE_1_TEST_PLAN.md`, which covers all stages.
+2. In Settings, set "CLAUDE_CONFIG_DIR for jobs" to `D:\spideyy\.account\claude` if scheduled jobs should use that account. Task Scheduler doesn't inherit your `run.cmd` environment.
+3. See the follow-ups in `plans/ROADMAP.md`.
 
 ## Log
-- 02:10 start; recon (scaffold incomplete: no compile, no icons, no git).
-- 02:2x backend modules + migrations + tests → commit 1.
-- 02:3x frontend components, styles; tsc/vitest/build green; launched app (DB created).
-- 02:4x review fixes (modal error visibility, discovered-path root check), docs, final commit.
+- Overnight: Phase 0 + Stage 1 (commits 8b87836, 4212261).
+- Day: Stage 2 (4860788), Stage 3 (259081d), Stage 4 (f8bbf27), Stage 5 (a0afb49), then review fixes and UI verification (next commit).
