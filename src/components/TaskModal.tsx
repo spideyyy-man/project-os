@@ -39,7 +39,7 @@ export function TaskModal({ task, tasks, phases, milestones, onClose, onSaved }:
   return (
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
       <form className="modal wide" onSubmit={save} noValidate aria-label="Edit task">
-        <div className="modal-head"><div><div className="eyebrow">TASK</div><h2>Edit task</h2></div><button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
+        <div className="modal-head"><div><div className="eyebrow">TASK · REFERENCE <code className="task-ref" title="Put this in a commit message to link the commit to this task">[{task.id.slice(0, 8)}]</code></div><h2>Edit task</h2></div><button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
         <label>Title<input autoFocus value={form.title} aria-invalid={!!errors.title} onChange={e => set("title", e.target.value)} />{errors.title && <span className="field-error" role="alert">{errors.title}</span>}</label>
         <label>Description<textarea rows={3} value={form.description} onChange={e => set("description", e.target.value)} /></label>
         <div className="form-row three">

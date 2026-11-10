@@ -168,6 +168,7 @@ fn spawn_execution(db_path: PathBuf, exec_id: i64) {
 
 /// Same location Tauri uses for `app_data_dir()` on Windows (identifier from tauri.conf.json).
 fn headless_db_path() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("PROJECT_OS_DATA_DIR") { return Some(PathBuf::from(d).join("project-os.sqlite")); }
     Some(PathBuf::from(std::env::var("APPDATA").ok()?).join("dev.spideyy.projectos").join("project-os.sqlite"))
 }
 
@@ -187,7 +188,8 @@ fn main() {
     }
     tauri::Builder::default()
         .setup(|app| {
-            let mut path = app.path().app_data_dir()?;
+            // PROJECT_OS_DATA_DIR lets end-to-end tests use a throwaway database instead of the real one.
+            let mut path = match std::env::var_os("PROJECT_OS_DATA_DIR") { Some(d) => PathBuf::from(d), None => app.path().app_data_dir()? };
             std::fs::create_dir_all(&path)?;
             path.push("project-os.sqlite");
             let conn = db::open(&path)?;

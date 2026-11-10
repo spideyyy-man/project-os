@@ -1,6 +1,26 @@
 ﻿# Progress
 
-## STATUS (2026-11-10, afternoon session)
+## VERSION 1.0.0 — STABLE (2026-11-10)
+
+**Bottom line:** v1 is a working, installable build of everything in Stages 0–5, tested end to end against the real app. Your corrections go into v2.
+
+**Installer:** `src-tauri/target/release/bundle/nsis/Project OS_1.0.0_x64-setup.exe` (2.95 MB, per-user install, no admin).
+
+| Check | Result |
+|---|---|
+| `cargo test` | 56 passed |
+| `npm test`, typecheck, build | pass |
+| `npm run e2e`: 15 workflow steps driving the **real app** (Rust + SQLite) over WebView2 DevTools, throwaway data dir | 15/15 on the debug build and on the release build; 0 console errors |
+| Restart persistence (part of the e2e run) | data, task states and jobs survive an app restart |
+
+What the e2e run covers: settings, project validation and creation, roadmap approval, milestones, task dependencies blocking completion, recorded time, Git import, a commit-linked verified task completion, health, knowledge (Claude-sourced items can't be verified), decisions, debt, the report, discovery (approve, scan, add, duplicates tracked), Claude session discovery and auto-linking, calendar conflicts and reminders, automation (job → run with a fake claude → result approval → audit), search, dashboard widgets, backup, and restart.
+
+Bugs found and fixed by the e2e run:
+- Task list order shuffled for tasks created in the same second.
+- The evidence hint showed an arbitrary task's id. Each task now shows its own `[reference]` in the editor.
+- Success notices never disappeared.
+
+## Earlier status (afternoon, before v1 stabilization)
 
 **Bottom line:** Stages 0–5 are implemented and committed locally (nothing pushed). Every backend rule is unit-tested. Every page and tab was rendered in a browser against a stubbed backend. The real app runs, but nobody has clicked through it yet, because the PC was locked during this session.
 

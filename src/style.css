@@ -68,3 +68,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 @media(max-width:1250px){.cal-layout{grid-template-columns:1fr}.health-grid{grid-template-columns:1fr}}
 
 .row-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.task-ref{color:#c4c0ff;letter-spacing:0;font-size:10px;user-select:all}

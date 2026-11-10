@@ -31,11 +31,17 @@ Frontend-only preview (uses a clear offline notice when Tauri APIs are unavailab
 npm run dev
 ```
 
+## Install
+
+`npm run tauri build` produces `src-tauri/target/release/bundle/nsis/Project OS_<version>_x64-setup.exe` (per-user install, no admin).
+
 ## Tests
 
 ```powershell
 cd src-tauri; cargo test   # backend
 npm run typecheck; npm test; npm run build
+npm run e2e                 # drives the real app (Rust + SQLite) via WebView2 DevTools, throwaway data dir
+# against the release build: npx tauri build; $env:E2E_EXE="src-tauri/target/release/project-os.exe"; node e2e/run.mjs
 ```
 
 Manual acceptance checklist: `docs/STAGE_1_TEST_PLAN.md`. Architecture: `docs/ARCHITECTURE.md`. Status: `progress.md`.
