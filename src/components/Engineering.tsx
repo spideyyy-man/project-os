@@ -180,7 +180,7 @@ export function EvidenceTab({ project, tasks, onError, onChanged }: { project: P
   return (
     <div>
       <div className="panel">
-        <div className="panel-heading"><div><h3>Proposed evidence</h3><p>From imported commits. Mention a task's short id (e.g. [{tasks[0]?.id.slice(0, 8) ?? "a1b2c3d4"}]) in a commit message for an explicit link. Nothing changes until you accept.</p></div></div>
+        <div className="panel-heading"><div><h3>Proposed evidence</h3><p>From imported commits. Put a task's reference (shown in its editor, e.g. [a1b2c3d4]) in a commit message for an explicit link. Nothing changes until you accept.</p></div></div>
         {suggestions.length === 0 ? <div className="panel-empty">No proposals. Import Git activity on the Activity tab first.</div> : suggestions.map(s => (
           <div className="session-row" key={s.taskId + s.reference}>
             <div className="session-main"><strong>{s.taskTitle}</strong><small><code>{s.reference.slice(0, 8)}</code> {s.detail}</small><small><ClassBadge c={s.classification} /> {s.reason}</small></div>

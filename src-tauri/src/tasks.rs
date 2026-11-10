@@ -176,12 +176,12 @@ fn query(conn: &Connection, sql: &str, p: &[&dyn rusqlite::ToSql]) -> R<Vec<Task
 }
 
 pub fn list_tasks(conn: &Connection, project_id: &str) -> R<Vec<Task>> {
-    query(conn, &format!("{SELECT} WHERE project_id=?1 ORDER BY created_at,id"), &[&project_id])
+    query(conn, &format!("{SELECT} WHERE project_id=?1 ORDER BY created_at, rowid"), &[&project_id])
 }
 
 /// All tasks in projects that are not archived (My Tasks, calendar, recommendations).
 pub fn list_all_tasks(conn: &Connection) -> R<Vec<Task>> {
-    query(conn, &format!("{SELECT} WHERE project_id IN (SELECT id FROM projects WHERE status<>'archived') ORDER BY due_date IS NULL, due_date, created_at"), &[])
+    query(conn, &format!("{SELECT} WHERE project_id IN (SELECT id FROM projects WHERE status<>'archived') ORDER BY due_date IS NULL, due_date, created_at, rowid"), &[])
 }
 
 pub fn get_task(conn: &Connection, id: &str) -> R<Task> {

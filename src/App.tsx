@@ -48,6 +48,8 @@ export default function App() {
     return () => clearTimeout(t);
   }, [globalQuery]);
 
+  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(""), 4000); return () => clearTimeout(t); }, [notice]);
+
   // A saved workspace that no longer exists falls back to "all".
   const activeWs = workspaces.find(w => w.id === workspaceId)?.id ?? "";
   const scoped = useMemo(() => (activeWs ? projects.filter(p => p.workspaceId === activeWs) : projects), [projects, activeWs]);
