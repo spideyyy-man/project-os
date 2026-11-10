@@ -52,6 +52,10 @@ export function timeAgo(unix: number, now = Date.now() / 1000): string {
   return `${Math.floor(s / 86400)} d ago`;
 }
 
+export const HEALTH_LABEL: Record<string, string> = {
+  healthy: "Healthy", attention: "Attention needed", at_risk: "At risk", critical: "Critical", insufficient_data: "Insufficient data", not_active: "Not active",
+};
+
 export const formatMinutes = (m: number) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`);
 
 /** Calendar grid: 6 weeks starting on the Monday on/before the 1st of the month (month is 0-based). */

@@ -62,3 +62,16 @@ export interface TimelineItem { kind: string; title: string; detail: string; at:
 export interface SessionLink { projectId: string; status: "confirmed" | "suggested" | "rejected"; method: string }
 export interface Session { id: string; cwd: string | null; startedAt: number | null; endedAt: number | null; userMessages: number; firstPrompt: string; summary: string; fileMtime: number; links: SessionLink[] }
 export interface DiscoveryResult { available: boolean; reason: string; root: string; scanned: number; updated: number }
+
+export type Reliability = "verified" | "inferred" | "unverified" | "outdated";
+export interface Knowledge { id: string; projectId: string; kind: string; title: string; body: string; reliability: Reliability; source: string; sourceRef: string; confidence: number | null; supersededBy: string | null; createdAt: number; updatedAt: number }
+export interface KnowledgeInput { projectId: string; kind: string; title: string; body: string; reliability: Reliability; source: string; sourceRef: string; confidence: number | null }
+export interface Revision { id: number; title: string; body: string; reliability: string; changedAt: number }
+export interface Decision { id: string; projectId: string; title: string; context: string; options: string; selected: string; reasoning: string; decidedOn: string; relatedTaskId: string | null; relatedMilestoneId: string | null; status: "accepted" | "superseded"; supersededBy: string | null; createdAt: number }
+export interface DecisionInput { projectId: string; title: string; context: string; options: string; selected: string; reasoning: string; decidedOn: string; relatedTaskId: string | null; relatedMilestoneId: string | null; supersedes: string | null }
+export interface Debt { id: number; projectId: string; kind: string; title: string; detail: string; severity: "low" | "medium" | "high"; status: "open" | "resolved"; createdAt: number; resolvedAt: number | null }
+export interface Factor { label: string; impact: number; evidence: string }
+export interface Dimension { name: string; weight: number; score: number | null; factors: Factor[]; missing: string[] }
+export type HealthStatus = "healthy" | "attention" | "at_risk" | "critical" | "insufficient_data" | "not_active";
+export interface Health { projectId: string; status: HealthStatus; score: number | null; dimensions: Dimension[]; suggestions: string[] }
+export interface Insight { kind: string; severity: "low" | "medium" | "high"; projectId: string | null; title: string; explanation: string }

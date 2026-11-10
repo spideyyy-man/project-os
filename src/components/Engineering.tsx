@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Bot, Check, FolderOpen, GitBranch, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Terminal, Trash2, X } from "lucide-react";
+import { Activity, Bot, Check, Copy, FolderOpen, GitBranch, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Terminal, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { EngEvent, Evidence, EvidenceSuggestion, GitStatus, Project, Session, Task, TimelineItem } from "../types";
 import { formatDate, timeAgo } from "../lib";
@@ -78,6 +78,7 @@ export function SessionsTab({ project, onError }: { project: Project; onError: O
         <div className="btn-row" style={{ marginTop: 8 }}>
           <button className="primary-btn small" disabled={!project.primaryPath} onClick={() => launch(null)}><Play size={14} /> New session</button>
           <button className="secondary-btn small" disabled={!project.primaryPath} onClick={() => api.openProjectFolder(project.id).catch(e => onError(errorMessage(e)))}><FolderOpen size={14} /> Open folder</button>
+          <button className="secondary-btn small" onClick={() => api.projectReport(project.id, new Date().toISOString().slice(0, 10)).then(md => navigator.clipboard.writeText(md)).then(() => setNote("Project context copied as Markdown.")).catch(e => onError(errorMessage(e)))}><Copy size={14} /> Copy project context</button>
           {note && <small className="ok-note">{note}</small>}
         </div>
       </div>

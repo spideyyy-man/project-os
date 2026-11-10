@@ -145,7 +145,40 @@ CREATE INDEX idx_links_project ON session_project_links(project_id);
 CREATE INDEX idx_evidence_task ON task_evidence(task_id);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+/// v5 (Stage 4): project knowledge with provenance + revisions, decision records, technical debt / known issues.
+const V5: &str = "
+CREATE TABLE knowledge_items (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+  reliability TEXT NOT NULL CHECK(reliability IN ('verified','inferred','unverified','outdated')),
+  source TEXT NOT NULL, source_ref TEXT NOT NULL DEFAULT '', confidence REAL,
+  superseded_by TEXT REFERENCES knowledge_items(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE knowledge_revisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL REFERENCES knowledge_items(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, body TEXT NOT NULL, reliability TEXT NOT NULL, changed_at INTEGER NOT NULL
+);
+CREATE TABLE decisions (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, context TEXT NOT NULL DEFAULT '', options TEXT NOT NULL DEFAULT '', selected TEXT NOT NULL DEFAULT '',
+  reasoning TEXT NOT NULL DEFAULT '', decided_on TEXT NOT NULL,
+  related_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL, related_milestone_id TEXT REFERENCES milestones(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'accepted' CHECK(status IN ('accepted','superseded')),
+  superseded_by TEXT REFERENCES decisions(id) ON DELETE SET NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE tech_debt (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('debt','bug','issue','limitation')), title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL CHECK(severity IN ('low','medium','high')), status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved')),
+  created_at INTEGER NOT NULL, resolved_at INTEGER
+);
+CREATE INDEX idx_knowledge_project ON knowledge_items(project_id, kind);
+CREATE INDEX idx_decisions_project ON decisions(project_id, decided_on DESC);
+CREATE INDEX idx_debt_project ON tech_debt(project_id, status);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;

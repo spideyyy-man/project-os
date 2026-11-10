@@ -7,10 +7,12 @@ import { Board } from "./Board";
 import { CalendarView } from "./CalendarView";
 import { TaskModal } from "./TaskModal";
 import { ActivityTab, EvidenceTab, SessionsTab } from "./Engineering";
+import { HealthTab, KnowledgeTab, ReportModal } from "./Intel";
 
 const TABS = [
   { id: "overview", label: "Overview" }, { id: "roadmap", label: "Roadmap" }, { id: "tasks", label: "Tasks" },
   { id: "time", label: "Time" }, { id: "activity", label: "Activity" }, { id: "sessions", label: "Sessions" }, { id: "evidence", label: "Evidence" },
+  { id: "health", label: "Health" }, { id: "knowledge", label: "Knowledge" },
 ];
 
 interface Props {
@@ -24,6 +26,7 @@ export interface ProjectData { tasks: Task[]; phases: Phase[]; milestones: Miles
 
 export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [] }: Props) {
   const [tab, setTab] = useState<string>("overview");
+  const [report, setReport] = useState(false);
   const [data, setData] = useState<ProjectData>({ tasks: [], phases: [], milestones: [], progress: null });
 
   const load = useCallback(async () => {
@@ -42,7 +45,7 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
       <button className="back-btn" onClick={onBack}>← All projects</button>
       <div className="detail-heading">
         <div><div className="eyebrow">{workspaceName.toUpperCase()} · {p.projectType.toUpperCase()}</div><h1>{p.name}</h1><p>{p.description || "No project description yet."}</p></div>
-        <div className="detail-actions"><span className={`status-pill ${p.status}`}>{p.status}</span><button className="secondary-btn" onClick={onEdit}>Edit project</button></div>
+        <div className="detail-actions"><span className={`status-pill ${p.status}`}>{p.status}</span><button className="secondary-btn" onClick={() => setReport(true)}>Report</button><button className="secondary-btn" onClick={onEdit}>Edit project</button></div>
       </div>
       <div className="progress-strip" aria-label="Project progress">
         <div><small>PROGRESS</small><strong>{formatPercent(progress?.percent ?? null)}</strong></div>
@@ -74,6 +77,9 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
       {tab === "activity" && <ActivityTab project={p} onError={onError} onChanged={changed} />}
       {tab === "sessions" && <SessionsTab project={p} onError={onError} />}
       {tab === "evidence" && <EvidenceTab project={p} tasks={data.tasks} onError={onError} onChanged={changed} />}
+      {tab === "health" && <HealthTab project={p} onError={onError} />}
+      {tab === "knowledge" && <KnowledgeTab project={p} tasks={data.tasks} milestones={data.milestones} onError={onError} />}
+      {report && <ReportModal project={p} onClose={() => setReport(false)} onError={onError} />}
       {extraTabs.find(t => t.id === tab)?.render()}
     </div>
   );
