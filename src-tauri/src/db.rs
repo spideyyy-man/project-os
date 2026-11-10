@@ -78,8 +78,40 @@ INSERT INTO workspaces(id,name,color,sort_order,created_at)
 UPDATE projects SET workspace_id='ws-personal' WHERE workspace_id IS NULL;
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2];
+/// v3 (Stage 2): milestones, dependencies, task history, work sessions, extra task fields.
+const V3: &str = "
+CREATE TABLE milestones (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  phase_id TEXT REFERENCES phases(id) ON DELETE SET NULL, title TEXT NOT NULL, due_date TEXT,
+  completed_at INTEGER, created_at INTEGER NOT NULL
+);
+ALTER TABLE tasks ADD COLUMN milestone_id TEXT REFERENCES milestones(id) ON DELETE SET NULL;
+ALTER TABLE tasks ADD COLUMN actual_minutes INTEGER;
+ALTER TABLE tasks ADD COLUMN assignee TEXT;
+ALTER TABLE tasks ADD COLUMN blocker TEXT NOT NULL DEFAULT '';
+CREATE TABLE task_dependencies (
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  depends_on TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  PRIMARY KEY(task_id, depends_on), CHECK(task_id <> depends_on)
+);
+CREATE TABLE task_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  from_status TEXT, to_status TEXT NOT NULL, changed_at INTEGER NOT NULL
+);
+CREATE TABLE work_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('planned','actual')), source TEXT NOT NULL DEFAULT 'manual',
+  day TEXT NOT NULL, minutes INTEGER NOT NULL CHECK(minutes > 0), note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_milestones_project ON milestones(project_id);
+CREATE INDEX idx_deps_on ON task_dependencies(depends_on);
+CREATE INDEX idx_history_task ON task_history(task_id);
+CREATE INDEX idx_sessions_project ON work_sessions(project_id, day);
+";
 
+const MIGRATIONS: &[&str] = &[V1, V2, V3];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
@@ -96,6 +128,12 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
 pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    if current > 0 && current < MIGRATIONS.len() {
+        // Snapshot before upgrading an existing database so a bad migration can be rolled back by hand.
+        let bak = path.with_extension(format!("sqlite.pre-v{}.bak", MIGRATIONS.len()));
+        if !bak.exists() { conn.execute("VACUUM INTO ?1", [bak.to_string_lossy()])?; }
+    }
     migrate(&mut conn)?;
     Ok(conn)
 }

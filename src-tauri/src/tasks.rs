@@ -1,4 +1,4 @@
-//! Phases, tasks, roadmap suggestions and transparent progress calculation.
+//! Phases, tasks, dependencies, roadmap suggestions and transparent progress calculation.
 use crate::projects::event;
 use crate::util::*;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -12,12 +12,13 @@ fn e<T: ToString>(x: T) -> String { x.to_string() }
 #[serde(rename_all = "camelCase")]
 pub struct Phase { pub id: String, pub project_id: String, pub name: String, pub position: i64, pub weight: f64 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String, pub project_id: String, pub phase_id: Option<String>, pub parent_id: Option<String>,
-    pub title: String, pub description: String, pub status: String, pub priority: String,
-    pub due_date: Option<String>, pub estimate_minutes: Option<i64>,
+    pub milestone_id: Option<String>, pub title: String, pub description: String, pub status: String, pub priority: String,
+    pub due_date: Option<String>, pub estimate_minutes: Option<i64>, pub actual_minutes: Option<i64>,
+    pub assignee: Option<String>, pub blocker: String, pub depends_on: Vec<String>,
     pub created_at: i64, pub updated_at: i64, pub completed_at: Option<i64>,
 }
 
@@ -25,15 +26,25 @@ pub struct Task {
 #[serde(rename_all = "camelCase")]
 pub struct TaskInput {
     pub project_id: String, pub phase_id: Option<String>, pub parent_id: Option<String>,
+    #[serde(default)] pub milestone_id: Option<String>,
     pub title: String, pub description: String, pub status: String, pub priority: String,
     pub due_date: Option<String>, pub estimate_minutes: Option<i64>,
+    #[serde(default)] pub actual_minutes: Option<i64>,
+    #[serde(default)] pub assignee: Option<String>,
+    #[serde(default)] pub blocker: String,
 }
 
 impl TaskInput {
     #[cfg(test)]
     pub fn new(project_id: &str, title: &str) -> Self {
-        Self { project_id: project_id.into(), phase_id: None, parent_id: None, title: title.into(), description: "".into(),
-            status: "backlog".into(), priority: "medium".into(), due_date: None, estimate_minutes: None }
+        Self { project_id: project_id.into(), phase_id: None, parent_id: None, milestone_id: None, title: title.into(), description: "".into(),
+            status: "backlog".into(), priority: "medium".into(), due_date: None, estimate_minutes: None, actual_minutes: None,
+            assignee: None, blocker: "".into() }
+    }
+    fn from_task(t: Task) -> Self {
+        Self { project_id: t.project_id, phase_id: t.phase_id, parent_id: t.parent_id, milestone_id: t.milestone_id, title: t.title,
+            description: t.description, status: t.status, priority: t.priority, due_date: t.due_date, estimate_minutes: t.estimate_minutes,
+            actual_minutes: t.actual_minutes, assignee: t.assignee, blocker: t.blocker }
     }
 }
 
@@ -44,6 +55,10 @@ pub struct PhaseProgress { pub phase_id: Option<String>, pub completed: i64, pub
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress { pub percent: Option<f64>, pub completed: i64, pub eligible: i64, pub phases: Vec<PhaseProgress> }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskHistory { pub id: i64, pub task_id: String, pub from_status: Option<String>, pub to_status: String, pub changed_at: i64 }
 
 /// Transparent progress rules:
 /// * cancelled tasks are excluded; blocked tasks stay incomplete;
@@ -78,16 +93,40 @@ pub fn list_phases(conn: &Connection, project_id: &str) -> R<Vec<Phase>> {
     rows.collect::<rusqlite::Result<_>>().map_err(e)
 }
 
-pub fn add_phase(conn: &Connection, project_id: &str, name: &str, weight: Option<f64>) -> R<Phase> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 80 { return Err("Phase name is required (max 80 characters)".into()); }
-    let weight = weight.unwrap_or(1.0);
+fn check_phase(name: &str, weight: f64) -> R<()> {
+    if name.trim().is_empty() || name.trim().chars().count() > 80 { return Err("Phase name is required (max 80 characters)".into()); }
     if !(weight > 0.0 && weight <= 100.0) { return Err("Phase weight must be between 0 and 100".into()); }
+    Ok(())
+}
+
+pub fn add_phase(conn: &Connection, project_id: &str, name: &str, weight: Option<f64>) -> R<Phase> {
+    let weight = weight.unwrap_or(1.0);
+    check_phase(name, weight)?;
+    let name = name.trim();
     let pos: i64 = conn.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM phases WHERE project_id=?1", [project_id], |r| r.get(0)).map_err(e)?;
     let id = uuid::Uuid::new_v4().to_string();
     conn.execute("INSERT INTO phases(id,project_id,name,position,weight,created_at) VALUES(?1,?2,?3,?4,?5,?6)", params![id, project_id, name, pos, weight, now()])
         .map_err(|x| if x.to_string().contains("FOREIGN KEY") { "Project not found".into() } else { e(x) })?;
     Ok(Phase { id, project_id: project_id.into(), name: name.into(), position: pos, weight })
+}
+
+pub fn update_phase(conn: &Connection, phase_id: &str, name: &str, weight: f64) -> R<()> {
+    check_phase(name, weight)?;
+    let n = conn.execute("UPDATE phases SET name=?1, weight=?2 WHERE id=?3", params![name.trim(), weight, phase_id]).map_err(e)?;
+    if n == 0 { Err("Phase not found".into()) } else { Ok(()) }
+}
+
+/// Swap a phase with its neighbour (`delta` = -1 up, +1 down). Positions are renumbered to stay dense.
+pub fn move_phase(conn: &Connection, phase_id: &str, delta: i64) -> R<Vec<Phase>> {
+    let project_id: String = conn.query_row("SELECT project_id FROM phases WHERE id=?1", [phase_id], |r| r.get(0)).optional().map_err(e)?.ok_or("Phase not found")?;
+    let mut ids: Vec<String> = list_phases(conn, &project_id)?.into_iter().map(|p| p.id).collect();
+    let i = ids.iter().position(|x| x == phase_id).unwrap_or(0) as i64;
+    let j = i + delta;
+    if j >= 0 && (j as usize) < ids.len() { ids.swap(i as usize, j as usize); }
+    let tx = conn.unchecked_transaction().map_err(e)?;
+    for (pos, id) in ids.iter().enumerate() { tx.execute("UPDATE phases SET position=?1 WHERE id=?2", params![pos as i64, id]).map_err(e)?; }
+    tx.commit().map_err(e)?;
+    list_phases(conn, &project_id)
 }
 
 /// Deleting a phase keeps its tasks (they become unphased); it never deletes work items.
@@ -96,7 +135,7 @@ pub fn delete_phase(conn: &Connection, phase_id: &str) -> R<()> {
     Ok(())
 }
 
-/// Suggestion only. The user must approve via `add_phase` (see `apply_roadmap`).
+/// Suggestion only. The user must approve via `apply_roadmap`.
 pub fn suggest_roadmap(project_type: &str) -> Vec<&'static str> {
     match project_type {
         "web" | "business" => vec!["Discovery", "Requirements", "Architecture", "Design", "Development", "Testing", "Deployment", "Maintenance"],
@@ -119,22 +158,34 @@ pub fn apply_roadmap(conn: &Connection, project_id: &str, names: &[String]) -> R
 }
 
 // ---------- tasks ----------
-const SELECT: &str = "SELECT id,project_id,phase_id,parent_id,title,description,status,priority,due_date,estimate_minutes,created_at,updated_at,completed_at FROM tasks";
+const SELECT: &str = "SELECT id,project_id,phase_id,parent_id,milestone_id,title,description,status,priority,due_date,estimate_minutes,actual_minutes,assignee,blocker,created_at,updated_at,completed_at FROM tasks";
 
-fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
-    Ok(Task { id: r.get(0)?, project_id: r.get(1)?, phase_id: r.get(2)?, parent_id: r.get(3)?, title: r.get(4)?, description: r.get(5)?,
-        status: r.get(6)?, priority: r.get(7)?, due_date: r.get(8)?, estimate_minutes: r.get(9)?,
-        created_at: r.get(10)?, updated_at: r.get(11)?, completed_at: r.get(12)? })
+fn read(conn: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
+    let id: String = r.get(0)?;
+    let mut s = conn.prepare_cached("SELECT depends_on FROM task_dependencies WHERE task_id=?1 ORDER BY depends_on")?;
+    let depends_on = s.query_map([&id], |x| x.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Task { id, project_id: r.get(1)?, phase_id: r.get(2)?, parent_id: r.get(3)?, milestone_id: r.get(4)?, title: r.get(5)?, description: r.get(6)?,
+        status: r.get(7)?, priority: r.get(8)?, due_date: r.get(9)?, estimate_minutes: r.get(10)?, actual_minutes: r.get(11)?,
+        assignee: r.get(12)?, blocker: r.get(13)?, depends_on, created_at: r.get(14)?, updated_at: r.get(15)?, completed_at: r.get(16)? })
 }
 
-pub fn list_tasks(conn: &Connection, project_id: &str) -> R<Vec<Task>> {
-    let mut s = conn.prepare(&format!("{SELECT} WHERE project_id=?1 ORDER BY created_at,id")).map_err(e)?;
-    let rows = s.query_map([project_id], read).map_err(e)?;
+fn query(conn: &Connection, sql: &str, p: &[&dyn rusqlite::ToSql]) -> R<Vec<Task>> {
+    let mut s = conn.prepare(sql).map_err(e)?;
+    let rows = s.query_map(p, |r| read(conn, r)).map_err(e)?;
     rows.collect::<rusqlite::Result<_>>().map_err(e)
 }
 
+pub fn list_tasks(conn: &Connection, project_id: &str) -> R<Vec<Task>> {
+    query(conn, &format!("{SELECT} WHERE project_id=?1 ORDER BY created_at,id"), &[&project_id])
+}
+
+/// All tasks in projects that are not archived (My Tasks, calendar, recommendations).
+pub fn list_all_tasks(conn: &Connection) -> R<Vec<Task>> {
+    query(conn, &format!("{SELECT} WHERE project_id IN (SELECT id FROM projects WHERE status<>'archived') ORDER BY due_date IS NULL, due_date, created_at"), &[])
+}
+
 pub fn get_task(conn: &Connection, id: &str) -> R<Task> {
-    conn.query_row(&format!("{SELECT} WHERE id=?1"), [id], read).optional().map_err(e)?.ok_or_else(|| "Task not found".into())
+    conn.query_row(&format!("{SELECT} WHERE id=?1"), [id], |r| read(conn, r)).optional().map_err(e)?.ok_or_else(|| "Task not found".into())
 }
 
 fn validate(conn: &Connection, i: &TaskInput, self_id: Option<&str>) -> R<String> {
@@ -142,15 +193,21 @@ fn validate(conn: &Connection, i: &TaskInput, self_id: Option<&str>) -> R<String
     if title.is_empty() { return Err("Task title is required".into()); }
     if title.chars().count() > 200 { return Err("Task title must be 200 characters or fewer".into()); }
     if i.description.chars().count() > 4000 { return Err("Description is too long (max 4000 characters)".into()); }
+    if i.blocker.chars().count() > 500 { return Err("Blocker note is too long (max 500 characters)".into()); }
+    if i.assignee.as_deref().is_some_and(|a| a.chars().count() > 80) { return Err("Assignee must be 80 characters or fewer".into()); }
     one_of("status", &i.status, TASK_STATUSES)?;
     one_of("priority", &i.priority, PRIORITIES)?;
     valid_date("Due date", &i.due_date)?;
-    if i.estimate_minutes.is_some_and(|m| !(0..=100_000).contains(&m)) { return Err("Estimate must be between 0 and 100000 minutes".into()); }
+    for (label, v) in [("Estimate", i.estimate_minutes), ("Actual time", i.actual_minutes)] {
+        if v.is_some_and(|m| !(0..=100_000).contains(&m)) { return Err(format!("{label} must be between 0 and 100000 minutes")); }
+    }
     let proj_ok: i64 = conn.query_row("SELECT COUNT(*) FROM projects WHERE id=?1", [&i.project_id], |r| r.get(0)).map_err(e)?;
     if proj_ok == 0 { return Err("Project not found".into()); }
-    if let Some(ph) = i.phase_id.as_deref() {
-        let ok: i64 = conn.query_row("SELECT COUNT(*) FROM phases WHERE id=?1 AND project_id=?2", params![ph, i.project_id], |r| r.get(0)).map_err(e)?;
-        if ok == 0 { return Err("Phase does not belong to this project".into()); }
+    for (table, id, label) in [("phases", &i.phase_id, "Phase"), ("milestones", &i.milestone_id, "Milestone")] {
+        if let Some(x) = id.as_deref() {
+            let ok: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE id=?1 AND project_id=?2"), params![x, i.project_id], |r| r.get(0)).map_err(e)?;
+            if ok == 0 { return Err(format!("{label} does not belong to this project")); }
+        }
     }
     if let Some(par) = i.parent_id.as_deref() {
         if Some(par) == self_id { return Err("A task cannot be its own parent".into()); }
@@ -169,8 +226,20 @@ fn validate(conn: &Connection, i: &TaskInput, self_id: Option<&str>) -> R<String
     Ok(title.to_string())
 }
 
+/// Titles of dependencies that are neither completed nor cancelled.
+pub fn unmet_dependencies(conn: &Connection, task_id: &str) -> R<Vec<String>> {
+    let mut s = conn.prepare("SELECT t.title FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on WHERE d.task_id=?1 AND t.status NOT IN ('completed','cancelled') ORDER BY t.title").map_err(e)?;
+    let rows = s.query_map([task_id], |r| r.get::<_, String>(0)).map_err(e)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(e)
+}
+
 fn completed_at(status: &str, prev: Option<i64>) -> Option<i64> {
     if status == "completed" { prev.or(Some(now())) } else { None }
+}
+
+fn record_status(conn: &Connection, task_id: &str, from: Option<&str>, to: &str) -> R<()> {
+    conn.execute("INSERT INTO task_history(task_id,from_status,to_status,changed_at) VALUES(?1,?2,?3,?4)", params![task_id, from, to, now()]).map_err(e)?;
+    Ok(())
 }
 
 pub fn create_task(conn: &Connection, i: &TaskInput) -> R<Task> {
@@ -178,10 +247,12 @@ pub fn create_task(conn: &Connection, i: &TaskInput) -> R<Task> {
     let id = uuid::Uuid::new_v4().to_string();
     let t = now();
     let tx = conn.unchecked_transaction().map_err(e)?;
-    tx.execute("INSERT INTO tasks(id,project_id,phase_id,parent_id,title,description,status,priority,due_date,estimate_minutes,created_at,updated_at,completed_at)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12)",
-        params![id, i.project_id, i.phase_id, i.parent_id, title, i.description, i.status, i.priority,
-            i.due_date.as_deref().filter(|d| !d.is_empty()), i.estimate_minutes, t, completed_at(&i.status, None)]).map_err(e)?;
+    tx.execute("INSERT INTO tasks(id,project_id,phase_id,parent_id,milestone_id,title,description,status,priority,due_date,estimate_minutes,actual_minutes,assignee,blocker,created_at,updated_at,completed_at)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?15,?16)",
+        params![id, i.project_id, i.phase_id, i.parent_id, i.milestone_id, title, i.description, i.status, i.priority,
+            i.due_date.as_deref().filter(|d| !d.is_empty()), i.estimate_minutes, i.actual_minutes,
+            i.assignee.as_deref().map(str::trim).filter(|a| !a.is_empty()), i.blocker.trim(), t, completed_at(&i.status, None)]).map_err(e)?;
+    record_status(&tx, &id, None, &i.status)?;
     event(&tx, &i.project_id, "task_created", &format!("Task added: {title}")).map_err(e)?;
     tx.execute("UPDATE projects SET updated_at=?1 WHERE id=?2", params![t, i.project_id]).map_err(e)?;
     tx.commit().map_err(e)?;
@@ -192,11 +263,17 @@ pub fn update_task(conn: &Connection, id: &str, i: &TaskInput) -> R<Task> {
     let prev = get_task(conn, id)?;
     if prev.project_id != i.project_id { return Err("A task cannot move between projects".into()); }
     let title = validate(conn, i, Some(id))?;
+    if i.status == "completed" && prev.status != "completed" {
+        let open = unmet_dependencies(conn, id)?;
+        if !open.is_empty() { return Err(format!("Finish its dependencies first: {}", open.join(", "))); }
+    }
     let tx = conn.unchecked_transaction().map_err(e)?;
-    tx.execute("UPDATE tasks SET phase_id=?1,parent_id=?2,title=?3,description=?4,status=?5,priority=?6,due_date=?7,estimate_minutes=?8,updated_at=?9,completed_at=?10 WHERE id=?11",
-        params![i.phase_id, i.parent_id, title, i.description, i.status, i.priority, i.due_date.as_deref().filter(|d| !d.is_empty()),
-            i.estimate_minutes, now(), completed_at(&i.status, prev.completed_at), id]).map_err(e)?;
+    tx.execute("UPDATE tasks SET phase_id=?1,parent_id=?2,milestone_id=?3,title=?4,description=?5,status=?6,priority=?7,due_date=?8,estimate_minutes=?9,actual_minutes=?10,assignee=?11,blocker=?12,updated_at=?13,completed_at=?14 WHERE id=?15",
+        params![i.phase_id, i.parent_id, i.milestone_id, title, i.description, i.status, i.priority, i.due_date.as_deref().filter(|d| !d.is_empty()),
+            i.estimate_minutes, i.actual_minutes, i.assignee.as_deref().map(str::trim).filter(|a| !a.is_empty()), i.blocker.trim(), now(),
+            completed_at(&i.status, prev.completed_at), id]).map_err(e)?;
     if prev.status != i.status {
+        record_status(&tx, id, Some(&prev.status), &i.status)?;
         event(&tx, &i.project_id, "task_status", &format!("{title}: {} → {}", prev.status, i.status)).map_err(e)?;
     }
     tx.execute("UPDATE projects SET updated_at=?1 WHERE id=?2", params![now(), i.project_id]).map_err(e)?;
@@ -206,10 +283,41 @@ pub fn update_task(conn: &Connection, id: &str, i: &TaskInput) -> R<Task> {
 
 pub fn set_task_status(conn: &Connection, id: &str, status: &str) -> R<Task> {
     one_of("status", status, TASK_STATUSES)?;
-    let t = get_task(conn, id)?;
-    let input = TaskInput { project_id: t.project_id, phase_id: t.phase_id, parent_id: t.parent_id, title: t.title, description: t.description,
-        status: status.into(), priority: t.priority, due_date: t.due_date, estimate_minutes: t.estimate_minutes };
+    let mut input = TaskInput::from_task(get_task(conn, id)?);
+    input.status = status.into();
     update_task(conn, id, &input)
+}
+
+pub fn task_history(conn: &Connection, task_id: &str) -> R<Vec<TaskHistory>> {
+    let mut s = conn.prepare("SELECT id,task_id,from_status,to_status,changed_at FROM task_history WHERE task_id=?1 ORDER BY id").map_err(e)?;
+    let rows = s.query_map([task_id], |r| Ok(TaskHistory { id: r.get(0)?, task_id: r.get(1)?, from_status: r.get(2)?, to_status: r.get(3)?, changed_at: r.get(4)? })).map_err(e)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(e)
+}
+
+/// Replace a task's dependency list. Same project only; cycles are rejected.
+pub fn set_dependencies(conn: &Connection, task_id: &str, depends_on: &[String]) -> R<Task> {
+    let task = get_task(conn, task_id)?;
+    let tasks = list_tasks(conn, &task.project_id)?;
+    let in_project: HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    let mut graph: HashMap<&str, Vec<&str>> = tasks.iter().filter(|t| t.id != task_id)
+        .map(|t| (t.id.as_str(), t.depends_on.iter().map(String::as_str).collect())).collect();
+    for d in depends_on {
+        if d == task_id { return Err("A task cannot depend on itself".into()); }
+        if !in_project.contains(d.as_str()) { return Err("Dependencies must be tasks in the same project".into()); }
+    }
+    graph.insert(task_id, depends_on.iter().map(String::as_str).collect());
+    // Cycle check: walk from each new dependency; reaching task_id again means a cycle.
+    let mut stack: Vec<&str> = depends_on.iter().map(String::as_str).collect();
+    let mut seen = HashSet::new();
+    while let Some(n) = stack.pop() {
+        if n == task_id { return Err("That dependency would create a cycle".into()); }
+        if seen.insert(n) { stack.extend(graph.get(n).cloned().unwrap_or_default()); }
+    }
+    let tx = conn.unchecked_transaction().map_err(e)?;
+    tx.execute("DELETE FROM task_dependencies WHERE task_id=?1", [task_id]).map_err(e)?;
+    for d in depends_on { tx.execute("INSERT OR IGNORE INTO task_dependencies(task_id,depends_on) VALUES(?1,?2)", params![task_id, d]).map_err(e)?; }
+    tx.commit().map_err(e)?;
+    get_task(conn, task_id)
 }
 
 pub fn project_progress(conn: &Connection, project_id: &str) -> R<Progress> {
@@ -217,15 +325,19 @@ pub fn project_progress(conn: &Connection, project_id: &str) -> R<Progress> {
 }
 
 #[cfg(test)]
+pub fn test_task(id: &str, parent: Option<&str>, phase: Option<&str>, status: &str) -> Task {
+    Task { id: id.into(), project_id: "p".into(), phase_id: phase.map(Into::into), parent_id: parent.map(Into::into), milestone_id: None,
+        title: id.into(), description: "".into(), status: status.into(), priority: "medium".into(), due_date: None, estimate_minutes: None,
+        actual_minutes: None, assignee: None, blocker: "".into(), depends_on: vec![], created_at: 0, updated_at: 0, completed_at: None }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use super::test_task as t;
     use crate::db::memory;
     use crate::projects::{create_project, tests_input};
 
-    fn t(id: &str, parent: Option<&str>, phase: Option<&str>, status: &str) -> Task {
-        Task { id: id.into(), project_id: "p".into(), phase_id: phase.map(Into::into), parent_id: parent.map(Into::into), title: id.into(), description: "".into(),
-            status: status.into(), priority: "medium".into(), due_date: None, estimate_minutes: None, created_at: 0, updated_at: 0, completed_at: None }
-    }
     fn ph(id: &str, w: f64) -> Phase { Phase { id: id.into(), project_id: "p".into(), name: id.into(), position: 0, weight: w } }
 
     #[test]
@@ -244,10 +356,8 @@ mod tests {
 
     #[test]
     fn parent_not_double_counted() {
-        // parent is "completed" but its subtasks drive progress: 1 of 2 done
         let p = compute_progress(&[t("par", None, None, "completed"), t("a", Some("par"), None, "completed"), t("b", Some("par"), None, "ready")], &[]);
         assert_eq!((p.completed, p.eligible), (1, 2));
-        // all subtasks cancelled → parent counts as a leaf again
         let q = compute_progress(&[t("par", None, None, "completed"), t("a", Some("par"), None, "cancelled")], &[]);
         assert_eq!((q.completed, q.eligible), (1, 1));
     }
@@ -255,10 +365,8 @@ mod tests {
     #[test]
     fn weighted_phases_skip_empty_phases() {
         let tasks = [t("1", None, Some("a"), "completed"), t("2", None, Some("b"), "ready")];
-        let eq = compute_progress(&tasks, &[ph("a", 1.0), ph("b", 1.0), ph("empty", 5.0)]);
-        assert_eq!(eq.percent, Some(50.0));
-        let w = compute_progress(&tasks, &[ph("a", 3.0), ph("b", 1.0)]);
-        assert_eq!(w.percent, Some(75.0));
+        assert_eq!(compute_progress(&tasks, &[ph("a", 1.0), ph("b", 1.0), ph("empty", 5.0)]).percent, Some(50.0));
+        assert_eq!(compute_progress(&tasks, &[ph("a", 3.0), ph("b", 1.0)]).percent, Some(75.0));
     }
 
     #[test]
@@ -277,12 +385,44 @@ mod tests {
         assert_eq!(project_progress(&c, &p.id).unwrap().percent, Some(100.0));
         let reopened = set_task_status(&c, &sub.id, "in_progress").unwrap();
         assert!(reopened.completed_at.is_none());
+        assert_eq!(task_history(&c, &sub.id).unwrap().len(), 3); // created, completed, reopened
         assert!(set_task_status(&c, &sub.id, "bogus").is_err());
         assert!(create_task(&c, &TaskInput::new(&p.id, " ")).is_err());
-        let mut other = TaskInput::new("nope", "x"); other.status = "ready".into();
-        assert!(create_task(&c, &other).is_err());
+        assert!(create_task(&c, &TaskInput::new("nope", "x")).is_err());
         delete_phase(&c, &phase.id).unwrap();
-        assert!(get_task(&c, &parent.id).unwrap().phase_id.is_none()); // tasks survive phase deletion
+        assert!(get_task(&c, &parent.id).unwrap().phase_id.is_none());
+    }
+
+    #[test]
+    fn dependencies_block_completion_and_reject_cycles() {
+        let c = memory();
+        let p = create_project(&c, &tests_input("P")).unwrap();
+        let a = create_task(&c, &TaskInput::new(&p.id, "A")).unwrap();
+        let b = create_task(&c, &TaskInput::new(&p.id, "B")).unwrap();
+        let x = create_task(&c, &TaskInput::new(&p.id, "C")).unwrap();
+        set_dependencies(&c, &b.id, &[a.id.clone()]).unwrap();
+        set_dependencies(&c, &x.id, &[b.id.clone()]).unwrap();
+        assert!(set_dependencies(&c, &a.id, &[x.id.clone()]).unwrap_err().contains("cycle"));
+        assert!(set_dependencies(&c, &a.id, &[a.id.clone()]).is_err());
+        assert!(set_task_status(&c, &b.id, "completed").unwrap_err().contains("A"));
+        set_task_status(&c, &a.id, "completed").unwrap();
+        set_task_status(&c, &b.id, "completed").unwrap();
+        let other = create_project(&c, &tests_input("Q")).unwrap();
+        let o = create_task(&c, &TaskInput::new(&other.id, "O")).unwrap();
+        assert!(set_dependencies(&c, &o.id, &[a.id.clone()]).is_err());
+    }
+
+    #[test]
+    fn phases_reorder_and_update() {
+        let c = memory();
+        let p = create_project(&c, &tests_input("P")).unwrap();
+        let a = add_phase(&c, &p.id, "A", None).unwrap();
+        add_phase(&c, &p.id, "B", None).unwrap();
+        let order = move_phase(&c, &a.id, 1).unwrap();
+        assert_eq!(order.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["B", "A"]);
+        update_phase(&c, &a.id, "Alpha", 3.0).unwrap();
+        assert!(update_phase(&c, &a.id, "Alpha", 0.0).is_err());
+        assert_eq!(move_phase(&c, &a.id, 1).unwrap()[1].weight, 3.0); // moving past the end is a no-op
     }
 
     #[test]
@@ -290,8 +430,8 @@ mod tests {
         let c = memory();
         let p = create_project(&c, &tests_input("P")).unwrap();
         assert!(list_phases(&c, &p.id).unwrap().is_empty());
-        assert_eq!(suggest_roadmap("experiment")[0], "Hypothesis");
         let names: Vec<String> = suggest_roadmap("experiment").iter().map(|s| s.to_string()).collect();
+        assert_eq!(names[0], "Hypothesis");
         assert_eq!(apply_roadmap(&c, &p.id, &names).unwrap().len(), 5);
     }
 }

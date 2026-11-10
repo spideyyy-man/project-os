@@ -293,7 +293,7 @@ pub fn get_setting(conn: &Connection, key: &str) -> R<Option<String>> {
 }
 
 pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
-    const ALLOWED: &[&str] = &["scan.exclude", "ui.theme", "ui.workspace"];
+    const ALLOWED: &[&str] = &["scan.exclude", "ui.theme", "ui.workspace", "ui.dashboard", "health.weights", "automation.permission"];
     if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
     if value.len() > 2000 { return Err("Setting value too long".into()); }
     conn.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).map_err(e)?;

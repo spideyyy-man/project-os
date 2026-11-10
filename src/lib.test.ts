@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyProjectInput, emptyTaskInput, formatPercent, initials, parseTags, validateProject, validateTask } from "./lib";
+import { emptyProjectInput, emptyTaskInput, formatMinutes, formatPercent, initials, monthGrid, parseTags, validateProject, validateTask, weekStart } from "./lib";
 
 describe("validateProject", () => {
   it("requires a name", () => {
@@ -26,4 +26,23 @@ describe("helpers", () => {
     expect(formatPercent(49.6)).toBe("50%");
   });
   it("builds initials", () => expect(initials("project os")).toBe("PO"));
+});
+
+describe("calendar helpers", () => {
+  it("finds the Monday of a week", () => {
+    expect(weekStart("2026-11-10")).toBe("2026-11-09");
+    expect(weekStart("2026-11-09")).toBe("2026-11-09");
+    expect(weekStart("2026-11-15")).toBe("2026-11-09");
+  });
+  it("builds a 6-week month grid starting on Monday", () => {
+    const g = monthGrid(2026, 10); // November 2026 starts on a Sunday
+    expect(g).toHaveLength(42);
+    expect(g[0]).toBe("2026-10-26");
+    expect(g).toContain("2026-11-30");
+  });
+  it("formats minutes", () => {
+    expect(formatMinutes(45)).toBe("45m");
+    expect(formatMinutes(90)).toBe("1h 30m");
+    expect(formatMinutes(120)).toBe("2h");
+  });
 });

@@ -33,13 +33,21 @@ export interface SearchHit { kind: "project" | "task"; id: string; projectId: st
 
 export interface Phase { id: string; projectId: string; name: string; position: number; weight: number }
 export interface Task {
-  id: string; projectId: string; phaseId: string | null; parentId: string | null; title: string; description: string;
-  status: TaskStatus; priority: Priority; dueDate: string | null; estimateMinutes: number | null;
+  id: string; projectId: string; phaseId: string | null; parentId: string | null; milestoneId: string | null; title: string; description: string;
+  status: TaskStatus; priority: Priority; dueDate: string | null; estimateMinutes: number | null; actualMinutes: number | null;
+  assignee: string | null; blocker: string; dependsOn: string[];
   createdAt: number; updatedAt: number; completedAt: number | null;
 }
 export interface TaskInput {
-  projectId: string; phaseId: string | null; parentId: string | null; title: string; description: string;
-  status: TaskStatus; priority: Priority; dueDate: string | null; estimateMinutes: number | null;
+  projectId: string; phaseId: string | null; parentId: string | null; milestoneId: string | null; title: string; description: string;
+  status: TaskStatus; priority: Priority; dueDate: string | null; estimateMinutes: number | null; actualMinutes: number | null;
+  assignee: string | null; blocker: string;
 }
+export interface TaskHistory { id: number; taskId: string; fromStatus: string | null; toStatus: TaskStatus; changedAt: number }
+export interface Milestone { id: string; projectId: string; phaseId: string | null; title: string; dueDate: string | null; completedAt: number | null; createdAt: number }
+export interface WorkSession { id: number; projectId: string; taskId: string | null; kind: "planned" | "actual"; source: string; day: string; minutes: number; note: string; createdAt: number }
+export interface WorkSessionInput { projectId: string; taskId: string | null; kind: "planned" | "actual"; day: string; minutes: number; note: string }
+export interface TimeSummary { plannedMinutes: number; actualMinutes: number }
+export interface Recommendation { task: Task; projectName: string; score: number; reasons: string[] }
 export interface PhaseProgress { phaseId: string | null; completed: number; eligible: number; percent: number | null }
 export interface Progress { percent: number | null; completed: number; eligible: number; phases: PhaseProgress[] }

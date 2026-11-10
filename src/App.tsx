@@ -1,5 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronRight, Command, Folder, FolderSearch, LayoutDashboard, Plus, Search, Settings2, X } from "lucide-react";
+import { ChevronRight, Command, Folder, FolderSearch, LayoutDashboard, ListChecks, Plus, Search, Settings2, X } from "lucide-react";
 import { api, desktopAvailable, errorMessage } from "./api";
 import type { DashboardStats, Domain, Project, ProjectInput, SearchHit, Workspace } from "./types";
 import { todayISO } from "./lib";
@@ -8,8 +8,9 @@ import { Discovery } from "./components/Discovery";
 import { ProjectDetail } from "./components/ProjectDetail";
 import { ProjectModal } from "./components/ProjectModal";
 import { Settings } from "./components/Settings";
+import { MyTasks } from "./components/MyTasks";
 
-type Page = "Overview" | "Projects" | "Discovery" | "Settings";
+type Page = "Overview" | "Projects" | "Tasks" | "Discovery" | "Settings";
 const emptyStats: DashboardStats = { total: 0, active: 0, paused: 0, completed: 0, openTasks: 0, blockedTasks: 0, overdueTasks: 0, recentlyUpdated: [] };
 
 export default function App() {
@@ -85,6 +86,7 @@ export default function App() {
         <nav aria-label="Primary">
           {nav("Overview", <LayoutDashboard size={17} />, "Command Center")}
           {nav("Projects", <Folder size={17} />, "Projects", scoped.length)}
+          {nav("Tasks", <ListChecks size={17} />, "My Tasks")}
           {nav("Discovery", <FolderSearch size={17} />, "Discovery")}
           {nav("Settings", <Settings2 size={17} />, "Settings")}
         </nav>
@@ -107,7 +109,8 @@ export default function App() {
         {notice && <div className="notice-banner" role="status">{notice}<button aria-label="Dismiss notice" onClick={() => setNotice("")}><X size={14} /></button></div>}
         {selected
           ? <ProjectDetail key={selected.id} project={selected} workspaceName={workspaces.find(w => w.id === selected.workspaceId)?.name ?? "No workspace"} onBack={() => setSelectedId(null)} onEdit={() => setModal({ project: selected })} onChanged={refresh} onError={setError} />
-          : page === "Overview" ? <Overview stats={scopedStats} projects={scoped} onOpen={p => setSelectedId(p.id)} onNew={() => setModal({ project: null })} onBrowse={() => go("Projects")} />
+          : page === "Overview" ? <Overview stats={scopedStats} projects={scoped} onOpen={p => setSelectedId(p.id)} onOpenId={setSelectedId} onNew={() => setModal({ project: null })} onBrowse={() => go("Projects")} onError={setError} />
+          : page === "Tasks" ? <MyTasks projects={scoped} onOpenProject={setSelectedId} onError={setError} />
           : page === "Projects" ? (
             <div className="page-wrap">
               <div className="page-heading"><div><div className="eyebrow">PORTFOLIO</div><h1>Projects</h1><p>Everything you're building, organized and easy to resume.</p></div><button className="primary-btn" onClick={() => setModal({ project: null })}><Plus size={17} /> New project</button></div>
