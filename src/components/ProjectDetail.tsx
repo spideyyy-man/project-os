@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowDown, ArrowUp, Check, ExternalLink, Flag, Folder, Github, ListChecks, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ExternalLink, Flag, Folder, Github, ListChecks, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { Milestone, Phase, Priority, Progress, Project, ProjectEvent, Task, TaskStatus, TimeSummary, WorkSession } from "../types";
+import type { Milestone, Phase, Priority, Progress, Project, Task, TaskStatus, TimeSummary, WorkSession } from "../types";
 import { TASK_STATUSES, emptyTaskInput, formatDate, formatMinutes, formatPercent, todayISO, validateTask, weekStart } from "../lib";
 import { Board } from "./Board";
 import { CalendarView } from "./CalendarView";
 import { TaskModal } from "./TaskModal";
+import { ActivityTab, EvidenceTab, SessionsTab } from "./Engineering";
 
-export type DetailTab = "overview" | "roadmap" | "tasks" | "time" | "activity";
-const TABS: { id: DetailTab; label: string }[] = [
+const TABS = [
   { id: "overview", label: "Overview" }, { id: "roadmap", label: "Roadmap" }, { id: "tasks", label: "Tasks" },
-  { id: "time", label: "Time" }, { id: "activity", label: "Activity" },
+  { id: "time", label: "Time" }, { id: "activity", label: "Activity" }, { id: "sessions", label: "Sessions" }, { id: "evidence", label: "Evidence" },
 ];
 
 interface Props {
@@ -24,13 +24,12 @@ export interface ProjectData { tasks: Task[]; phases: Phase[]; milestones: Miles
 
 export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [] }: Props) {
   const [tab, setTab] = useState<string>("overview");
-  const [events, setEvents] = useState<ProjectEvent[]>([]);
   const [data, setData] = useState<ProjectData>({ tasks: [], phases: [], milestones: [], progress: null });
 
   const load = useCallback(async () => {
     try {
-      const [ev, tasks, phases, pr, milestones] = await Promise.all([api.projectEvents(p.id), api.listTasks(p.id), api.listPhases(p.id), api.projectProgress(p.id), api.listMilestones(p.id)]);
-      setEvents(ev); setData({ tasks, phases, milestones, progress: pr });
+      const [tasks, phases, pr, milestones] = await Promise.all([api.listTasks(p.id), api.listPhases(p.id), api.projectProgress(p.id), api.listMilestones(p.id)]);
+      setData({ tasks, phases, milestones, progress: pr });
     } catch (e) { onError(errorMessage(e)); }
   }, [p.id, onError]);
   useEffect(() => { void load(); }, [load]);
@@ -72,11 +71,9 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
       {tab === "roadmap" && <RoadmapTab project={p} data={data} run={run} onError={onError} />}
       {tab === "tasks" && <TasksTab project={p} data={data} run={run} onChanged={changed} />}
       {tab === "time" && <TimeTab project={p} tasks={data.tasks} onError={onError} />}
-      {tab === "activity" && (
-        <div className="panel"><div className="panel-heading"><div><h3>Activity timeline</h3><p>Recorded project changes (manual and system)</p></div><Activity size={17} /></div>
-          {events.length ? events.map(e => <div className="event-row" key={e.id}><i /><div><strong>{e.message}</strong><small>{e.eventType} · {formatDate(e.createdAt)}</small></div></div>) : <div className="panel-empty">Project events will appear here.</div>}
-        </div>
-      )}
+      {tab === "activity" && <ActivityTab project={p} onError={onError} onChanged={changed} />}
+      {tab === "sessions" && <SessionsTab project={p} onError={onError} />}
+      {tab === "evidence" && <EvidenceTab project={p} tasks={data.tasks} onError={onError} onChanged={changed} />}
       {extraTabs.find(t => t.id === tab)?.render()}
     </div>
   );

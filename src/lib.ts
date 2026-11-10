@@ -44,6 +44,14 @@ export function weekStart(day: string): string {
   return iso(d);
 }
 
+export function timeAgo(unix: number, now = Date.now() / 1000): string {
+  const s = Math.max(0, Math.round(now - unix));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
+
 export const formatMinutes = (m: number) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`);
 
 /** Calendar grid: 6 weeks starting on the Monday on/before the 1st of the month (month is 0-based). */

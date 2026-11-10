@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanRoot,
-  SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory,
+  SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult,
 } from "./types";
 
 export const desktopAvailable = isTauri();
@@ -64,4 +64,20 @@ export const api = {
   deleteWorkSession: (id: number) => call<void>("delete_work_session", { id }),
   timeSummary: (projectId: string | null, since: string) => call<TimeSummary>("time_summary", { projectId, since }),
   recommend: (today: string, availableMinutes: number | null) => call<Recommendation[]>("recommend", { today, availableMinutes }),
+
+  syncGit: (projectId: string) => call<GitStatus>("sync_git", { projectId }),
+  listCommits: (projectId: string | null, limit: number) => call<[string, GitCommit][]>("list_commits", { projectId, limit }),
+  recordEngEvent: (projectId: string, kind: string, status: string, note: string) => call<EngEvent>("record_eng_event", { projectId, kind, status, note }),
+  listEngEvents: (projectId: string | null) => call<EngEvent[]>("list_eng_events", { projectId }),
+  attachEvidence: (taskId: string, kind: string, reference: string, note: string) => call<Evidence>("attach_evidence", { taskId, kind, reference, note }),
+  listEvidence: (projectId: string) => call<Evidence[]>("list_evidence", { projectId }),
+  removeEvidence: (id: number) => call<void>("remove_evidence", { id }),
+  suggestEvidence: (projectId: string) => call<EvidenceSuggestion[]>("suggest_evidence", { projectId }),
+  projectTimeline: (projectId: string) => call<TimelineItem[]>("project_timeline", { projectId }),
+  discoverSessions: () => call<DiscoveryResult>("discover_sessions"),
+  listSessions: (projectId: string | null) => call<Session[]>("list_sessions", { projectId }),
+  setSessionLink: (sessionId: string, projectId: string, status: string) => call<void>("set_session_link", { sessionId, projectId, status }),
+  setSessionSummary: (sessionId: string, summary: string) => call<void>("set_session_summary", { sessionId, summary }),
+  launchClaude: (projectId: string, resume: string | null) => call<void>("launch_claude", { projectId, resume }),
+  openProjectFolder: (projectId: string) => call<void>("open_project_folder", { projectId }),
 };

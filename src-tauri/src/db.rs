@@ -111,7 +111,41 @@ CREATE INDEX idx_history_task ON task_history(task_id);
 CREATE INDEX idx_sessions_project ON work_sessions(project_id, day);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+/// v4 (Stage 3): git activity, engineering (build/test/deploy) events, Claude sessions, evidence.
+const V4: &str = "
+CREATE TABLE git_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  hash TEXT NOT NULL, author TEXT NOT NULL, committed_at INTEGER NOT NULL, subject TEXT NOT NULL,
+  UNIQUE(project_id, hash)
+);
+CREATE TABLE engineering_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('build','test','deploy')), status TEXT NOT NULL CHECK(status IN ('passed','failed')),
+  note TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'manual', occurred_at INTEGER NOT NULL
+);
+CREATE TABLE claude_sessions (
+  id TEXT PRIMARY KEY, file_path TEXT NOT NULL, cwd TEXT, started_at INTEGER, ended_at INTEGER,
+  user_messages INTEGER NOT NULL DEFAULT 0, first_prompt TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+  file_mtime INTEGER NOT NULL DEFAULT 0, discovered_at INTEGER NOT NULL
+);
+CREATE TABLE session_project_links (
+  session_id TEXT NOT NULL REFERENCES claude_sessions(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK(status IN ('confirmed','suggested','rejected')), method TEXT NOT NULL,
+  PRIMARY KEY(session_id, project_id)
+);
+CREATE TABLE task_evidence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, reference TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  classification TEXT NOT NULL CHECK(classification IN ('verified','inferred','unverified')), created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_git_project ON git_events(project_id, committed_at DESC);
+CREATE INDEX idx_eng_project ON engineering_events(project_id, occurred_at DESC);
+CREATE INDEX idx_links_project ON session_project_links(project_id);
+CREATE INDEX idx_evidence_task ON task_evidence(task_id);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;

@@ -120,19 +120,6 @@ pub fn time_summary(conn: &Connection, project_id: Option<&str>, since: &str) ->
 }
 
 // ---------- recommendations ----------
-fn days_between(a: &str, b: &str) -> Option<i64> {
-    let d = |s: &str| -> Option<i64> {
-        let (y, m, dd) = (s.get(0..4)?.parse::<i64>().ok()?, s.get(5..7)?.parse::<i64>().ok()?, s.get(8..10)?.parse::<i64>().ok()?);
-        // days from civil (Howard Hinnant's algorithm)
-        let y = if m <= 2 { y - 1 } else { y };
-        let era = y.div_euclid(400);
-        let yoe = y - era * 400;
-        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + dd - 1;
-        Some(era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy)
-    };
-    Some(d(b)? - d(a)?)
-}
-
 pub fn days_until(today: &str, date: &str) -> Option<i64> { days_between(today, date) }
 
 /// Pure scoring so the explanation always matches the number. `available_minutes` is optional.
