@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyProjectInput, emptyTaskInput, formatMinutes, formatPercent, initials, monthGrid, parseTags, validateProject, validateTask, weekStart } from "./lib";
+import { emptyProjectInput, emptyTaskInput, formatMinutes, formatPercent, initials, monthGrid, parseTags, validateProject, validateTask, weekStart, timeAgo } from "./lib";
 
 describe("validateProject", () => {
   it("requires a name", () => {
@@ -44,5 +44,13 @@ describe("calendar helpers", () => {
     expect(formatMinutes(45)).toBe("45m");
     expect(formatMinutes(90)).toBe("1h 30m");
     expect(formatMinutes(120)).toBe("2h");
+  });
+});
+
+describe("timeAgo", () => {
+  it("formats relative times", () => {
+    expect(timeAgo(1000, 1030)).toBe("just now");
+    expect(timeAgo(1000, 1000 + 5 * 60)).toBe("5 min ago");
+    expect(timeAgo(0, 3 * 86400)).toBe("3 d ago");
   });
 });

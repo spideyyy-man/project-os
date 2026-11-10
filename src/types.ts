@@ -51,3 +51,14 @@ export interface TimeSummary { plannedMinutes: number; actualMinutes: number }
 export interface Recommendation { task: Task; projectName: string; score: number; reasons: string[] }
 export interface PhaseProgress { phaseId: string | null; completed: number; eligible: number; percent: number | null }
 export interface Progress { percent: number | null; completed: number; eligible: number; phases: PhaseProgress[] }
+
+export interface GitCommit { hash: string; author: string; committedAt: number; subject: string }
+export interface GitStatus { available: boolean; reason: string; branch: string | null; uncommitted: number; branches: [string, number][]; imported: number }
+export interface EngEvent { id: number; projectId: string; kind: "build" | "test" | "deploy"; status: "passed" | "failed"; note: string; source: string; occurredAt: number }
+export type Classification = "verified" | "inferred" | "unverified";
+export interface Evidence { id: number; taskId: string; kind: string; reference: string; note: string; classification: Classification; createdAt: number }
+export interface EvidenceSuggestion { taskId: string; taskTitle: string; taskStatus: string; kind: string; reference: string; detail: string; classification: Classification; reason: string }
+export interface TimelineItem { kind: string; title: string; detail: string; at: number }
+export interface SessionLink { projectId: string; status: "confirmed" | "suggested" | "rejected"; method: string }
+export interface Session { id: string; cwd: string | null; startedAt: number | null; endedAt: number | null; userMessages: number; firstPrompt: string; summary: string; fileMtime: number; links: SessionLink[] }
+export interface DiscoveryResult { available: boolean; reason: string; root: string; scanned: number; updated: number }

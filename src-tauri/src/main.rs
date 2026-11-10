@@ -1,5 +1,7 @@
 ﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity;
+mod claude;
 mod db;
 mod planning;
 mod projects;
@@ -12,6 +14,8 @@ use rusqlite::Connection;
 use scan::{Candidate, ScanHistory, ScanRoot};
 use std::sync::Mutex;
 use tauri::{Manager, State};
+use activity::{EngEvent, Evidence, EvidenceSuggestion, GitCommit, GitStatus, TimelineItem};
+use claude::{DiscoveryResult, Session};
 use planning::{Milestone, Recommendation, TimeSummary, WorkSession, WorkSessionInput};
 use tasks::{Phase, Progress, Task, TaskHistory, TaskInput};
 
@@ -74,6 +78,23 @@ fn with<T>(db: &State<Db>, f: impl FnOnce(&Connection) -> R<T>) -> R<T> {
 #[tauri::command] fn list_work_sessions(project_id: Option<String>, db: State<Db>) -> R<Vec<WorkSession>> { with(&db, |c| planning::list_work_sessions(c, project_id.as_deref())) }
 #[tauri::command] fn delete_work_session(id: i64, db: State<Db>) -> R<()> { with(&db, |c| planning::delete_work_session(c, id)) }
 #[tauri::command] fn time_summary(project_id: Option<String>, since: String, db: State<Db>) -> R<TimeSummary> { with(&db, |c| planning::time_summary(c, project_id.as_deref(), &since)) }
+#[tauri::command] fn sync_git(project_id: String, db: State<Db>) -> R<GitStatus> { with(&db, |c| activity::sync_git(c, &project_id)) }
+#[tauri::command] fn list_commits(project_id: Option<String>, limit: i64, db: State<Db>) -> R<Vec<(String, GitCommit)>> { with(&db, |c| activity::list_commits(c, project_id.as_deref(), limit.clamp(1, 500))) }
+#[tauri::command] fn record_eng_event(project_id: String, kind: String, status: String, note: String, db: State<Db>) -> R<EngEvent> { with(&db, |c| activity::record_eng_event(c, &project_id, &kind, &status, &note)) }
+#[tauri::command] fn list_eng_events(project_id: Option<String>, db: State<Db>) -> R<Vec<EngEvent>> { with(&db, |c| activity::list_eng_events(c, project_id.as_deref())) }
+#[tauri::command] fn attach_evidence(task_id: String, kind: String, reference: String, note: String, db: State<Db>) -> R<Evidence> { with(&db, |c| activity::attach_evidence(c, &task_id, &kind, &reference, &note)) }
+#[tauri::command] fn list_evidence(project_id: String, db: State<Db>) -> R<Vec<Evidence>> { with(&db, |c| activity::list_evidence(c, &project_id)) }
+#[tauri::command] fn remove_evidence(id: i64, db: State<Db>) -> R<()> { with(&db, |c| activity::remove_evidence(c, id)) }
+#[tauri::command] fn suggest_evidence(project_id: String, db: State<Db>) -> R<Vec<EvidenceSuggestion>> { with(&db, |c| activity::suggest_evidence(c, &project_id)) }
+#[tauri::command] fn project_timeline(project_id: String, db: State<Db>) -> R<Vec<TimelineItem>> { with(&db, |c| activity::timeline(c, &project_id, 200)) }
+
+#[tauri::command] fn discover_sessions(db: State<Db>) -> R<DiscoveryResult> { with(&db, claude::discover_sessions) }
+#[tauri::command] fn list_sessions(project_id: Option<String>, db: State<Db>) -> R<Vec<Session>> { with(&db, |c| claude::list_sessions(c, project_id.as_deref(), 300)) }
+#[tauri::command] fn set_session_link(session_id: String, project_id: String, status: String, db: State<Db>) -> R<()> { with(&db, |c| claude::set_link(c, &session_id, &project_id, &status)) }
+#[tauri::command] fn set_session_summary(session_id: String, summary: String, db: State<Db>) -> R<()> { with(&db, |c| claude::set_summary(c, &session_id, &summary)) }
+#[tauri::command] fn launch_claude(project_id: String, resume: Option<String>, db: State<Db>) -> R<()> { with(&db, |c| claude::launch(c, &project_id, resume.as_deref())) }
+#[tauri::command] fn open_project_folder(project_id: String, db: State<Db>) -> R<()> { with(&db, |c| claude::open_folder(c, &project_id)) }
+
 #[tauri::command] fn recommend(today: String, available_minutes: Option<i64>, db: State<Db>) -> R<Vec<Recommendation>> { with(&db, |c| planning::recommend(c, &today, available_minutes, 5)) }
 
 fn main() {
@@ -94,7 +115,10 @@ fn main() {
             list_tasks, create_task, update_task, set_task_status, project_progress,
             list_all_tasks, task_history, set_dependencies, update_phase, move_phase,
             list_milestones, add_milestone, set_milestone_done, delete_milestone,
-            add_work_session, list_work_sessions, delete_work_session, time_summary, recommend
+            add_work_session, list_work_sessions, delete_work_session, time_summary, recommend,
+            sync_git, list_commits, record_eng_event, list_eng_events, attach_evidence, list_evidence, remove_evidence,
+            suggest_evidence, project_timeline,
+            discover_sessions, list_sessions, set_session_link, set_session_summary, launch_claude, open_project_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Project OS");
