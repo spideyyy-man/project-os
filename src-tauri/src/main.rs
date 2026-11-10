@@ -1,6 +1,8 @@
 ﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod activity;
+mod automation;
+mod calendar;
 mod claude;
 mod db;
 mod intel;
@@ -13,15 +15,17 @@ mod util;
 use projects::{DashboardStats, Domain, Project, ProjectEvent, ProjectInput, SearchHit, Workspace};
 use rusqlite::Connection;
 use scan::{Candidate, ScanHistory, ScanRoot};
-use std::sync::Mutex;
+use std::{path::PathBuf, sync::Mutex};
 use tauri::{Manager, State};
 use activity::{EngEvent, Evidence, EvidenceSuggestion, GitCommit, GitStatus, TimelineItem};
+use automation::{Approval, AuditEntry, Execution, Job, JobInput};
+use calendar::{Block, Conflict, Reminder};
 use claude::{DiscoveryResult, Session};
 use intel::{Debt, Decision, DecisionInput, Health, Insight, Knowledge, KnowledgeInput, Revision};
 use planning::{Milestone, Recommendation, TimeSummary, WorkSession, WorkSessionInput};
 use tasks::{Phase, Progress, Task, TaskHistory, TaskInput};
 
-struct Db(Mutex<Connection>);
+struct Db(Mutex<Connection>, PathBuf);
 
 type R<T> = Result<T, String>;
 
@@ -114,13 +118,81 @@ fn with<T>(db: &State<Db>, f: impl FnOnce(&Connection) -> R<T>) -> R<T> {
 
 #[tauri::command] fn recommend(today: String, available_minutes: Option<i64>, db: State<Db>) -> R<Vec<Recommendation>> { with(&db, |c| planning::recommend(c, &today, available_minutes, 5)) }
 
+/// Runs an approved execution on a worker thread with its own connection so the UI stays responsive.
+fn spawn_execution(db_path: PathBuf, exec_id: i64) {
+    std::thread::spawn(move || {
+        if let Ok(conn) = db::open(&db_path) { let _ = automation::start_blocking(&conn, exec_id); }
+    });
+}
+
+#[tauri::command] fn list_jobs(project_id: Option<String>, db: State<Db>) -> R<Vec<Job>> { with(&db, |c| automation::list_jobs(c, project_id.as_deref())) }
+#[tauri::command] fn create_job(input: JobInput, db: State<Db>) -> R<Job> { with(&db, |c| automation::create_job(c, &input)) }
+#[tauri::command] fn update_job(id: String, input: JobInput, db: State<Db>) -> R<Job> { with(&db, |c| automation::update_job(c, &id, &input)) }
+#[tauri::command] fn delete_job(id: String, db: State<Db>) -> R<()> { with(&db, |c| automation::delete_job(c, &id)) }
+#[tauri::command] fn schedule_job(id: String, today: String, db: State<Db>) -> R<Job> { with(&db, |c| automation::schedule_job(c, &id, &today)) }
+#[tauri::command] fn pause_job(id: String, db: State<Db>) -> R<Job> { with(&db, |c| automation::pause_job(c, &id)) }
+#[tauri::command] fn run_job(id: String, db: State<Db>) -> R<Execution> {
+    let (x, start) = with(&db, |c| automation::request_run(c, &id, "manual", 1))?;
+    if start { spawn_execution(db.1.clone(), x.id); }
+    Ok(x)
+}
+#[tauri::command] fn retry_execution(id: i64, db: State<Db>) -> R<Execution> {
+    let (x, start) = with(&db, |c| automation::retry(c, id))?;
+    if start { spawn_execution(db.1.clone(), x.id); }
+    Ok(x)
+}
+#[tauri::command] fn cancel_execution(id: i64, db: State<Db>) -> R<()> { with(&db, |c| automation::cancel(c, id)) }
+#[tauri::command] fn list_executions(job_id: Option<String>, db: State<Db>) -> R<Vec<Execution>> { with(&db, |c| automation::list_executions(c, job_id.as_deref(), 100)) }
+#[tauri::command] fn list_approvals(pending_only: bool, db: State<Db>) -> R<Vec<Approval>> { with(&db, |c| automation::list_approvals(c, pending_only)) }
+#[tauri::command] fn decide_approval(id: i64, approve: bool, note: String, db: State<Db>) -> R<()> {
+    if let Some(exec) = with(&db, |c| automation::decide(c, id, approve, &note))? { spawn_execution(db.1.clone(), exec); }
+    Ok(())
+}
+#[tauri::command] fn list_audit(db: State<Db>) -> R<Vec<AuditEntry>> { with(&db, |c| automation::list_audit(c, 300)) }
+#[tauri::command] fn automation_policy(db: State<Db>) -> R<String> { with(&db, automation::policy) }
+#[tauri::command] fn job_occurrences(from: String, to: String, db: State<Db>) -> R<Vec<(String, String, String, String, Option<String>)>> {
+    with(&db, |c| Ok(automation::list_jobs(c, None)?.into_iter().filter(|j| j.status == "scheduled")
+        .flat_map(|j| automation::occurrences(&j, &from, &to).into_iter().map(move |d| (j.id.clone(), j.name.clone(), j.project_id.clone(), d, j.run_time.clone()))).collect()))
+}
+#[tauri::command] fn add_block(project_id: String, task_id: Option<String>, day: String, start_time: String, minutes: i64, note: String, db: State<Db>) -> R<Block> { with(&db, |c| calendar::add_block(c, &project_id, task_id, &day, &start_time, minutes, &note)) }
+#[tauri::command] fn list_blocks(from: String, to: String, db: State<Db>) -> R<Vec<Block>> { with(&db, |c| calendar::list_blocks(c, &from, &to)) }
+#[tauri::command] fn block_conflicts(from: String, to: String, db: State<Db>) -> R<Vec<Conflict>> { with(&db, |c| Ok(calendar::conflicts(&calendar::list_blocks(c, &from, &to)?))) }
+#[tauri::command] fn add_reminder(project_id: Option<String>, title: String, day: String, time: Option<String>, db: State<Db>) -> R<Reminder> { with(&db, |c| calendar::add_reminder(c, project_id, &title, &day, time)) }
+#[tauri::command] fn list_reminders(from: String, to: String, db: State<Db>) -> R<Vec<Reminder>> { with(&db, |c| calendar::list_reminders(c, &from, &to)) }
+#[tauri::command] fn set_reminder_done(id: i64, done: bool, db: State<Db>) -> R<()> { with(&db, |c| calendar::set_reminder_done(c, id, done)) }
+#[tauri::command] fn delete_reminder(id: i64, db: State<Db>) -> R<()> { with(&db, |c| calendar::delete_reminder(c, id)) }
+#[tauri::command] fn backup_database(db: State<Db>) -> R<String> {
+    let dir = db.1.parent().map(PathBuf::from).ok_or("Unknown data folder")?;
+    with(&db, |c| db::backup(c, &dir))
+}
+
+/// Same location Tauri uses for `app_data_dir()` on Windows (identifier from tauri.conf.json).
+fn headless_db_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var("APPDATA").ok()?).join("dev.spideyy.projectos").join("project-os.sqlite"))
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let (Some("--run-job"), Some(id)) = (args.get(1).map(String::as_str), args.get(2)) {
+        // Headless mode for Windows Task Scheduler: no window, run one job, record the result, exit.
+        let code = match headless_db_path().ok_or("APPDATA is not set".to_string()).and_then(|p| automation::run_headless(&p, id)) {
+            Ok(msg) => { eprintln!("{msg}"); 0 }
+            Err(err) => {
+                eprintln!("{err}");
+                if let Some(p) = headless_db_path() { if let Ok(c) = db::open(&p) { let _ = automation::audit(&c, "scheduler", "job.skipped", id, &err); } }
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     tauri::Builder::default()
         .setup(|app| {
             let mut path = app.path().app_data_dir()?;
             std::fs::create_dir_all(&path)?;
             path.push("project-os.sqlite");
-            app.manage(Db(Mutex::new(db::open(&path)?)));
+            let conn = db::open(&path)?;
+            let _ = automation::recover_interrupted(&conn); // runs cut off by a crash/reboot become "failed", not stuck
+            app.manage(Db(Mutex::new(conn), path));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -137,7 +209,10 @@ fn main() {
             suggest_evidence, project_timeline,
             discover_sessions, list_sessions, set_session_link, set_session_summary, launch_claude, open_project_folder,
             list_knowledge, add_knowledge, update_knowledge, supersede_knowledge, knowledge_revisions, list_decisions, add_decision,
-            list_debt, add_debt, set_debt_status, project_health, portfolio_health, insights, project_report
+            list_debt, add_debt, set_debt_status, project_health, portfolio_health, insights, project_report,
+            list_jobs, create_job, update_job, delete_job, schedule_job, pause_job, run_job, retry_execution, cancel_execution,
+            list_executions, list_approvals, decide_approval, list_audit, automation_policy, job_occurrences,
+            add_block, list_blocks, block_conflicts, add_reminder, list_reminders, set_reminder_done, delete_reminder, backup_database
         ])
         .run(tauri::generate_context!())
         .expect("error while running Project OS");

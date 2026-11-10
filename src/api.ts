@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanRoot,
-  SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult, Knowledge, KnowledgeInput, Revision, Decision, DecisionInput, Debt, Health, Insight,
+  SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult, Knowledge, KnowledgeInput, Revision, Decision, DecisionInput, Debt, Health, Insight, Job, JobInput, Execution, Approval, AuditEntry, Block, Conflict, Reminder,
 } from "./types";
 
 export const desktopAvailable = isTauri();
@@ -95,4 +95,28 @@ export const api = {
   portfolioHealth: (today: string) => call<Health[]>("portfolio_health", { today }),
   insights: (today: string) => call<Insight[]>("insights", { today }),
   projectReport: (projectId: string, today: string) => call<string>("project_report", { projectId, today }),
+
+  listJobs: (projectId: string | null) => call<Job[]>("list_jobs", { projectId }),
+  createJob: (input: JobInput) => call<Job>("create_job", { input }),
+  updateJob: (id: string, input: JobInput) => call<Job>("update_job", { id, input }),
+  deleteJob: (id: string) => call<void>("delete_job", { id }),
+  scheduleJob: (id: string, today: string) => call<Job>("schedule_job", { id, today }),
+  pauseJob: (id: string) => call<Job>("pause_job", { id }),
+  runJob: (id: string) => call<Execution>("run_job", { id }),
+  retryExecution: (id: number) => call<Execution>("retry_execution", { id }),
+  cancelExecution: (id: number) => call<void>("cancel_execution", { id }),
+  listExecutions: (jobId: string | null) => call<Execution[]>("list_executions", { jobId }),
+  listApprovals: (pendingOnly: boolean) => call<Approval[]>("list_approvals", { pendingOnly }),
+  decideApproval: (id: number, approve: boolean, note: string) => call<void>("decide_approval", { id, approve, note }),
+  listAudit: () => call<AuditEntry[]>("list_audit"),
+  automationPolicy: () => call<string>("automation_policy"),
+  jobOccurrences: (from: string, to: string) => call<[string, string, string, string, string | null][]>("job_occurrences", { from, to }),
+  addBlock: (projectId: string, taskId: string | null, day: string, startTime: string, minutes: number, note: string) => call<Block>("add_block", { projectId, taskId, day, startTime, minutes, note }),
+  listBlocks: (from: string, to: string) => call<Block[]>("list_blocks", { from, to }),
+  blockConflicts: (from: string, to: string) => call<Conflict[]>("block_conflicts", { from, to }),
+  addReminder: (projectId: string | null, title: string, day: string, time: string | null) => call<Reminder>("add_reminder", { projectId, title, day, time }),
+  listReminders: (from: string, to: string) => call<Reminder[]>("list_reminders", { from, to }),
+  setReminderDone: (id: number, done: boolean) => call<void>("set_reminder_done", { id, done }),
+  deleteReminder: (id: number) => call<void>("delete_reminder", { id }),
+  backupDatabase: () => call<string>("backup_database"),
 };

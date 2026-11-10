@@ -1,5 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useState } from "react";
-import { BarChart3, BookOpen, Bot, ChevronRight, Command, Folder, FolderSearch, LayoutDashboard, ListChecks, Plus, Search, Settings2, X } from "lucide-react";
+import { BarChart3, BookOpen, Bot, CalendarDays, CalendarClock, ChevronRight, Command, Folder, FolderSearch, LayoutDashboard, ListChecks, Plus, Search, Settings2, X } from "lucide-react";
 import { api, desktopAvailable, errorMessage } from "./api";
 import type { DashboardStats, Domain, Project, ProjectInput, SearchHit, Workspace } from "./types";
 import { todayISO } from "./lib";
@@ -11,8 +11,10 @@ import { Settings } from "./components/Settings";
 import { MyTasks } from "./components/MyTasks";
 import { ClaudePage, LiveActivityWidget } from "./components/Engineering";
 import { AnalyticsPage, InsightsWidget, KnowledgePage } from "./components/Intel";
+import { ApprovalsWidget, AutomationsPage } from "./components/Automation";
+import { CalendarPage } from "./components/CalendarPage";
 
-type Page = "Overview" | "Projects" | "Tasks" | "Claude" | "Knowledge" | "Analytics" | "Discovery" | "Settings";
+type Page = "Overview" | "Projects" | "Tasks" | "Calendar" | "Claude" | "Automations" | "Knowledge" | "Analytics" | "Discovery" | "Settings";
 const emptyStats: DashboardStats = { total: 0, active: 0, paused: 0, completed: 0, openTasks: 0, blockedTasks: 0, overdueTasks: 0, recentlyUpdated: [] };
 
 export default function App() {
@@ -89,7 +91,9 @@ export default function App() {
           {nav("Overview", <LayoutDashboard size={17} />, "Command Center")}
           {nav("Projects", <Folder size={17} />, "Projects", scoped.length)}
           {nav("Tasks", <ListChecks size={17} />, "My Tasks")}
+          {nav("Calendar", <CalendarDays size={17} />, "Calendar")}
           {nav("Claude", <Bot size={17} />, "Claude Code")}
+          {nav("Automations", <CalendarClock size={17} />, "Automations")}
           {nav("Knowledge", <BookOpen size={17} />, "Knowledge")}
           {nav("Analytics", <BarChart3 size={17} />, "Analytics")}
           {nav("Discovery", <FolderSearch size={17} />, "Discovery")}
@@ -116,7 +120,10 @@ export default function App() {
           ? <ProjectDetail key={selected.id} project={selected} workspaceName={workspaces.find(w => w.id === selected.workspaceId)?.name ?? "No workspace"} onBack={() => setSelectedId(null)} onEdit={() => setModal({ project: selected })} onChanged={refresh} onError={setError} />
           : page === "Overview" ? <Overview stats={scopedStats} projects={scoped} onOpen={p => setSelectedId(p.id)} onOpenId={setSelectedId} onNew={() => setModal({ project: null })} onBrowse={() => go("Projects")} onError={setError}
               extraWidgets={[{ id: "activity", title: "Engineering activity", render: () => <LiveActivityWidget projects={scoped} onOpenId={setSelectedId} onError={setError} /> },
-                { id: "intel", title: "Engineering intelligence", render: () => <InsightsWidget projects={scoped} onOpenId={setSelectedId} onError={setError} /> }]} />
+                { id: "intel", title: "Engineering intelligence", render: () => <InsightsWidget projects={scoped} onOpenId={setSelectedId} onError={setError} /> },
+                { id: "automation", title: "Automation", render: () => <ApprovalsWidget projects={scoped} onOpenAutomations={() => go("Automations")} onError={setError} /> }]} />
+          : page === "Calendar" ? <CalendarPage projects={scoped} onOpenProject={setSelectedId} onError={setError} />
+          : page === "Automations" ? <AutomationsPage projects={projects} onError={setError} onNotice={setNotice} />
           : page === "Knowledge" ? <KnowledgePage projects={scoped} onOpenProject={setSelectedId} onError={setError} />
           : page === "Analytics" ? <AnalyticsPage projects={scoped} onOpenProject={setSelectedId} onError={setError} />
           : page === "Claude" ? <ClaudePage projects={projects} onError={setError} onNotice={setNotice} />

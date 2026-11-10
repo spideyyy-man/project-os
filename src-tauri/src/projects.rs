@@ -293,10 +293,14 @@ pub fn get_setting(conn: &Connection, key: &str) -> R<Option<String>> {
 }
 
 pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
-    const ALLOWED: &[&str] = &["scan.exclude", "ui.theme", "ui.workspace", "ui.dashboard", "health.weights", "automation.permission", "claude.dir"];
+    const ALLOWED: &[&str] = &["scan.exclude", "ui.theme", "ui.workspace", "ui.dashboard", "health.weights", "automation.permission", "claude.dir",
+        "automation.claude_path", "automation.claude_config_dir"];
     if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
     if value.len() > 2000 { return Err("Setting value too long".into()); }
+    if key == "automation.permission" { one_of("automation policy", value, crate::automation::POLICIES)?; }
+    if key == "health.weights" && !value.trim().is_empty() && serde_json::from_str::<std::collections::HashMap<String, f64>>(value).is_err() { return Err(r#"Health weights must be JSON like {"delivery":0.4,"engineering":0.3,"execution":0.3}"#.into()); }
     conn.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).map_err(e)?;
+    if key.starts_with("automation.") { crate::automation::audit(conn, "user", "setting.change", key, value)?; }
     Ok(())
 }
 

@@ -75,3 +75,13 @@ export interface Dimension { name: string; weight: number; score: number | null;
 export type HealthStatus = "healthy" | "attention" | "at_risk" | "critical" | "insufficient_data" | "not_active";
 export interface Health { projectId: string; status: HealthStatus; score: number | null; dimensions: Dimension[]; suggestions: string[] }
 export interface Insight { kind: string; severity: "low" | "medium" | "high"; projectId: string | null; title: string; explanation: string }
+
+export type Policy = "read_only" | "suggest_only" | "execute_approved" | "execute_low_risk";
+export interface Job { id: string; projectId: string; taskId: string | null; name: string; prompt: string; schedule: "manual" | "once" | "daily" | "weekly"; runDay: string | null; runTime: string | null; weekday: number | null; permissionMode: "plan" | "acceptEdits"; requiresApproval: boolean; status: "draft" | "scheduled" | "paused"; osTask: string | null; createdAt: number; updatedAt: number }
+export interface JobInput { projectId: string; taskId: string | null; name: string; prompt: string; schedule: Job["schedule"]; runDay: string | null; runTime: string | null; weekday: number | null; permissionMode: Job["permissionMode"]; requiresApproval: boolean }
+export interface Execution { id: number; jobId: string; status: "pending_approval" | "executing" | "awaiting_approval" | "completed" | "failed" | "cancelled" | "rejected"; trigger: string; attempt: number; pid: number | null; startedAt: number | null; endedAt: number | null; exitCode: number | null; output: string; error: string; createdAt: number }
+export interface Approval { id: number; kind: "run_job" | "job_result"; executionId: number; projectId: string | null; summary: string; status: "pending" | "approved" | "rejected"; note: string; createdAt: number; decidedAt: number | null }
+export interface AuditEntry { id: number; actor: string; action: string; target: string; detail: string; createdAt: number }
+export interface Block { id: number; projectId: string; taskId: string | null; day: string; startTime: string | null; minutes: number; kind: "planned" | "actual"; note: string }
+export interface Conflict { day: string; a: number; b: number; overlapMinutes: number }
+export interface Reminder { id: number; projectId: string | null; title: string; day: string; time: string | null; done: boolean; createdAt: number }
