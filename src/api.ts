@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanRoot,
-  SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult,
+  SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult, Knowledge, KnowledgeInput, Revision, Decision, DecisionInput, Debt, Health, Insight,
 } from "./types";
 
 export const desktopAvailable = isTauri();
@@ -80,4 +80,19 @@ export const api = {
   setSessionSummary: (sessionId: string, summary: string) => call<void>("set_session_summary", { sessionId, summary }),
   launchClaude: (projectId: string, resume: string | null) => call<void>("launch_claude", { projectId, resume }),
   openProjectFolder: (projectId: string) => call<void>("open_project_folder", { projectId }),
+
+  listKnowledge: (projectId: string | null) => call<Knowledge[]>("list_knowledge", { projectId }),
+  addKnowledge: (input: KnowledgeInput) => call<Knowledge>("add_knowledge", { input }),
+  updateKnowledge: (id: string, title: string, body: string, reliability: string) => call<Knowledge>("update_knowledge", { id, title, body, reliability }),
+  supersedeKnowledge: (oldId: string, input: KnowledgeInput) => call<Knowledge>("supersede_knowledge", { oldId, input }),
+  knowledgeRevisions: (id: string) => call<Revision[]>("knowledge_revisions", { id }),
+  listDecisions: (projectId: string | null) => call<Decision[]>("list_decisions", { projectId }),
+  addDecision: (input: DecisionInput) => call<Decision>("add_decision", { input }),
+  listDebt: (projectId: string | null) => call<Debt[]>("list_debt", { projectId }),
+  addDebt: (projectId: string, kind: string, title: string, detail: string, severity: string) => call<void>("add_debt", { projectId, kind, title, detail, severity }),
+  setDebtStatus: (id: number, resolved: boolean) => call<void>("set_debt_status", { id, resolved }),
+  projectHealth: (projectId: string, today: string) => call<Health>("project_health", { projectId, today }),
+  portfolioHealth: (today: string) => call<Health[]>("portfolio_health", { today }),
+  insights: (today: string) => call<Insight[]>("insights", { today }),
+  projectReport: (projectId: string, today: string) => call<string>("project_report", { projectId, today }),
 };

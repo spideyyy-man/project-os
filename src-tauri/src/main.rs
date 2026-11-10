@@ -3,6 +3,7 @@
 mod activity;
 mod claude;
 mod db;
+mod intel;
 mod planning;
 mod projects;
 mod scan;
@@ -16,6 +17,7 @@ use std::sync::Mutex;
 use tauri::{Manager, State};
 use activity::{EngEvent, Evidence, EvidenceSuggestion, GitCommit, GitStatus, TimelineItem};
 use claude::{DiscoveryResult, Session};
+use intel::{Debt, Decision, DecisionInput, Health, Insight, Knowledge, KnowledgeInput, Revision};
 use planning::{Milestone, Recommendation, TimeSummary, WorkSession, WorkSessionInput};
 use tasks::{Phase, Progress, Task, TaskHistory, TaskInput};
 
@@ -95,6 +97,21 @@ fn with<T>(db: &State<Db>, f: impl FnOnce(&Connection) -> R<T>) -> R<T> {
 #[tauri::command] fn launch_claude(project_id: String, resume: Option<String>, db: State<Db>) -> R<()> { with(&db, |c| claude::launch(c, &project_id, resume.as_deref())) }
 #[tauri::command] fn open_project_folder(project_id: String, db: State<Db>) -> R<()> { with(&db, |c| claude::open_folder(c, &project_id)) }
 
+#[tauri::command] fn list_knowledge(project_id: Option<String>, db: State<Db>) -> R<Vec<Knowledge>> { with(&db, |c| intel::list_knowledge(c, project_id.as_deref())) }
+#[tauri::command] fn add_knowledge(input: KnowledgeInput, db: State<Db>) -> R<Knowledge> { with(&db, |c| intel::add_knowledge(c, &input)) }
+#[tauri::command] fn update_knowledge(id: String, title: String, body: String, reliability: String, db: State<Db>) -> R<Knowledge> { with(&db, |c| intel::update_knowledge(c, &id, &title, &body, &reliability)) }
+#[tauri::command] fn supersede_knowledge(old_id: String, input: KnowledgeInput, db: State<Db>) -> R<Knowledge> { with(&db, |c| intel::supersede_knowledge(c, &old_id, &input)) }
+#[tauri::command] fn knowledge_revisions(id: String, db: State<Db>) -> R<Vec<Revision>> { with(&db, |c| intel::knowledge_revisions(c, &id)) }
+#[tauri::command] fn list_decisions(project_id: Option<String>, db: State<Db>) -> R<Vec<Decision>> { with(&db, |c| intel::list_decisions(c, project_id.as_deref())) }
+#[tauri::command] fn add_decision(input: DecisionInput, db: State<Db>) -> R<Decision> { with(&db, |c| intel::add_decision(c, &input)) }
+#[tauri::command] fn list_debt(project_id: Option<String>, db: State<Db>) -> R<Vec<Debt>> { with(&db, |c| intel::list_debt(c, project_id.as_deref())) }
+#[tauri::command] fn add_debt(project_id: String, kind: String, title: String, detail: String, severity: String, db: State<Db>) -> R<()> { with(&db, |c| intel::add_debt(c, &project_id, &kind, &title, &detail, &severity)) }
+#[tauri::command] fn set_debt_status(id: i64, resolved: bool, db: State<Db>) -> R<()> { with(&db, |c| intel::set_debt_status(c, id, resolved)) }
+#[tauri::command] fn project_health(project_id: String, today: String, db: State<Db>) -> R<Health> { with(&db, |c| intel::project_health(c, &project_id, &today)) }
+#[tauri::command] fn portfolio_health(today: String, db: State<Db>) -> R<Vec<Health>> { with(&db, |c| intel::portfolio_health(c, &today)) }
+#[tauri::command] fn insights(today: String, db: State<Db>) -> R<Vec<Insight>> { with(&db, |c| intel::insights(c, &today)) }
+#[tauri::command] fn project_report(project_id: String, today: String, db: State<Db>) -> R<String> { with(&db, |c| intel::project_report(c, &project_id, &today)) }
+
 #[tauri::command] fn recommend(today: String, available_minutes: Option<i64>, db: State<Db>) -> R<Vec<Recommendation>> { with(&db, |c| planning::recommend(c, &today, available_minutes, 5)) }
 
 fn main() {
@@ -118,7 +135,9 @@ fn main() {
             add_work_session, list_work_sessions, delete_work_session, time_summary, recommend,
             sync_git, list_commits, record_eng_event, list_eng_events, attach_evidence, list_evidence, remove_evidence,
             suggest_evidence, project_timeline,
-            discover_sessions, list_sessions, set_session_link, set_session_summary, launch_claude, open_project_folder
+            discover_sessions, list_sessions, set_session_link, set_session_summary, launch_claude, open_project_folder,
+            list_knowledge, add_knowledge, update_knowledge, supersede_knowledge, knowledge_revisions, list_decisions, add_decision,
+            list_debt, add_debt, set_debt_status, project_health, portfolio_health, insights, project_report
         ])
         .run(tauri::generate_context!())
         .expect("error while running Project OS");
