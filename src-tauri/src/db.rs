@@ -215,7 +215,13 @@ CREATE INDEX idx_approvals_status ON approval_requests(status);
 CREATE INDEX idx_reminders_day ON reminders(day);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
+/// v7: each execution records the exact prompt and permission mode it was requested/approved with.
+const V7: &str = "
+ALTER TABLE job_executions ADD COLUMN prompt TEXT NOT NULL DEFAULT '';
+ALTER TABLE job_executions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'plan';
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;

@@ -1,21 +1,20 @@
 # Staged implementation plan
 
-| Stage | Scope | Status (2026-11-10) |
-|---|---|---|
-| 0 | Recon, architecture, schema, plan | Done (`findings.md`, `docs/`) |
-| 1 | Shell, design tokens, SQLite+migrations, workspaces/domains/tags, project CRUD, approved-root discovery + approval workflow, project detail, basic tasks/phases + progress, search, settings, activity history, dashboard foundation | Implemented, backend tested; UI not visually verified (see progress.md) |
-| 2 | Milestones, task dependencies, Kanban/list/calendar views, prioritisation + "next task" with explanation, work sessions (manual vs detected), project health foundation, dashboard customisation, phase reorder/weights UI | Not started |
-| 3 | Git read-only integration, Claude session discovery + matching queue, session summaries, evidence-based task proposals with approval, launch/resume | Not started |
-| 4 | Project memory with provenance, decisions/ADRs, tech debt, reports, composite health, recommendations | Not started |
-| 5 | Calendar + time-blocking, Task Scheduler-backed jobs, agent assignments, approvals, audit log, permission policies | Not started |
+| Stage | Scope | Status (2026-11-10) | Commit |
+|---|---|---|---|
+| 0 | Recon, architecture, schema, plan | Done | — |
+| 1 | Shell, design tokens, migrations, workspaces/domains/tags, projects, approved-root discovery, tasks/phases/progress, search, settings, activity, dashboard | Done | 8b87836, 4212261 |
+| 2 | Milestones, dependencies, task history, list/board/calendar views, My Tasks, work sessions, explained recommendations, dashboard customization | Done | 4860788 |
+| 3 | Read-only Git, Claude session discovery + matching, launch/resume, evidence with backend classification, timeline, manual build/test/deploy | Done | 259081d |
+| 4 | Knowledge with provenance/revisions, decisions, debt, composite health, insights, Markdown reports/context | Done | f8bbf27 |
+| 5 | Integrated calendar, time blocks + conflicts, reminders, scheduled Claude jobs via Task Scheduler, permission policy, approvals, audit, backups | Done | a0afb49 |
 
-## Next up (Stage 1 completion)
-1. Run the app interactively and walk the checklist in `docs/STAGE_1_TEST_PLAN.md`.
-2. Playwright/WebDriver E2E against the Tauri window (needs `tauri-driver` + msedgedriver; not installed).
-3. Project delete/archive-with-confirmation, project-edit of domains in Settings, light theme.
-4. Responsive pass: `body{min-width:1050px}` matches the window minimum; phone widths are out of scope for a desktop app.
+"Done" = implemented, unit-tested in Rust, type-checked and built. Automated UI tests are limited to pure helpers; see `docs/STAGE_1_TEST_PLAN.md` for the manual walkthrough.
 
-## Testing strategy
-- Rust: unit tests per module on in-memory SQLite (migrations, validation, discovery, progress, rollback).
-- Frontend: Vitest for pure logic (validation, formatting); component tests to add with `@testing-library/react` + jsdom (not installed yet — dependency decision for Stage 1b).
-- E2E: manual checklist now; automated via tauri-driver later.
+## Follow-ups
+1. End-to-end UI tests through `tauri-driver` (not installed; needs a global cargo install).
+2. Component tests (`@testing-library/react` + jsdom not installed yet).
+3. CI integration for build/test events (currently manual entry).
+4. Project delete/archive flow with confirmation, light theme, replace `prompt()`/`confirm()` with in-app dialogs.
+5. Move the discovery walk off the DB lock (spawn_blocking) for very large roots.
+6. Replace the placeholder icon (`npx tauri icon <png>`).

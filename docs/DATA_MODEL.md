@@ -1,30 +1,24 @@
 # Project OS — Data model
 
-Migrations live in `src-tauri/src/db.rs` (`PRAGMA user_version`). Each migration runs in a transaction.
+Migrations live in `src-tauri/src/db.rs` (`PRAGMA user_version`, one transaction per migration). Before an existing database is upgraded, a snapshot is written next to it (`project-os.sqlite.pre-vN.bak`).
 
-## v1 — original scaffold (kept verbatim; legacy DBs upgrade in place)
-`projects`, `project_locations` (unique normalized path), `project_links` (kind: github|live), `project_events` (append-only activity), `ignored_candidates`.
+| Version | Stage | Tables |
+|---|---|---|
+| v1 | scaffold (kept verbatim) | `projects`, `project_locations` (unique normalized path), `project_links` (github/live), `project_events` (append-only activity), `ignored_candidates` |
+| v2 | 1 | `workspaces` (seed "Personal"), `domains`, project cols `workspace_id, domain_id, project_type, tech_stack`, `tags`, `project_tags`, `phases` (position, weight), `tasks`, `scan_roots`, `scan_history`, `settings` |
+| v3 | 2 | `milestones`, task cols `milestone_id, actual_minutes, assignee, blocker`, `task_dependencies` (same project, acyclic — enforced in code), `task_history` (status changes), `work_sessions` (planned/actual, source manual) |
+| v4 | 3 | `git_events` (imported commits, unique per project+hash), `engineering_events` (build/test/deploy, passed/failed, source), `claude_sessions` (transcript metadata), `session_project_links` (confirmed/suggested/rejected, method path/manual), `task_evidence` (verified/inferred/unverified) |
+| v5 | 4 | `knowledge_items` (kind, reliability, source, source_ref, confidence, superseded_by), `knowledge_revisions`, `decisions` (context/options/selected/reasoning, related task/milestone, supersede chain), `tech_debt` (debt/bug/issue/limitation, severity, open/resolved) |
+| v6 | 5 | `work_sessions.start_time` (time blocks), `reminders`, `scheduled_jobs`, `job_executions`, `approval_requests` (run_job / job_result), `audit_log` |
 
-## v2 — Stage 1
-| Table | Purpose / key constraints |
-|---|---|
-| `workspaces` | id, name (unique, NOCASE), color, sort_order. Seeded with one workspace "Personal"; legacy projects are assigned to it. |
-| `domains` | optional group within a workspace; unique (workspace, name). |
-| `projects` (+cols) | `workspace_id`, `domain_id` (SET NULL on delete), `project_type`, `tech_stack`. A project belongs to exactly one workspace; extra categorisation is via tags (no duplication). |
-| `tags`, `project_tags` | many-to-many, case-insensitive unique names. |
-| `phases` | per project, `position`, `weight` (default 1.0). |
-| `tasks` | per project; optional `phase_id` (SET NULL), `parent_id` (CASCADE, one level only enforced in code), status ∈ backlog/ready/in_progress/blocked/awaiting_approval/completed/cancelled, priority, `due_date` (YYYY-MM-DD), `estimate_minutes`, `completed_at` (set/cleared with status). |
-| `scan_roots` | user-approved scan folders (unique normalized path). |
-| `scan_history` | one row per scan: root, found, new candidates, time. |
-| `settings` | key/value (whitelisted keys: `scan.exclude`, `ui.theme`, `ui.workspace`). |
+## Key rules (enforced in Rust, tested)
+- A project belongs to one workspace; extra grouping is via tags. A folder belongs to at most one project.
+- Deleting a phase or milestone keeps its tasks; a workspace can only be deleted when empty.
+- Task completion is refused while dependencies are open. Completion of phases, milestones and projects is always an explicit user action.
+- Evidence classification is computed by the backend: imported commit or passed engineering event → verified; linked Claude session → inferred; anything else → unverified.
+- Claude-sourced knowledge can't be created as verified. Every edit keeps a revision, and superseding marks the old item outdated.
+- Session↔project links set by the user are never overwritten by automatic matching.
+- Settings keys are whitelisted; `automation.permission` and `health.weights` are validated, and automation setting changes are audited.
 
-Indexes: projects(workspace_id), tasks(project_id,status), tasks(parent_id), phases(project_id,position), plus v1 indexes.
-
-## Planned (later migrations, not yet created)
-- Stage 2: `milestones`, `task_dependencies`, `work_sessions(source: manual|detected)`, `actual_minutes`.
-- Stage 3: `git_repositories`, `git_events`, `claude_sessions`, `session_project_links(status: confirmed|suggested)`, `activity_events`, `task_evidence(class: verified|inferred|unverified)`.
-- Stage 4: `project_memory`, `technical_decisions`, `knowledge_revisions` (provenance: source, timestamp, session, commit, confidence, verification), `technical_debt`, `known_issues`.
-- Stage 5: `calendar_events`, `scheduled_jobs`, `job_executions`, `recurrence_rules`, `reminders`, `agent_assignments`, `approval_requests`, `permission_policies`, `audit_log`.
-
-## Discovery lifecycle
-Approve root → scan (read-only, in memory) → candidates annotated with `already_tracked` (path), `ignored`, `possible_match` (same remote or same name) → user adds / ignores / restores → scan recorded in history.
+## Not modelled (deliberately)
+`ProjectGroup`/`ProjectRelationship` (tags cover this), `ArchitectureRecord` (a knowledge kind), `RecurrenceRule` (job schedule columns), `PermissionPolicy` table (a single setting), `AgentAssignment` table (`tasks.assignee` + `scheduled_jobs.task_id`).

@@ -10,3 +10,4 @@ src-tauri/target/
 !.env.example
 .DS_Store
 Thumbs.db
+.playwright-mcp/

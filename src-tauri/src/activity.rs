@@ -41,7 +41,8 @@ pub fn project_dir(conn: &Connection, project_id: &str) -> R<PathBuf> {
 }
 
 fn git(dir: &PathBuf, args: &[&str]) -> R<String> {
-    let out = quiet_command("git").arg("-C").arg(dir).args(args).output()
+    // --no-optional-locks: don't refresh the index; fsmonitor off: a repo's config can't make `git status` run a program.
+    let out = quiet_command("git").args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"]).arg(dir).args(args).output()
         .map_err(|_| "Git is not installed or not on PATH".to_string())?;
     if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).trim().to_string()); }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())

@@ -71,12 +71,12 @@ export function ProjectModal({ initial, workspaces, domains, defaultWorkspaceId,
           <label>Start date<input type="date" {...text("startDate")} /></label>
           <label>Target date<input type="date" aria-invalid={!!errors.targetDate} {...text("targetDate")} />{err("targetDate")}</label>
         </div>
-        <label>GitHub URL<input {...text("githubUrl")} placeholder="https://github.com/â€¦" aria-invalid={!!errors.githubUrl} />{err("githubUrl")}</label>
-        <label>Deployment URL<input {...text("liveUrl")} placeholder="https://â€¦" aria-invalid={!!errors.liveUrl} />{err("liveUrl")}</label>
+        <label>GitHub URL<input {...text("githubUrl")} placeholder="https://github.com/…" aria-invalid={!!errors.githubUrl} />{err("githubUrl")}</label>
+        <label>Deployment URL<input {...text("liveUrl")} placeholder="https://…" aria-invalid={!!errors.liveUrl} />{err("liveUrl")}</label>
         {errors.form && <div className="error-banner modal-error" role="alert">{errors.form}</div>}
         <div className="modal-actions">
           <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary-btn" disabled={saving}><Check size={16} />{saving ? "Savingâ€¦" : initial ? "Save changes" : "Create project"}</button>
+          <button type="submit" className="primary-btn" disabled={saving}><Check size={16} />{saving ? "Saving…" : initial ? "Save changes" : "Create project"}</button>
         </div>
       </form>
     </div>

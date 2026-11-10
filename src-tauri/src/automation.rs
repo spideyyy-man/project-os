@@ -6,9 +6,9 @@
 use crate::activity::project_dir;
 use crate::projects::get_setting;
 use crate::util::*;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::{io::Read, path::Path, time::{Duration, Instant}};
+use std::{io::{Read, Write}, path::Path, time::{Duration, Instant}};
 
 type R<T> = Result<T, String>;
 fn e<T: ToString>(x: T) -> String { x.to_string() }
@@ -136,6 +136,9 @@ pub fn update_job(conn: &Connection, id: &str, i: &JobInput) -> R<Job> {
     if prev.project_id != i.project_id { return Err("A job cannot move between projects".into()); }
     validate_job(conn, i)?;
     if prev.os_task.is_some() { unregister_os_task(conn, id)?; }
+    // Approvals were given for the old prompt; they must not carry over to the edited one.
+    conn.execute("UPDATE approval_requests SET status='rejected', note='job edited', decided_at=?1 WHERE status='pending' AND kind='run_job' AND execution_id IN (SELECT id FROM job_executions WHERE job_id=?2)", params![now(), id]).map_err(e)?;
+    conn.execute("UPDATE job_executions SET status='cancelled', ended_at=?1, error='Job was edited before this run started' WHERE job_id=?2 AND status='pending_approval'", params![now(), id]).map_err(e)?;
     conn.execute("UPDATE scheduled_jobs SET task_id=?1,name=?2,prompt=?3,schedule=?4,run_day=?5,run_time=?6,weekday=?7,permission_mode=?8,requires_approval=?9,status='draft',updated_at=?10 WHERE id=?11",
         params![i.task_id, i.name.trim(), i.prompt, i.schedule, i.run_day, i.run_time, i.weekday, i.permission_mode, i.requires_approval as i64, now(), id]).map_err(e)?;
     audit(conn, "user", "job.update", id, "edited; returned to draft")?;
@@ -181,14 +184,17 @@ pub fn request_run(conn: &Connection, job_id: &str, trigger: &str, attempt: i64)
     let pol = policy(conn)?;
     let g = gate(&pol, &job.permission_mode, job.requires_approval);
     if let Gate::Deny(reason) = &g { audit(conn, actor_for(trigger), "job.denied", job_id, reason)?; return Err(reason.clone()); }
-    let busy: i64 = conn.query_row("SELECT COUNT(*) FROM job_executions WHERE job_id=?1 AND status IN ('executing','pending_approval')", [job_id], |r| r.get(0)).map_err(e)?;
-    if busy > 0 { return Err("This job already has a run in progress or waiting for approval".into()); }
     let status = if g == Gate::NeedsRunApproval { "pending_approval" } else { "executing" };
-    let tx = conn.unchecked_transaction().map_err(e)?;
-    tx.execute("INSERT INTO job_executions(job_id,status,trigger,attempt,created_at) VALUES(?1,?2,?3,?4,?5)", params![job_id, status, trigger, attempt, now()]).map_err(e)?;
+    // IMMEDIATE: the busy check and insert are atomic even against a headless run in another process.
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(e)?;
+    let busy: i64 = tx.query_row("SELECT COUNT(*) FROM job_executions WHERE job_id=?1 AND status IN ('executing','pending_approval')", [job_id], |r| r.get(0)).map_err(e)?;
+    if busy > 0 { return Err("This job already has a run in progress or waiting for approval".into()); }
+    tx.execute("INSERT INTO job_executions(job_id,status,trigger,attempt,prompt,permission_mode,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![job_id, status, trigger, attempt, job.prompt, job.permission_mode, now()]).map_err(e)?;
     let id = tx.last_insert_rowid();
     if status == "pending_approval" {
-        new_approval(&tx, "run_job", id, &job.project_id, &format!("Run “{}” with permission to edit files ({})", job.name, job.permission_mode))?;
+        let preview: String = job.prompt.chars().take(300).collect();
+        new_approval(&tx, "run_job", id, &job.project_id, &format!("Run “{}” with permission to edit files ({}). Prompt: {preview}", job.name, job.permission_mode))?;
     }
     audit(&tx, actor_for(trigger), "job.run_requested", job_id, &format!("execution #{id}, {status}, policy {pol}"))?;
     tx.commit().map_err(e)?;
@@ -232,7 +238,7 @@ fn pid_alive(pid: i64) -> bool {
 pub fn cancel(conn: &Connection, exec_id: i64) -> R<()> {
     let x = get_execution(conn, exec_id)?;
     match x.status.as_str() {
-        "executing" => { if let Some(pid) = x.pid { let _ = quiet_command("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output(); } }
+        "executing" => {} // the runner sees the flag within a fraction of a second and kills its own process tree
         "pending_approval" => { conn.execute("UPDATE approval_requests SET status='rejected', note='cancelled', decided_at=?1 WHERE execution_id=?2 AND status='pending'", params![now(), exec_id]).map_err(e)?; }
         s => return Err(format!("A {s} run cannot be cancelled")),
     }
@@ -249,11 +255,11 @@ pub fn retry(conn: &Connection, exec_id: i64) -> R<(Execution, bool)> {
 
 /// After a crash or reboot: runs still marked executing whose process is gone are marked failed, not left hanging.
 pub fn recover_interrupted(conn: &Connection) -> R<usize> {
-    let rows: Vec<(i64, Option<i64>)> = conn.prepare("SELECT id,pid FROM job_executions WHERE status='executing'").map_err(e)?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e)?;
+    let rows: Vec<(i64, Option<i64>, i64)> = conn.prepare("SELECT id,pid,created_at FROM job_executions WHERE status='executing'").map_err(e)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e)?;
     let mut n = 0;
-    for (id, pid) in rows {
-        if pid.is_some_and(pid_alive) { continue; }
+    for (id, pid, created) in rows {
+        if pid.is_some_and(pid_alive) || (pid.is_none() && now() - created < 120) { continue; }
         conn.execute("UPDATE job_executions SET status='failed', error='Interrupted: Project OS or the computer stopped before the run finished', ended_at=?1 WHERE id=?2", params![now(), id]).map_err(e)?;
         audit(conn, "system", "job.recovered", &format!("execution #{id}"), "marked failed after interruption")?;
         n += 1;
@@ -262,15 +268,29 @@ pub fn recover_interrupted(conn: &Connection) -> R<usize> {
 }
 
 // ---------- process execution ----------
-pub struct Invocation { pub program: String, pub args: Vec<String>, pub env: Vec<(String, String)>, pub cwd: std::path::PathBuf }
+pub struct Invocation { pub program: String, pub args: Vec<String>, pub env: Vec<(String, String)>, pub cwd: std::path::PathBuf, pub stdin: Option<String> }
 
-/// `claude -p <prompt> --permission-mode <plan|acceptEdits>` in the project folder. The prompt is a single argv entry
-/// (no shell); `bypassPermissions` is never used.
-pub fn invocation(conn: &Connection, job: &Job) -> R<Invocation> {
-    let program = get_setting(conn, "automation.claude_path")?.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "claude".into());
+/// `claude -p --permission-mode <plan|acceptEdits> --setting-sources user --strict-mcp-config`, prompt on stdin.
+/// Uses the prompt/mode snapshotted when the run was requested (what was approved is what runs). The prompt is never
+/// an argv entry (so it can't be parsed as a flag), and the repo's own `.claude` settings/hooks and `.mcp.json` are not
+/// loaded, so an untrusted clone can't run code through them. `bypassPermissions` is never used.
+pub fn invocation(conn: &Connection, prompt: &str, mode: &str, project_id: &str) -> R<Invocation> {
+    let program = match get_setting(conn, "automation.claude_path")?.filter(|s| !s.trim().is_empty()) {
+        Some(p) => p,
+        None => crate::claude::resolve_claude().ok_or("Could not find claude on PATH; set its full path in Settings")?,
+    };
     let mut env = Vec::new();
     if let Some(dir) = get_setting(conn, "automation.claude_config_dir")?.filter(|s| !s.trim().is_empty()) { env.push(("CLAUDE_CONFIG_DIR".into(), dir)); }
-    Ok(Invocation { program, args: vec!["-p".into(), job.prompt.clone(), "--permission-mode".into(), job.permission_mode.clone()], env, cwd: project_dir(conn, &job.project_id)? })
+    Ok(Invocation { program, args: ["-p", "--permission-mode", mode, "--setting-sources", "user", "--strict-mcp-config"].map(String::from).to_vec(),
+        env, cwd: project_dir(conn, project_id)?, stdin: Some(prompt.to_string()) })
+}
+
+/// Kills our own child and everything it started. Safe from pid reuse: we still hold the child's handle, so its pid
+/// cannot be recycled until we reap it.
+fn kill_tree(child: &mut std::process::Child) {
+    let _ = quiet_command("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"]).output();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Runs the process for an `executing` execution and records the outcome. Blocking; call from a worker thread or headless mode.
@@ -280,6 +300,7 @@ pub fn run_process(conn: &Connection, exec_id: i64, inv: &Invocation, timeout: D
     let job = get_job(conn, &x.job_id)?;
     let mut cmd = quiet_command(&inv.program);
     cmd.args(&inv.args).current_dir(&inv.cwd).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    if inv.stdin.is_some() { cmd.stdin(std::process::Stdio::piped()); }
     for (k, v) in &inv.env { cmd.env(k, v); }
     conn.execute("UPDATE job_executions SET started_at=?1 WHERE id=?2", params![now(), exec_id]).map_err(e)?;
     let mut child = match cmd.spawn() {
@@ -287,16 +308,25 @@ pub fn run_process(conn: &Connection, exec_id: i64, inv: &Invocation, timeout: D
         Err(err) => return finish(conn, exec_id, &job, None, String::new(), format!("Could not start {}: {err}", inv.program)),
     };
     conn.execute("UPDATE job_executions SET pid=?1 WHERE id=?2", params![child.id() as i64, exec_id]).map_err(e)?;
+    if let (Some(text), Some(mut pipe)) = (inv.stdin.clone(), child.stdin.take()) {
+        std::thread::spawn(move || { let _ = pipe.write_all(text.as_bytes()); }); // dropping the pipe closes stdin
+    }
     let mut out_pipe = child.stdout.take().unwrap();
     let mut err_pipe = child.stderr.take().unwrap();
     let out_t = std::thread::spawn(move || { let mut s = String::new(); let _ = out_pipe.read_to_string(&mut s); s });
     let err_t = std::thread::spawn(move || { let mut s = String::new(); let _ = err_pipe.read_to_string(&mut s); s });
     let start = Instant::now();
+    let mut ticks = 0u32;
     let code = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st.code().map(i64::from),
-            Ok(None) if start.elapsed() > timeout => { let _ = child.kill(); let _ = child.wait(); break None; }
-            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            Ok(None) if start.elapsed() > timeout => { kill_tree(&mut child); break None; }
+            Ok(None) => {
+                ticks += 1;
+                // Cancellation is a DB flag (it may come from the UI or another process); check it about once a second.
+                if ticks % 5 == 0 && get_execution(conn, exec_id).map(|x| x.status == "cancelled").unwrap_or(false) { kill_tree(&mut child); break None; }
+                std::thread::sleep(Duration::from_millis(200));
+            }
             Err(err) => return finish(conn, exec_id, &job, None, String::new(), err.to_string()),
         }
     };
@@ -315,7 +345,8 @@ fn finish(conn: &Connection, exec_id: i64, job: &Job, code: Option<i64>, out: St
     }
     let ok = code == Some(0);
     let pol = policy(conn)?;
-    let needs = matches!(gate(&pol, &job.permission_mode, job.requires_approval), Gate::Run { result_needs_approval: true }) || job.permission_mode != "plan";
+    let mode = get_execution_mode(conn, exec_id)?.unwrap_or_else(|| job.permission_mode.clone());
+    let needs = matches!(gate(&pol, &mode, job.requires_approval), Gate::Run { result_needs_approval: true }) || mode != "plan";
     let status = if !ok { "failed" } else if needs { "awaiting_approval" } else { "completed" };
     let tx = conn.unchecked_transaction().map_err(e)?;
     tx.execute("UPDATE job_executions SET status=?1, exit_code=?2, output=?3, error=?4, ended_at=?5 WHERE id=?6", params![status, code, truncate(out), truncate(err), now(), exec_id]).map_err(e)?;
@@ -355,6 +386,7 @@ pub fn task_xml(job: &Job, exe: &str, today: &str) -> R<String> {
 
 /// Registers the job with Task Scheduler (explicit user action) and marks it scheduled.
 pub fn schedule_job(conn: &Connection, job_id: &str, today: &str) -> R<Job> {
+    if today.is_empty() || day_number(today).is_none() { return Err("Invalid date".into()); }
     let job = get_job(conn, job_id)?;
     if job.schedule == "manual" { return Err("Manual jobs run only with “Run now”".into()); }
     if let Gate::Deny(r) = gate(&policy(conn)?, &job.permission_mode, job.requires_approval) { return Err(r); }
@@ -388,6 +420,7 @@ pub fn unregister_os_task(conn: &Connection, job_id: &str) -> R<()> {
 }
 
 pub fn pause_job(conn: &Connection, job_id: &str) -> R<Job> {
+    get_job(conn, job_id)?;
     unregister_os_task(conn, job_id)?;
     conn.execute("UPDATE scheduled_jobs SET status='paused', updated_at=?1 WHERE id=?2", params![now(), job_id]).map_err(e)?;
     audit(conn, "user", "job.pause", job_id, "")?;
@@ -410,10 +443,17 @@ pub fn occurrences(job: &Job, from: &str, to: &str) -> Vec<String> {
 pub fn start_blocking(conn: &Connection, exec_id: i64) -> R<Execution> {
     let x = get_execution(conn, exec_id)?;
     let job = get_job(conn, &x.job_id)?;
-    match invocation(conn, &job) {
+    let (prompt, mode): (String, String) = conn.query_row("SELECT prompt, permission_mode FROM job_executions WHERE id=?1", [exec_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?;
+    // The policy may have been tightened between the request/approval and now.
+    if let Gate::Deny(reason) = gate(&policy(conn)?, &mode, job.requires_approval) { return finish(conn, exec_id, &job, None, String::new(), format!("Not started: {reason}")); }
+    match invocation(conn, &prompt, &mode, &job.project_id) {
         Ok(inv) => run_process(conn, exec_id, &inv, TIMEOUT),
         Err(err) => finish(conn, exec_id, &job, None, String::new(), err),
     }
+}
+
+fn get_execution_mode(conn: &Connection, exec_id: i64) -> R<Option<String>> {
+    conn.query_row("SELECT permission_mode FROM job_executions WHERE id=?1", [exec_id], |r| r.get(0)).optional().map_err(e)
 }
 
 /// Headless entry used by Task Scheduler: `project-os.exe --run-job <id>`.
@@ -481,7 +521,7 @@ mod tests {
         assert!(decide(&c, a.id, true, "").is_err()); // decided once
         assert_eq!(get_execution(&c, x.id).unwrap().status, "executing");
         // simulate the process with a harmless command
-        let inv = Invocation { program: "cmd".into(), args: vec!["/C".into(), "echo".into(), "done".into()], env: vec![], cwd: dir.clone() };
+        let inv = Invocation { program: "cmd".into(), args: vec!["/C".into(), "echo".into(), "done".into()], env: vec![], cwd: dir.clone(), stdin: None };
         let done = run_process(&c, x.id, &inv, Duration::from_secs(30)).unwrap();
         assert_eq!(done.status, "awaiting_approval");
         assert!(done.output.contains("done"));
@@ -501,14 +541,14 @@ mod tests {
         set_setting(&c, "automation.permission", "execute_low_risk").unwrap();
         let (x, start) = request_run(&c, &j.id, "manual", 1).unwrap();
         assert!(start);
-        let bad = Invocation { program: "cmd".into(), args: vec!["/C".into(), "exit".into(), "3".into()], env: vec![], cwd: dir.clone() };
+        let bad = Invocation { program: "cmd".into(), args: vec!["/C".into(), "exit".into(), "3".into()], env: vec![], cwd: dir.clone(), stdin: None };
         let f = run_process(&c, x.id, &bad, Duration::from_secs(30)).unwrap();
         assert_eq!((f.status.as_str(), f.exit_code), ("failed", Some(3)));
         let (r, _) = retry(&c, x.id).unwrap();
         assert_eq!(r.attempt, 2);
-        let ok = Invocation { program: "cmd".into(), args: vec!["/C".into(), "echo".into(), "fine".into()], env: vec![], cwd: dir.clone() };
+        let ok = Invocation { program: "cmd".into(), args: vec!["/C".into(), "echo".into(), "fine".into()], env: vec![], cwd: dir.clone(), stdin: None };
         assert_eq!(run_process(&c, r.id, &ok, Duration::from_secs(30)).unwrap().status, "completed"); // low-risk, no review requested
-        let missing = Invocation { program: "definitely-not-a-program".into(), args: vec![], env: vec![], cwd: dir.clone() };
+        let missing = Invocation { program: "definitely-not-a-program".into(), args: vec![], env: vec![], cwd: dir.clone(), stdin: None };
         let (y, _) = request_run(&c, &j.id, "manual", 1).unwrap();
         let m = run_process(&c, y.id, &missing, Duration::from_secs(5)).unwrap();
         assert!(m.status == "failed" && m.error.contains("Could not start"));
@@ -521,12 +561,58 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_job_revokes_pending_run_approval_and_cancel_stops_runs() {
+        let (c, p, dir) = setup();
+        let j = create_job(&c, &job(&p, "acceptEdits")).unwrap();
+        let (x, _) = request_run(&c, &j.id, "manual", 1).unwrap();
+        update_job(&c, &j.id, &JobInput { prompt: "something else".into(), ..job(&p, "acceptEdits") }).unwrap();
+        assert_eq!(get_execution(&c, x.id).unwrap().status, "cancelled");
+        assert!(list_approvals(&c, true).unwrap().is_empty());
+        // a cancel flag set while running stops the process
+        set_setting(&c, "automation.permission", "execute_low_risk").unwrap();
+        let j2 = create_job(&c, &job(&p, "plan")).unwrap();
+        let (y, _) = request_run(&c, &j2.id, "manual", 1).unwrap();
+        let path = std::env::temp_dir().join(format!("projos-cancel-{}.sqlite", uuid::Uuid::new_v4()));
+        c.execute("VACUUM INTO ?1", [path.to_string_lossy()]).unwrap();
+        let other = crate::db::open(&path).unwrap();
+        let t = std::thread::spawn({ let path = path.clone(); move || {
+            std::thread::sleep(Duration::from_millis(800));
+            let c2 = crate::db::open(&path).unwrap();
+            cancel(&c2, y.id).unwrap();
+        }});
+        let slow = Invocation { program: "powershell".into(), args: vec!["-NoProfile".into(), "-Command".into(), "Start-Sleep 20".into()], env: vec![], cwd: dir.clone(), stdin: None };
+        let started = Instant::now();
+        let r = run_process(&other, y.id, &slow, Duration::from_secs(60)).unwrap();
+        t.join().unwrap();
+        assert_eq!(r.status, "cancelled");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn prompt_goes_through_stdin_not_argv() {
+        let (c, p, dir) = setup();
+        set_setting(&c, "automation.permission", "execute_low_risk").unwrap();
+        set_setting(&c, "automation.claude_path", "claude-test").unwrap();
+        let j = create_job(&c, &JobInput { prompt: "--dangerously-skip-permissions".into(), ..job(&p, "plan") }).unwrap();
+        let (x, _) = request_run(&c, &j.id, "manual", 1).unwrap();
+        let inv = invocation(&c, &j.prompt, "plan", &p).unwrap();
+        assert!(!inv.args.iter().any(|a| a.contains("dangerously")));
+        assert_eq!(inv.stdin.as_deref(), Some("--dangerously-skip-permissions"));
+        assert!(inv.args.windows(2).any(|w| w == ["--setting-sources", "user"]));
+        // stdin really reaches the process
+        let echo = Invocation { program: "powershell".into(), args: vec!["-NoProfile".into(), "-Command".into(), "$input | ForEach-Object { 'got:' + $_ }".into()], env: vec![], cwd: dir.clone(), stdin: Some("hello".into()) };
+        assert!(run_process(&c, x.id, &echo, Duration::from_secs(30)).unwrap().output.contains("got:hello"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn timeout_kills_long_runs() {
         let (c, p, dir) = setup();
         set_setting(&c, "automation.permission", "execute_low_risk").unwrap();
         let j = create_job(&c, &job(&p, "plan")).unwrap();
         let (x, _) = request_run(&c, &j.id, "manual", 1).unwrap();
-        let slow = Invocation { program: "powershell".into(), args: vec!["-NoProfile".into(), "-Command".into(), "Start-Sleep 10".into()], env: vec![], cwd: dir.clone() };
+        let slow = Invocation { program: "powershell".into(), args: vec!["-NoProfile".into(), "-Command".into(), "Start-Sleep 10".into()], env: vec![], cwd: dir.clone(), stdin: None };
         let r = run_process(&c, x.id, &slow, Duration::from_secs(1)).unwrap();
         assert!(r.status == "failed" && r.error.contains("Timed out"));
         std::fs::remove_dir_all(dir).ok();

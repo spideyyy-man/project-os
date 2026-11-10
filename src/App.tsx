@@ -105,7 +105,7 @@ export default function App() {
         <header className="topbar">
           <div className="breadcrumb"><span>{workspaces.find(w => w.id === activeWs)?.name ?? "All workspaces"}</span><ChevronRight size={14} /><strong>{selected?.name ?? page}</strong></div>
           <div className="top-actions">
-            <div className="global-search"><Search size={14} /><input value={globalQuery} onChange={e => setGlobalQuery(e.target.value)} placeholder="Search projects and tasksâ€¦" aria-label="Search projects and tasks" />
+            <div className="global-search"><Search size={14} /><input value={globalQuery} onChange={e => setGlobalQuery(e.target.value)} placeholder="Search projects and tasks…" aria-label="Search projects and tasks" />
               {globalQuery.trim() && <div className="search-pop" role="listbox">
                 {hits.length === 0 ? <div className="panel-empty">No results</div> : hits.map(h => (
                   <button key={`${h.kind}-${h.id}`} role="option" aria-selected={false} onClick={() => { setSelectedId(h.projectId); setGlobalQuery(""); }}><span className="tag">{h.kind}</span><strong>{h.title}</strong><small>{h.subtitle}</small></button>))}
@@ -131,7 +131,7 @@ export default function App() {
           : page === "Projects" ? (
             <div className="page-wrap">
               <div className="page-heading"><div><div className="eyebrow">PORTFOLIO</div><h1>Projects</h1><p>Everything you're building, organized and easy to resume.</p></div><button className="primary-btn" onClick={() => setModal({ project: null })}><Plus size={17} /> New project</button></div>
-              <div className="toolbar"><div className="search-box"><Search size={16} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Filter by name, tag, stack or folderâ€¦" aria-label="Filter projects" /></div><span className="result-count">{filtered.length} PROJECTS</span></div>
+              <div className="toolbar"><div className="search-box"><Search size={16} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Filter by name, tag, stack or folder…" aria-label="Filter projects" /></div><span className="result-count">{filtered.length} PROJECTS</span></div>
               {filtered.length ? <div className="project-grid">{filtered.map(p => <ProjectCard key={p.id} project={p} onClick={() => setSelectedId(p.id)} />)}</div>
                 : <div className="empty-state compact"><Folder size={24} /><h3>{projects.length ? "No matching projects" : "No projects yet"}</h3><p>{projects.length ? "Change the filter or workspace." : "Create a project or discover existing folders."}</p></div>}
             </div>)
@@ -139,7 +139,7 @@ export default function App() {
           : <Settings workspaces={workspaces} domains={domains} onChanged={refresh} onError={setError} onNotice={setNotice} />}
       </main>
       {modal && <ProjectModal initial={modal.project} workspaces={workspaces} domains={domains} defaultWorkspaceId={activeWs || null} onClose={() => setModal(null)} onSave={save} />}
-      {loading && <div className="loading"><span /> Loading workspaceâ€¦</div>}
+      {loading && <div className="loading"><span /> Loading workspace…</div>}
     </div>
   );
 }
