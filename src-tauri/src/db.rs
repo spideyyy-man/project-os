@@ -221,7 +221,62 @@ ALTER TABLE job_executions ADD COLUMN prompt TEXT NOT NULL DEFAULT '';
 ALTER TABLE job_executions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'plan';
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
+/// v8 (v2 command center): notifications, notes/scratchpad, personal tasks, calendar events, run configs (previews),
+/// terminal session log, progress weights/override/history, timer, job session targeting + retry limit.
+const V8: &str = "
+CREATE TABLE notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '', priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('low','normal','high')),
+  read INTEGER NOT NULL DEFAULT 0, dismissed INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE TABLE notes (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE personal_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'medium', due_date TEXT,
+  labels TEXT NOT NULL DEFAULT '', recurrence TEXT NOT NULL DEFAULT 'none' CHECK(recurrence IN ('none','daily','weekly','monthly')),
+  done INTEGER NOT NULL DEFAULT 0, completed_at INTEGER, created_at INTEGER NOT NULL
+);
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, day TEXT NOT NULL, start_time TEXT, minutes INTEGER NOT NULL DEFAULT 60 CHECK(minutes > 0),
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE, notes TEXT NOT NULL DEFAULT '',
+  recurrence TEXT NOT NULL DEFAULT 'none' CHECK(recurrence IN ('none','daily','weekly','monthly')), created_at INTEGER NOT NULL
+);
+CREATE TABLE run_configs (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  program TEXT NOT NULL, args TEXT NOT NULL DEFAULT '[]', cwd TEXT NOT NULL DEFAULT '', env TEXT NOT NULL DEFAULT '{}',
+  port INTEGER, health_url TEXT, preview_url TEXT, approved_hash TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE terminal_log (
+  id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
+  cwd TEXT NOT NULL, pid INTEGER, started_at INTEGER NOT NULL, ended_at INTEGER, exit_code INTEGER
+);
+CREATE TABLE progress_history (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, day TEXT NOT NULL, automatic REAL, displayed REAL,
+  PRIMARY KEY(project_id, day)
+);
+CREATE TABLE active_timer (
+  id INTEGER PRIMARY KEY CHECK(id = 1), project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL, note TEXT NOT NULL DEFAULT '',
+  running_since INTEGER, accumulated INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL
+);
+ALTER TABLE projects ADD COLUMN progress_override REAL;
+ALTER TABLE projects ADD COLUMN task_weight REAL;
+ALTER TABLE tasks ADD COLUMN weight REAL NOT NULL DEFAULT 1.0;
+ALTER TABLE milestones ADD COLUMN weight REAL NOT NULL DEFAULT 1.0;
+ALTER TABLE scheduled_jobs ADD COLUMN session_id TEXT;
+ALTER TABLE scheduled_jobs ADD COLUMN max_retries INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX idx_notifications_created ON notifications(dismissed, created_at DESC);
+CREATE INDEX idx_notes_updated ON notes(pinned DESC, updated_at DESC);
+CREATE INDEX idx_events_day ON events(day);
+CREATE INDEX idx_run_configs_project ON run_configs(project_id);
+CREATE INDEX idx_git_time ON git_events(committed_at);
+CREATE INDEX idx_tasks_completed ON tasks(completed_at);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
@@ -253,9 +308,41 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
 pub fn backup(conn: &Connection, data_dir: &std::path::Path) -> Result<String, String> {
     let dir = data_dir.join("backups");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join(format!("project-os-{}.sqlite", crate::util::now()));
+    // Names are per second; a suffix keeps two backups in the same second (e.g. backup then restore) from colliding.
+    let stamp = crate::util::now();
+    let file = (0..).map(|n| dir.join(if n == 0 { format!("project-os-{stamp}.sqlite") } else { format!("project-os-{stamp}-{n}.sqlite") })).find(|f| !f.exists()).unwrap();
     conn.execute("VACUUM INTO ?1", [file.to_string_lossy()]).map_err(|e| e.to_string())?;
     Ok(file.to_string_lossy().to_string())
+}
+
+/// Backup file names under `<dir>/backups/`, newest first.
+pub fn list_backups(data_dir: &std::path::Path) -> Vec<(String, u64)> {
+    let mut v: Vec<(String, u64)> = std::fs::read_dir(data_dir.join("backups")).map(|rd| rd.filter_map(|e| {
+        let e = e.ok()?; let name = e.file_name().to_string_lossy().to_string();
+        name.ends_with(".sqlite").then(|| (name, e.metadata().map(|m| m.len()).unwrap_or(0)))
+    }).collect()).unwrap_or_default();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v
+}
+
+/// Restores a backup (by file name, only from `<dir>/backups/`) into the open connection.
+/// The backup is integrity-checked first and the current database is backed up before it is overwritten.
+pub fn restore(conn: &mut Connection, data_dir: &std::path::Path, name: &str) -> Result<String, String> {
+    // ':' blocks drive-relative names such as "C:x.sqlite", which join() would resolve outside backups/.
+    if name.contains(['/', '\\', ':']) || name.contains("..") || !name.ends_with(".sqlite") { return Err("Invalid backup name".into()); }
+    let file = data_dir.join("backups").join(name);
+    if !file.is_file() { return Err("Backup not found".into()); }
+    {
+        let src = Connection::open_with_flags(&file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+        let ok: String = src.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        let ver: i64 = src.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if ok != "ok" { return Err(format!("Backup failed its integrity check: {ok}")); }
+        if ver < 1 || ver as usize > MIGRATIONS.len() { return Err("Backup is from an unknown or newer version of Project OS".into()); }
+    }
+    let safety = backup(conn, data_dir)?;
+    conn.restore(rusqlite::MAIN_DB, &file, None::<fn(rusqlite::backup::Progress)>).map_err(|e| format!("Restore failed: {e}"))?;
+    migrate(conn).map_err(|e| e.to_string())?;
+    Ok(safety)
 }
 
 #[cfg(test)]
@@ -287,6 +374,23 @@ mod tests {
         migrate(&mut c).unwrap();
         let ws: String = c.query_row("SELECT workspace_id FROM projects WHERE id='p1'", [], |r| r.get(0)).unwrap();
         assert_eq!(ws, "ws-personal");
+    }
+
+    #[test]
+    fn backup_and_restore_round_trip() {
+        let dir = std::env::temp_dir().join(format!("projos-restore-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = open(&dir.join("db.sqlite")).unwrap();
+        c.execute("INSERT INTO projects(id,name,created_at,updated_at) VALUES('p1','Keep',1,1)", []).unwrap();
+        let file = backup(&c, &dir).unwrap();
+        c.execute("DELETE FROM projects", []).unwrap();
+        let name = std::path::Path::new(&file).file_name().unwrap().to_string_lossy().to_string();
+        restore(&mut c, &dir, &name).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        assert!(restore(&mut c, &dir, "../db.sqlite").is_err());
+        assert_eq!(restore(&mut c, &dir, "C:db.sqlite").unwrap_err(), "Invalid backup name");
+        assert_eq!(list_backups(&dir).len(), 2); // the original + the pre-restore safety copy
     }
 
     #[test]

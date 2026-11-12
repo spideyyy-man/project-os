@@ -18,14 +18,16 @@ const TABS = [
 interface Props {
   project: Project; workspaceName: string; onBack: () => void; onEdit: () => void; onChanged: () => void; onError: (s: string) => void;
   extraTabs?: { id: string; label: string; render: () => React.ReactNode }[];
+  initialTab?: string; overviewExtra?: (data: ProjectData, reload: () => Promise<void>) => React.ReactNode;
 }
 
 const Field = ({ label, value }: { label: string; value: string | null }) => <div className="field"><small>{label}</small><strong>{value || "Not set"}</strong></div>;
 
 export interface ProjectData { tasks: Task[]; phases: Phase[]; milestones: Milestone[]; progress: Progress | null }
 
-export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [] }: Props) {
-  const [tab, setTab] = useState<string>("overview");
+export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [], initialTab, overviewExtra }: Props) {
+  const [tab, setTab] = useState<string>(initialTab ?? "overview");
+  useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
   const [report, setReport] = useState(false);
   const [data, setData] = useState<ProjectData>({ tasks: [], phases: [], milestones: [], progress: null });
 
@@ -45,12 +47,12 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
       <button className="back-btn" onClick={onBack}>← All projects</button>
       <div className="detail-heading">
         <div><div className="eyebrow">{workspaceName.toUpperCase()} · {p.projectType.toUpperCase()}</div><h1>{p.name}</h1><p>{p.description || "No project description yet."}</p></div>
-        <div className="detail-actions"><span className={`status-pill ${p.status}`}>{p.status}</span><button className="secondary-btn" onClick={() => setReport(true)}>Report</button><button className="secondary-btn" onClick={onEdit}>Edit project</button></div>
+        <div className="detail-actions"><span className={`status-pill ${p.status}`}>{p.status === "paused" ? "on hold" : p.status}</span><button className="secondary-btn" onClick={() => setReport(true)}>Report</button><button className="secondary-btn" onClick={onEdit}>Edit project</button></div>
       </div>
       <div className="progress-strip" aria-label="Project progress">
         <div><small>PROGRESS</small><strong>{formatPercent(progress?.percent ?? null)}</strong></div>
         <div className="focus-bar"><i style={{ width: `${progress?.percent ?? 0}%` }} /></div>
-        <span>{progress && progress.eligible > 0 ? `${progress.completed} of ${progress.eligible} tasks complete` : "Add tasks to calculate progress"}</span>
+        <span>{progress?.overridePercent != null ? "manual override" : progress && progress.eligible > 0 ? `${progress.completed} of ${progress.eligible} tasks${progress.milestonesTotal ? ` · ${progress.milestonesDone}/${progress.milestonesTotal} milestones` : ""}` : progress?.milestonesTotal ? `${progress.milestonesDone}/${progress.milestonesTotal} milestones` : "Add tasks or milestones to calculate progress"}</span>
       </div>
       <div className="tabs" role="tablist">
         {[...TABS, ...extraTabs].map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "tab active" : "tab"} onClick={() => setTab(t.id)}>{t.label}</button>)}
@@ -71,6 +73,7 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
           </div>
         </div>
       )}
+      {tab === "overview" && overviewExtra?.(data, load)}
       {tab === "roadmap" && <RoadmapTab project={p} data={data} run={run} onError={onError} />}
       {tab === "tasks" && <TasksTab project={p} data={data} run={run} onChanged={changed} />}
       {tab === "time" && <TimeTab project={p} tasks={data.tasks} onError={onError} />}
@@ -139,6 +142,7 @@ function RoadmapTab({ project, data, run, onError }: { project: Project; data: P
               <span><strong className={m.completedAt ? "phase-name done" : "phase-name"}>{m.title}</strong>
                 <small>{m.dueDate ? `due ${m.dueDate}` : "no date"}{overdue ? " · overdue" : ""} · {linked.length ? `${done}/${linked.length} linked tasks done` : "no linked tasks"}</small></span>
               <span className="row-actions">
+                <label className="weight" title="Weight in milestone progress">weight<input type="number" min={0.1} max={100} step={0.5} defaultValue={m.weight} aria-label={`Weight of ${m.title}`} onBlur={e => { const w = Number(e.target.value); if (w !== m.weight) void run(() => api.setWeight("milestone", m.id, w)); }} /></label>
                 <button className="secondary-btn tiny" onClick={() => run(() => api.setMilestoneDone(m.id, !m.completedAt))}>{m.completedAt ? "Reopen" : <><Check size={13} /> Confirm complete</>}</button>
                 <button className="icon-btn" aria-label={`Delete milestone ${m.title}`} onClick={() => { if (window.confirm(`Delete milestone “${m.title}”? Linked tasks are kept.`)) void run(() => api.deleteMilestone(m.id)); }}><Trash2 size={14} /></button>
               </span>

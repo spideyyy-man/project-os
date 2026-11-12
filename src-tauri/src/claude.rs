@@ -168,7 +168,7 @@ pub fn resolve_claude() -> Option<String> {
     })
 }
 
-fn is_uuid(s: &str) -> bool {
+pub fn is_uuid(s: &str) -> bool {
     s.len() == 36 && s.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
 }
 
@@ -201,6 +201,27 @@ pub fn launch(conn: &Connection, project_id: &str, resume: Option<&str>) -> R<()
     { let _ = line; return Err("Launching Claude Code is only implemented on Windows".into()); }
     crate::projects::event(conn, project_id, "claude", if resume.is_some() { "Resumed a Claude Code session" } else { "Opened Claude Code" }).map_err(e)?;
     Ok(())
+}
+
+/// Spawn spec for Claude Code inside the integrated terminal (new session, or `--resume <id>` after validating it).
+/// The session's config folder is passed as CLAUDE_CONFIG_DIR so resume looks where discovery found the transcript.
+pub fn terminal_spawn(conn: &Connection, project_id: &str, resume: Option<&str>) -> R<crate::terminal::Spawn> {
+    let dir = project_dir(conn, project_id)?;
+    let mut args = Vec::new();
+    if let Some(id) = resume {
+        if !is_uuid(id) { return Err("Invalid session id".into()); }
+        let file: Option<String> = conn.query_row("SELECT file_path FROM claude_sessions WHERE id=?1", [id], |r| r.get(0)).optional().map_err(e)?;
+        let file = file.ok_or("Unknown session")?;
+        if !Path::new(&file).is_file() { return Err("This session's transcript no longer exists, so it cannot be resumed".into()); }
+        args = vec!["--resume".to_string(), id.to_string()];
+    }
+    let claude = crate::projects::get_setting(conn, "automation.claude_path")?.filter(|s| !s.trim().is_empty())
+        .or_else(resolve_claude).ok_or("Could not find claude on PATH; set its full path in Settings")?;
+    let mut env = Vec::new();
+    let cfg = crate::projects::get_setting(conn, "claude.dir")?.or(crate::projects::get_setting(conn, "automation.claude_config_dir")?).filter(|s| !s.trim().is_empty());
+    if let Some(c) = cfg { env.push(("CLAUDE_CONFIG_DIR".to_string(), c.trim().to_string())); }
+    crate::projects::event(conn, project_id, "claude", if resume.is_some() { "Resumed a Claude Code session in the integrated terminal" } else { "Started Claude Code in the integrated terminal" }).map_err(e)?;
+    Ok(crate::terminal::Spawn { program: PathBuf::from(claude), args, cwd: dir, env, title: if resume.is_some() { "Claude (resumed)".into() } else { "Claude Code".into() }, kind: "claude".into(), project_id: Some(project_id.into()) })
 }
 
 pub fn open_folder(conn: &Connection, project_id: &str) -> R<()> {

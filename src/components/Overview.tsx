@@ -1,24 +1,21 @@
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronRight, CircleDot, Clock3, Compass, Eye, EyeOff, Flag, Folder, ListChecks, Plus, Settings2, Target, Timer } from "lucide-react";
+import { Activity, AlertTriangle, ArrowDown, ArrowUp, Maximize2, Minimize2, ArrowUpRight, ChevronRight, Clock3, Compass, Eye, EyeOff, Flag, Folder, ListChecks, Plus, Settings2, Target, Timer } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { DashboardStats, Milestone, Project, Recommendation, TimeSummary } from "../types";
 import { formatDate, formatMinutes, initials, todayISO, weekStart } from "../lib";
 
-export interface Widget { id: string; title: string; render: () => React.ReactNode; wide?: boolean }
+export interface Widget { id: string; title: string; render: () => React.ReactNode; wide?: boolean; first?: boolean }
 interface Props {
   stats: DashboardStats; projects: Project[]; onOpen: (p: Project) => void; onOpenId: (id: string) => void; onNew: () => void; onBrowse: () => void;
   onError: (s: string) => void; extraWidgets?: Widget[];
 }
-interface Layout { order: string[]; hidden: string[] }
+interface Layout { order: string[]; hidden: string[]; wide?: Record<string, boolean> }
 
-function Stat({ icon, label, value, note, color }: { icon: React.ReactNode; label: string; value: number; note: string; color: string }) {
-  return <div className="stat-card"><div className={`stat-icon ${color}`}>{icon}</div><span>{label}</span><strong>{value.toString().padStart(2, "0")}</strong><small>{note}</small></div>;
-}
 
 export function ProjectCard({ project: p, onClick }: { project: Project; onClick: () => void }) {
   return (
     <button className="project-card" onClick={onClick}>
-      <div className="card-top"><div className="project-avatar">{initials(p.name)}</div><span className={`status-pill ${p.status}`}>{p.status}</span></div>
+      <div className="card-top"><div className="project-avatar">{initials(p.name)}</div><span className={`status-pill ${p.status}`}>{p.status === "paused" ? "on hold" : p.status}</span></div>
       <h3>{p.name}</h3>
       <p>{p.description || "No description added yet."}</p>
       {p.tags.length > 0 && <div className="tag-row">{p.tags.slice(0, 4).map(t => <span key={t} className="tag">{t}</span>)}</div>}
@@ -59,13 +56,7 @@ export function Overview({ stats, projects, onOpen, onOpenId, onNew, onBrowse, o
   const scopedRecs = recs.filter(r => scope.has(r.task.projectId));
 
   const widgets: Widget[] = [
-    { id: "portfolio", title: "Portfolio", wide: true, render: () => (
-      <div className="stats-grid">
-        <Stat icon={<Folder size={17} />} label="Total projects" value={stats.total} note="In this workspace view" color="violet" />
-        <Stat icon={<CircleDot size={17} />} label="Active" value={stats.active} note="Currently in motion" color="green" />
-        <Stat icon={<Clock3 size={17} />} label="Paused" value={stats.paused} note="Waiting to resume" color="amber" />
-        <Stat icon={<Check size={17} />} label="Completed" value={stats.completed} note="Finished projects" color="blue" />
-      </div>) },
+    ...extraWidgets.filter(w => w.first),
     { id: "next", title: "Next recommended tasks", render: () => (
       <div className="panel">
         <div className="panel-heading"><div><h3>Next up</h3><p>Suggestions with reasons. Nothing is reordered for you.</p></div><Compass size={17} /></div>
@@ -113,9 +104,10 @@ export function Overview({ stats, projects, onOpen, onOpenId, onNew, onBrowse, o
           ? stats.recentlyUpdated.map(p => <button className="recent-row" key={p.id} onClick={() => onOpen(p)}><div className="mini-avatar">{initials(p.name)}</div><div className="recent-info"><strong>{p.name}</strong><small>{p.primaryPath ?? "No local folder linked"}</small></div><span className="recent-date">{formatDate(p.updatedAt)}</span><ChevronRight size={15} /></button>)
           : <div className="panel-empty">Project activity will appear here.</div>}
       </div>) },
-    ...extraWidgets,
+    ...extraWidgets.filter(w => !w.first),
   ];
   const arranged = arrangeWidgets(widgets, layout);
+  const isWide = (w: Widget) => layout.wide?.[w.id] ?? !!w.wide;
   const move = (id: string, d: number) => {
     const ids = arranged.map(w => w.id); const i = ids.indexOf(id); const j = i + d;
     if (j < 0 || j >= ids.length) return;
@@ -131,17 +123,18 @@ export function Overview({ stats, projects, onOpen, onOpenId, onNew, onBrowse, o
         <div className="btn-row"><button className="secondary-btn" aria-pressed={customizing} onClick={() => setCustomizing(c => !c)}><Settings2 size={16} /> {customizing ? "Done" : "Customize"}</button><button className="primary-btn" onClick={onNew}><Plus size={17} /> Create project</button></div>
       </div>
       {customizing && <div className="panel customize-panel">
-        <div className="panel-heading"><div><h3>Dashboard widgets</h3><p>Order and visibility are saved locally</p></div></div>
+        <div className="panel-heading"><div><h3>Dashboard widgets</h3><p>Add, remove, reorder and resize widgets. The layout is saved.</p></div></div>
         {arranged.map((w, i) => (
           <div className="attn-row" key={w.id}><span>{w.title}</span><span className="row-actions">
             <button className="icon-btn" disabled={i === 0} aria-label={`Move ${w.title} up`} onClick={() => move(w.id, -1)}><ArrowUp size={14} /></button>
             <button className="icon-btn" disabled={i === arranged.length - 1} aria-label={`Move ${w.title} down`} onClick={() => move(w.id, 1)}><ArrowDown size={14} /></button>
+            <button className="icon-btn" aria-label={`${isWide(w) ? "Make narrow" : "Make wide"}: ${w.title}`} onClick={() => saveLayout({ ...layout, wide: { ...layout.wide, [w.id]: !isWide(w) } })}>{isWide(w) ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
             <button className="icon-btn" aria-label={`${layout.hidden.includes(w.id) ? "Show" : "Hide"} ${w.title}`} onClick={() => toggle(w.id)}>{layout.hidden.includes(w.id) ? <EyeOff size={14} /> : <Eye size={14} />}</button>
           </span></div>))}
-        <button className="text-btn" onClick={() => saveLayout({ order: [], hidden: [] })}>Reset layout</button>
+        <button className="text-btn" onClick={() => saveLayout({ order: [], hidden: [], wide: {} })}>Reset layout</button>
       </div>}
       <div className="widget-grid">
-        {arranged.filter(w => !layout.hidden.includes(w.id)).map(w => <div key={w.id} className={w.wide ? "widget wide" : "widget"}>{w.render()}</div>)}
+        {arranged.filter(w => !layout.hidden.includes(w.id)).map(w => <div key={w.id} className={isWide(w) ? "widget wide" : "widget"}>{w.render()}</div>)}
       </div>
     </div>
   );

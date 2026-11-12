@@ -10,6 +10,8 @@ Migrations live in `src-tauri/src/db.rs` (`PRAGMA user_version`, one transaction
 | v4 | 3 | `git_events` (imported commits, unique per project+hash), `engineering_events` (build/test/deploy, passed/failed, source), `claude_sessions` (transcript metadata), `session_project_links` (confirmed/suggested/rejected, method path/manual), `task_evidence` (verified/inferred/unverified) |
 | v5 | 4 | `knowledge_items` (kind, reliability, source, source_ref, confidence, superseded_by), `knowledge_revisions`, `decisions` (context/options/selected/reasoning, related task/milestone, supersede chain), `tech_debt` (debt/bug/issue/limitation, severity, open/resolved) |
 | v6 | 5 | `work_sessions.start_time` (time blocks), `reminders`, `scheduled_jobs`, `job_executions`, `approval_requests` (run_job / job_result), `audit_log` |
+| v7 | 5 fix | `job_executions.prompt`, `job_executions.permission_mode` (what was approved is what runs) |
+| v8 | v2 | `notifications`, `notes` (scratchpad = id `scratchpad`), `personal_tasks` (recurrence), `events` (recurrence), `run_configs` (approved_hash = exact program/args/cwd/env fingerprint), `terminal_log`, `progress_history` (one row per project per day), `active_timer` (single row); cols `projects.progress_override`, `projects.task_weight`, `tasks.weight`, `milestones.weight`, `scheduled_jobs.session_id`, `scheduled_jobs.max_retries`; indexes on git/task completion times |
 
 ## Key rules (enforced in Rust, tested)
 - A project belongs to one workspace; extra grouping is via tags. A folder belongs to at most one project.
@@ -18,6 +20,9 @@ Migrations live in `src-tauri/src/db.rs` (`PRAGMA user_version`, one transaction
 - Evidence classification is computed by the backend: imported commit or passed engineering event → verified; linked Claude session → inferred; anything else → unverified.
 - Claude-sourced knowledge can't be created as verified. Every edit keeps a revision, and superseding marks the old item outdated.
 - Session↔project links set by the user are never overwritten by automatic matching.
+- Progress: automatic = task% × task weight + milestone% × (1 − task weight); a side with no measurable work is dropped; neither → unknown. The manual override changes only the displayed value; both are stored daily in `progress_history`.
+- A run configuration runs only while `approved_hash` equals its current fingerprint; any change to what runs revokes approval. `approved_hash` is `<fingerprint>\n<package.json scripts at approval>`; if the scripts in the working folder differ at start (e.g. after a pull), approval is cleared and the user must approve again. Approvals stored before this format have no scripts part, so for npm projects they are revoked on the first run.
+- Completing a recurring personal task creates the next occurrence; recurring events are expanded at read time (no copies stored).
 - Settings keys are whitelisted; `automation.permission` and `health.weights` are validated, and automation setting changes are audited.
 
 ## Not modelled (deliberately)

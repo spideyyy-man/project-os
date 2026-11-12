@@ -55,7 +55,7 @@ pub fn normalize_path(path: &str) -> String {
     path.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase()
 }
 
-pub const STATUSES: &[&str] = &["active", "paused", "completed", "archived"];
+pub const STATUSES: &[&str] = &["planning", "active", "paused", "completed", "archived"];
 pub const PRIORITIES: &[&str] = &["low", "medium", "high", "critical"];
 pub const PROJECT_TYPES: &[&str] = &["web", "desktop", "mobile", "api", "ai", "research", "automation", "business", "learning", "experiment", "other"];
 pub const TASK_STATUSES: &[&str] = &["backlog", "ready", "in_progress", "blocked", "awaiting_approval", "completed", "cancelled"];

@@ -13,7 +13,7 @@ fn e<T: ToString>(x: T) -> String { x.to_string() }
 #[serde(rename_all = "camelCase")]
 pub struct Milestone {
     pub id: String, pub project_id: String, pub phase_id: Option<String>, pub title: String,
-    pub due_date: Option<String>, pub completed_at: Option<i64>, pub created_at: i64,
+    pub due_date: Option<String>, pub completed_at: Option<i64>, pub created_at: i64, pub weight: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -36,9 +36,9 @@ pub struct TimeSummary { pub planned_minutes: i64, pub actual_minutes: i64 }
 pub struct Recommendation { pub task: Task, pub project_name: String, pub score: i64, pub reasons: Vec<String> }
 
 // ---------- milestones ----------
-const MSELECT: &str = "SELECT id,project_id,phase_id,title,due_date,completed_at,created_at FROM milestones";
+const MSELECT: &str = "SELECT id,project_id,phase_id,title,due_date,completed_at,created_at,weight FROM milestones";
 fn mread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Milestone> {
-    Ok(Milestone { id: r.get(0)?, project_id: r.get(1)?, phase_id: r.get(2)?, title: r.get(3)?, due_date: r.get(4)?, completed_at: r.get(5)?, created_at: r.get(6)? })
+    Ok(Milestone { id: r.get(0)?, project_id: r.get(1)?, phase_id: r.get(2)?, title: r.get(3)?, due_date: r.get(4)?, completed_at: r.get(5)?, created_at: r.get(6)?, weight: r.get(7)? })
 }
 
 pub fn list_milestones(conn: &Connection, project_id: Option<&str>) -> R<Vec<Milestone>> {

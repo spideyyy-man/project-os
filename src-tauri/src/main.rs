@@ -1,22 +1,27 @@
 ﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod activity;
+mod analytics;
 mod automation;
 mod calendar;
 mod claude;
 mod db;
+mod devenv;
+mod gitops;
 mod intel;
 mod planning;
+mod productivity;
 mod projects;
 mod scan;
 mod tasks;
+mod terminal;
 mod util;
 
 use projects::{DashboardStats, Domain, Project, ProjectEvent, ProjectInput, SearchHit, Workspace};
 use rusqlite::Connection;
 use scan::{Candidate, ScanHistory, ScanRoot};
 use std::{path::PathBuf, sync::Mutex};
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
 use activity::{EngEvent, Evidence, EvidenceSuggestion, GitCommit, GitStatus, TimelineItem};
 use automation::{Approval, AuditEntry, Execution, Job, JobInput};
 use calendar::{Block, Conflict, Reminder};
@@ -166,6 +171,130 @@ fn spawn_execution(db_path: PathBuf, exec_id: i64) {
     with(&db, |c| db::backup(c, &dir))
 }
 
+// ---------- v2: progress engine ----------
+#[tauri::command] fn progress_history(project_id: String, db: State<Db>) -> R<Vec<(String, Option<f64>, Option<f64>)>> { with(&db, |c| tasks::progress_history(c, &project_id)) }
+#[tauri::command] fn set_progress_config(project_id: String, task_weight: Option<f64>, override_percent: Option<f64>, db: State<Db>) -> R<Progress> { with(&db, |c| tasks::set_progress_config(c, &project_id, task_weight, override_percent)) }
+#[tauri::command] fn set_weight(kind: String, id: String, weight: f64, db: State<Db>) -> R<()> { with(&db, |c| tasks::set_weight(c, &kind, &id, weight)) }
+
+// ---------- v2: terminals ----------
+fn shell_program(c: &Connection, shell: &str) -> R<PathBuf> {
+    match shell {
+        "powershell" | "cmd" | "pwsh" => terminal::resolve_program(shell),
+        "custom" => terminal::resolve_program(projects::get_setting(c, "terminal.custom_shell")?.filter(|s| !s.trim().is_empty()).ok_or("Set a custom shell in Settings")?.trim()),
+        _ => Err("Unknown shell".into()),
+    }
+}
+#[tauri::command] fn term_spawn_shell(shell: String, project_id: Option<String>, rows: u16, cols: u16, app: AppHandle, db: State<Db>, t: State<terminal::Terminals>) -> R<terminal::TermInfo> {
+    with(&db, |c| {
+        let cwd = match project_id.as_deref() { Some(p) => activity::project_dir(c, p)?, None => PathBuf::from(std::env::var("USERPROFILE").map_err(|_| "No home folder")?) };
+        let spec = terminal::Spawn { program: shell_program(c, &shell)?, args: vec![], cwd, env: vec![], title: shell.clone(), kind: "shell".into(), project_id: project_id.clone() };
+        t.spawn(&app, db.1.clone(), c, spec, rows, cols)
+    })
+}
+#[tauri::command] fn term_spawn_claude(project_id: String, resume: Option<String>, rows: u16, cols: u16, app: AppHandle, db: State<Db>, t: State<terminal::Terminals>) -> R<terminal::TermInfo> {
+    with(&db, |c| { let spec = claude::terminal_spawn(c, &project_id, resume.as_deref())?; t.spawn(&app, db.1.clone(), c, spec, rows, cols) })
+}
+#[tauri::command] fn term_spawn_preview(config_id: String, rows: u16, cols: u16, app: AppHandle, db: State<Db>, t: State<terminal::Terminals>) -> R<terminal::TermInfo> {
+    with(&db, |c| {
+        let (cfg, spec) = devenv::spawn_spec(c, &config_id)?;
+        let info = t.spawn(&app, db.1.clone(), c, spec, rows, cols)?;
+        projects::event(c, &cfg.project_id, "preview", &format!("Started {}", cfg.input.name)).map_err(|e| e.to_string())?;
+        Ok(info)
+    })
+}
+#[tauri::command] fn term_write(id: String, data: String, t: State<terminal::Terminals>) -> R<()> { t.write(&id, &data) }
+#[tauri::command] fn term_resize(id: String, rows: u16, cols: u16, t: State<terminal::Terminals>) -> R<()> { t.resize(&id, rows, cols) }
+#[tauri::command] fn term_kill(id: String, t: State<terminal::Terminals>) -> R<()> { t.kill(&id) }
+#[tauri::command] fn term_close(id: String, t: State<terminal::Terminals>) -> R<()> { t.close(&id) }
+#[tauri::command] fn term_list(t: State<terminal::Terminals>) -> Vec<terminal::TermInfo> { t.list() }
+#[tauri::command] fn term_buffer(id: String, t: State<terminal::Terminals>) -> R<(String, u64)> { t.buffer(&id) }
+
+// ---------- v2: git ----------
+#[tauri::command] fn git_status(project_id: String, db: State<Db>) -> R<gitops::RepoStatus> { with(&db, |c| gitops::status(c, &project_id)) }
+#[tauri::command] fn git_diff(project_id: String, path: String, staged: bool, db: State<Db>) -> R<String> { with(&db, |c| gitops::diff(c, &project_id, &path, staged)) }
+#[tauri::command] fn git_stage(project_id: String, paths: Vec<String>, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::stage(c, &project_id, &paths)) }
+#[tauri::command] fn git_unstage(project_id: String, paths: Vec<String>, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::unstage(c, &project_id, &paths)) }
+#[tauri::command] fn git_commit(project_id: String, message: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::commit(c, &project_id, &message)) }
+#[tauri::command] fn git_branches(project_id: String, db: State<Db>) -> R<Vec<gitops::Branch>> { with(&db, |c| gitops::branches(c, &project_id)) }
+#[tauri::command] fn git_create_branch(project_id: String, name: String, switch: bool, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::create_branch(c, &project_id, &name, switch)) }
+#[tauri::command] fn git_checkout(project_id: String, name: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::checkout(c, &project_id, &name)) }
+#[tauri::command] fn git_merge(project_id: String, branch: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::merge(c, &project_id, &branch)) }
+#[tauri::command] fn git_merge_abort(project_id: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::merge_abort(c, &project_id)) }
+#[tauri::command] fn git_log(project_id: String, rev: Option<String>, limit: i64, db: State<Db>) -> R<Vec<gitops::LogEntry>> { with(&db, |c| gitops::log(c, &project_id, rev.as_deref(), limit)) }
+#[tauri::command] fn git_show(project_id: String, hash: String, db: State<Db>) -> R<String> { with(&db, |c| gitops::show(c, &project_id, &hash)) }
+#[tauri::command] fn git_compare(project_id: String, a: String, b: String, db: State<Db>) -> R<(String, String)> { with(&db, |c| gitops::compare(c, &project_id, &a, &b)) }
+#[tauri::command] fn git_add_remote(project_id: String, name: String, url: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::add_remote(c, &project_id, &name, &url)) }
+
+/// Network operations (fetch/pull/push) can take a while; they run on a worker with their own connection.
+async fn network_op(path: PathBuf, project_id: String, f: fn(&Connection, &str) -> R<gitops::OpResult>) -> R<gitops::OpResult> {
+    tauri::async_runtime::spawn_blocking(move || { let c = db::open(&path).map_err(|e| e.to_string())?; f(&c, &project_id) }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command] async fn git_pull(project_id: String, db: State<'_, Db>) -> R<gitops::OpResult> { network_op(db.1.clone(), project_id, gitops::pull).await }
+#[tauri::command] async fn git_push(project_id: String, db: State<'_, Db>) -> R<gitops::OpResult> { network_op(db.1.clone(), project_id, gitops::push).await }
+#[tauri::command] async fn git_fetch(project_id: String, db: State<'_, Db>) -> R<gitops::OpResult> { network_op(db.1.clone(), project_id, gitops::fetch).await }
+
+// ---------- v2: previews, IDEs, agents ----------
+#[tauri::command] fn list_run_configs(project_id: Option<String>, db: State<Db>) -> R<Vec<devenv::RunConfig>> { with(&db, |c| devenv::list_configs(c, project_id.as_deref())) }
+#[tauri::command] fn save_run_config(project_id: String, id: Option<String>, input: devenv::RunConfigInput, db: State<Db>) -> R<devenv::RunConfig> { with(&db, |c| devenv::save_config(c, &project_id, id.as_deref(), &input)) }
+#[tauri::command] fn delete_run_config(id: String, db: State<Db>) -> R<()> { with(&db, |c| devenv::delete_config(c, &id)) }
+#[tauri::command] fn approve_run_config(id: String, db: State<Db>) -> R<devenv::RunConfig> { with(&db, |c| devenv::approve_config(c, &id)) }
+#[tauri::command] fn suggest_run_configs(project_id: String, db: State<Db>) -> R<Vec<devenv::RunConfigInput>> { with(&db, |c| devenv::suggest_configs(c, &project_id)) }
+#[tauri::command] async fn preview_health(url: String) -> R<u16> { tauri::async_runtime::spawn_blocking(move || devenv::health(&url)).await.map_err(|e| e.to_string())? }
+#[tauri::command] fn port_in_use(port: u16) -> bool { devenv::port_in_use(port) }
+#[tauri::command] fn detect_tools() -> Vec<devenv::Tool> { devenv::detect_tools() }
+#[tauri::command] fn open_with(project_id: String, tool_id: String, db: State<Db>) -> R<()> { with(&db, |c| devenv::open_with(c, &project_id, &tool_id)) }
+#[tauri::command] fn list_agents(db: State<Db>) -> R<Vec<devenv::Agent>> { with(&db, devenv::agents) }
+#[tauri::command] fn idle_seconds() -> u64 { devenv::idle_seconds() }
+#[tauri::command] fn open_url(url: String) -> R<()> { devenv::open_url(&url) }
+
+// ---------- v2: notes, personal tasks, events, notifications, timer ----------
+#[tauri::command] fn list_notes(query: String, db: State<Db>) -> R<Vec<productivity::Note>> { with(&db, |c| productivity::list_notes(c, &query)) }
+#[tauri::command] fn save_note(id: Option<String>, input: productivity::NoteInput, db: State<Db>) -> R<productivity::Note> { with(&db, |c| productivity::save_note(c, id.as_deref(), &input)) }
+#[tauri::command] fn delete_note(id: String, db: State<Db>) -> R<()> { with(&db, |c| productivity::delete_note(c, &id)) }
+#[tauri::command] fn get_scratchpad(db: State<Db>) -> R<String> { with(&db, productivity::scratchpad) }
+#[tauri::command] fn save_scratchpad(body: String, db: State<Db>) -> R<()> { with(&db, |c| productivity::save_scratchpad(c, &body)) }
+#[tauri::command] fn list_personal(db: State<Db>) -> R<Vec<productivity::PersonalTask>> { with(&db, productivity::list_personal) }
+#[tauri::command] fn add_personal(title: String, priority: String, due_date: Option<String>, labels: String, recurrence: String, db: State<Db>) -> R<i64> { with(&db, |c| productivity::add_personal(c, &title, &priority, due_date, &labels, &recurrence)) }
+#[tauri::command] fn set_personal_done(id: i64, done: bool, db: State<Db>) -> R<()> { with(&db, |c| productivity::set_personal_done(c, id, done)) }
+#[tauri::command] fn delete_personal(id: i64, db: State<Db>) -> R<()> { with(&db, |c| productivity::delete_personal(c, id)) }
+#[tauri::command] fn list_events(from: String, to: String, db: State<Db>) -> R<Vec<productivity::Event>> { with(&db, |c| productivity::list_events(c, &from, &to)) }
+#[tauri::command] fn save_event(id: Option<i64>, input: productivity::EventInput, db: State<Db>) -> R<()> { with(&db, |c| productivity::save_event(c, id, &input)) }
+#[tauri::command] fn delete_event(id: i64, db: State<Db>) -> R<()> { with(&db, |c| productivity::delete_event(c, id)) }
+#[tauri::command] fn mark_notifications(id: Option<i64>, dismiss: bool, db: State<Db>) -> R<()> { with(&db, |c| productivity::mark_notifications(c, id, dismiss)) }
+
+/// Highest notification id already shown as a Windows toast (so each toast appears once per app run).
+struct Toasted(std::sync::atomic::AtomicI64);
+/// Turns due items into notifications, returns the active list, and shows new ones as native toasts unless `toast` is false
+/// (the frontend passes false during the user's quiet hours or when toasts are disabled).
+#[tauri::command] fn notifications_poll(today: String, toast: bool, app: AppHandle, db: State<Db>, seen: State<Toasted>) -> R<Vec<productivity::Notification>> {
+    use tauri_plugin_notification::NotificationExt;
+    let list = with(&db, |c| { productivity::scan_due(c, &today)?; productivity::list_notifications(c, 0) })?;
+    let last = seen.0.load(std::sync::atomic::Ordering::SeqCst);
+    let max = list.iter().map(|n| n.id).max().unwrap_or(last);
+    if last >= 0 && toast {
+        for n in list.iter().filter(|n| n.id > last && !n.read).take(3) { let _ = app.notification().builder().title(&n.title).body(&n.body).show(); }
+    }
+    seen.0.store(max.max(last.max(0)), std::sync::atomic::Ordering::SeqCst);
+    Ok(list)
+}
+#[tauri::command] fn timer_get(db: State<Db>) -> R<Option<productivity::Timer>> { with(&db, productivity::timer) }
+#[tauri::command] fn timer_start(project_id: String, task_id: Option<String>, note: String, db: State<Db>) -> R<productivity::Timer> { with(&db, |c| productivity::timer_start(c, &project_id, task_id, &note)) }
+#[tauri::command] fn timer_pause(pause: bool, db: State<Db>) -> R<productivity::Timer> { with(&db, |c| productivity::timer_pause(c, pause)) }
+#[tauri::command] fn timer_stop(exclude_seconds: i64, db: State<Db>) -> R<i64> { with(&db, |c| productivity::timer_stop(c, exclude_seconds)) }
+
+// ---------- v2: analytics, exports, restore ----------
+#[tauri::command] fn get_analytics(from: String, to: String, project_id: Option<String>, db: State<Db>) -> R<analytics::Analytics> { with(&db, |c| analytics::analytics(c, &from, &to, project_id.as_deref())) }
+#[tauri::command] fn write_export(name: String, content: String) -> R<String> { analytics::write_export(&name, &content) }
+#[tauri::command] fn list_backups(db: State<Db>) -> Vec<(String, u64)> { db.1.parent().map(db::list_backups).unwrap_or_default() }
+#[tauri::command] fn restore_backup(name: String, db: State<Db>) -> R<String> {
+    let dir = db.1.parent().map(PathBuf::from).ok_or("Unknown data folder")?;
+    let mut conn = db.0.lock().map_err(|_| "Database is unavailable")?;
+    let safety = db::restore(&mut conn, &dir, &name)?;
+    let _ = automation::audit(&conn, "user", "backup.restore", &name, &format!("previous data saved to {safety}"));
+    Ok(safety)
+}
+#[tauri::command] fn data_location(db: State<Db>) -> String { db.1.to_string_lossy().into() }
+
 /// Same location Tauri uses for `app_data_dir()` on Windows (identifier from tauri.conf.json).
 fn headless_db_path() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("PROJECT_OS_DATA_DIR") { return Some(PathBuf::from(d).join("project-os.sqlite")); }
@@ -186,7 +315,10 @@ fn main() {
         };
         std::process::exit(code);
     }
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .manage(terminal::Terminals::default())
+        .manage(Toasted(std::sync::atomic::AtomicI64::new(-1)))
         .setup(|app| {
             // PROJECT_OS_DATA_DIR lets end-to-end tests use a throwaway database instead of the real one.
             let mut path = match std::env::var_os("PROJECT_OS_DATA_DIR") { Some(d) => PathBuf::from(d), None => app.path().app_data_dir()? };
@@ -194,8 +326,19 @@ fn main() {
             path.push("project-os.sqlite");
             let conn = db::open(&path)?;
             let _ = automation::recover_interrupted(&conn); // runs cut off by a crash/reboot become "failed", not stuck
+            if terminal::recover_orphans(&conn).unwrap_or(0) > 0 {
+                let _ = productivity::notify(&conn, "system", "Terminals from the last run were closed", "Their processes ended when Project OS exited", "", "low");
+            }
             app.manage(Db(Mutex::new(conn), path));
+            tray(app)?;
             Ok(())
+        })
+        .on_window_event(|w, ev| {
+            // Closing the window hides it to the tray (terminals and dev servers keep running) unless the user turned that off.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                let keep = w.app_handle().try_state::<Db>().and_then(|db| db.0.lock().ok().and_then(|c| projects::get_setting(&c, "ui.close_to_tray").ok().flatten())).map(|v| v != "0").unwrap_or(true);
+                if keep { api.prevent_close(); let _ = w.hide(); }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             list_workspaces, create_workspace, rename_workspace, delete_workspace, list_domains, create_domain,
@@ -214,8 +357,47 @@ fn main() {
             list_debt, add_debt, set_debt_status, project_health, portfolio_health, insights, project_report,
             list_jobs, create_job, update_job, delete_job, schedule_job, pause_job, run_job, retry_execution, cancel_execution,
             list_executions, list_approvals, decide_approval, list_audit, automation_policy, job_occurrences,
-            add_block, list_blocks, block_conflicts, add_reminder, list_reminders, set_reminder_done, delete_reminder, backup_database
+            add_block, list_blocks, block_conflicts, add_reminder, list_reminders, set_reminder_done, delete_reminder, backup_database,
+            progress_history, set_progress_config, set_weight,
+            term_spawn_shell, term_spawn_claude, term_spawn_preview, term_write, term_resize, term_kill, term_close, term_list, term_buffer,
+            git_status, git_diff, git_stage, git_unstage, git_commit, git_branches, git_create_branch, git_checkout, git_merge, git_merge_abort,
+            git_log, git_show, git_compare, git_add_remote, git_pull, git_push, git_fetch,
+            list_run_configs, save_run_config, delete_run_config, approve_run_config, suggest_run_configs, preview_health, port_in_use,
+            detect_tools, open_with, list_agents, idle_seconds, open_url,
+            list_notes, save_note, delete_note, get_scratchpad, save_scratchpad, list_personal, add_personal, set_personal_done, delete_personal,
+            list_events, save_event, delete_event, mark_notifications, notifications_poll, timer_get, timer_start, timer_pause, timer_stop,
+            get_analytics, write_export, list_backups, restore_backup, data_location
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Project OS");
+        .build(tauri::generate_context!())
+        .expect("error while building Project OS");
+    app.run(|handle, ev| {
+        // Dev servers and shells started here are killed (whole tree) when the app really exits, so none are orphaned.
+        if let tauri::RunEvent::Exit = ev { handle.state::<terminal::Terminals>().kill_all(); }
+    });
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); }
+}
+
+/// System tray: show/hide the window, quick navigation, quit (which stops terminals).
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::{menu::{Menu, MenuItem, PredefinedMenuItem}, tray::{MouseButton, TrayIconBuilder, TrayIconEvent}, Emitter};
+    let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+    let menu = Menu::with_items(app, &[
+        &item("show", "Open Project OS")?, &item("hide", "Hide window")?, &PredefinedMenuItem::separator(app)?,
+        &item("nav:Scheduler", "Prompt Scheduler")?, &item("nav:Tasks", "Tasks & Notes")?, &item("nav:Previews", "Previews")?,
+        &PredefinedMenuItem::separator(app)?, &item("quit", "Quit (stops terminals and dev servers)")?,
+    ])?;
+    let mut b = TrayIconBuilder::with_id("main").tooltip("Project OS").menu(&menu).show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| match ev.id.as_ref() {
+            "show" => show_main(app),
+            "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); } }
+            "quit" => app.exit(0),
+            id => if let Some(page) = id.strip_prefix("nav:") { show_main(app); let _ = app.emit("navigate", page.to_string()); },
+        })
+        .on_tray_icon_event(|tray, ev| if let TrayIconEvent::Click { button: MouseButton::Left, .. } = ev { show_main(tray.app_handle()); });
+    if let Some(icon) = app.default_window_icon() { b = b.icon(icon.clone()); }
+    b.build(app)?;
+    Ok(())
 }
