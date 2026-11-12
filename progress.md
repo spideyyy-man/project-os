@@ -1,5 +1,27 @@
 ﻿# Progress
 
+## v2 — Developer Command Center (2026-11-12, uncommitted)
+
+**Bottom line:** everything in the v2 action column of `plans/V2_PLAN.md` is built and passes the real-app e2e. A security review found nothing critical or high; all 7 medium and low findings are fixed. The work is not committed yet.
+
+| Check | Result |
+|---|---|
+| `cargo test` | 76 passed (2 manual `--ignored`) |
+| `cargo check`, `npm run typecheck` | clean |
+| `npm test` | 22 passed |
+| `npm run e2e` (real app, debug build) | 24/24 steps: v1 workflows plus the gateway, command palette, PTY terminal, Git stage/diff/commit, preview approval/health, personal tasks/notes, week calendar, analytics/CSV/light theme, backup restore, and restart persistence |
+
+Security review fixes (2026-11-12):
+- Restore refuses `:` in backup names. `C:x.sqlite` was drive-relative, so it could swap in a database from outside `backups/`.
+- A run configuration's approval now pins its package.json scripts. A pull that rewrites them revokes approval at start.
+- Exports must be `.csv`, `.json` or `.md`.
+- The untracked-file diff no longer follows symlinks.
+- Health-check URLs with whitespace or control characters are refused.
+- `git show` and branch compare pass `--no-ext-diff --no-textconv`.
+- `.cmd` launchers run with `NoDefaultCurrentDirectoryInExePath=1`. Verified: without it, cmd ran a `node.bat` planted in the working folder.
+
+Limitations: the out-of-scope list in `plans/V2_PLAN.md` still applies (no external calendar sync, cloud sync, IDE plugins, or Codex/Gemini adapters). The JS bundle is 826 KB, one chunk. No v2 installer has been built yet.
+
 ## VERSION 1.0.0 — STABLE (2026-11-10)
 
 **Bottom line:** v1 is a working, installable build of everything in Stages 0–5, tested end to end against the real app. Your corrections go into v2.

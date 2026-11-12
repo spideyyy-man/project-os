@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Ban, CalendarClock, Check, Pause, Play, Plus, RotateCcw, ShieldAlert, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { Approval, AuditEntry, Execution, Job, JobInput, Policy, Project } from "../types";
+import type { Approval, AuditEntry, Execution, Job, JobInput, Policy, Project, Session } from "../types";
 import { formatDate, timeAgo, todayISO } from "../lib";
 
 type OnError = (s: string) => void;
@@ -14,7 +14,7 @@ const POLICY_HELP: Record<Policy, string> = {
 };
 const scheduleText = (j: Job) => j.schedule === "manual" ? "manual only" : j.schedule === "once" ? `once on ${j.runDay} at ${j.runTime}` : j.schedule === "daily" ? `daily at ${j.runTime}` : `every ${WEEKDAYS[j.weekday ?? 0]} at ${j.runTime}`;
 
-export function AutomationsPage({ projects, onError, onNotice }: { projects: Project[]; onError: OnError; onNotice: (s: string) => void }) {
+export function AutomationsPage({ projects, onError, onNotice, newJobAt = 0 }: { projects: Project[]; onError: OnError; onNotice: (s: string) => void; newJobAt?: number }) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [execs, setExecs] = useState<Execution[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
@@ -36,12 +36,13 @@ export function AutomationsPage({ projects, onError, onNotice }: { projects: Pro
   const jobName = (id: string) => jobs.find(j => j.id === id)?.name ?? "deleted job";
   const projectName = (id: string | null) => projects.find(p => p.id === id)?.name ?? "";
   const pending = approvals.filter(a => a.status === "pending");
-  const blank = (): JobInput => ({ projectId: withPath[0]?.id ?? "", taskId: null, name: "", prompt: "", schedule: "manual", runDay: null, runTime: null, weekday: 0, permissionMode: "plan", requiresApproval: true });
+  useEffect(() => { if (newJobAt && withPath.length) setEditing({ id: null, input: blank() }); }, [newJobAt]); // open the editor when asked from the command palette
+  const blank = (): JobInput => ({ projectId: withPath[0]?.id ?? "", taskId: null, name: "", prompt: "", schedule: "manual", runDay: null, runTime: null, weekday: 0, permissionMode: "plan", requiresApproval: true, sessionId: null, maxRetries: 0 });
 
   return (
     <div className="page-wrap">
       <div className="page-heading">
-        <div><div className="eyebrow">AUTOMATIONS</div><h1>Scheduled Claude jobs</h1><p>Runs <code>claude -p</code> in a project folder. Schedules are kept by Windows Task Scheduler, so they don't depend on this window staying open.</p></div>
+        <div><div className="eyebrow">PROMPT SCHEDULER</div><h1>Scheduled prompts</h1><p>Runs <code>claude -p</code> in a project folder, as a new one-shot run or by resuming a session. Windows Task Scheduler keeps the schedule, so runs happen even when this window is closed.</p></div>
         <button className="primary-btn" disabled={!withPath.length} onClick={() => setEditing({ id: null, input: blank() })}><Plus size={16} /> New job</button>
       </div>
       <div className="panel policy-panel">
@@ -62,7 +63,7 @@ export function AutomationsPage({ projects, onError, onNotice }: { projects: Pro
             <div className="session-row" key={j.id}>
               <div className="session-main">
                 <strong>{j.name} <span className={`status-pill job-${j.status}`}>{j.status}</span></strong>
-                <small>{projectName(j.projectId)} · {scheduleText(j)} · {j.permissionMode === "plan" ? "read-only (plan mode)" : "may edit files"}{j.requiresApproval ? " · result review requested" : ""}</small>
+                <small>{projectName(j.projectId)} · {scheduleText(j)} · {j.permissionMode === "plan" ? "read-only (plan mode)" : "may edit files"}{j.requiresApproval ? " · result review requested" : ""} · {j.sessionId ? `resumes session ${j.sessionId.slice(0, 8)}` : "new one-shot run"}{j.maxRetries ? ` · up to ${j.maxRetries} retr${j.maxRetries === 1 ? "y" : "ies"}` : ""}</small>
                 <small className="prompt-preview">{j.prompt}</small>
                 {last && <small>Last run #{last.id}: <span className={`xs xs-${last.status}`}>{last.status.replace("_", " ")}</span> {last.endedAt ? timeAgo(last.endedAt) : ""}</small>}
               </div>
@@ -146,6 +147,7 @@ function JobModal({ initial, isNew, projects, onClose, onSave }: { initial: JobI
           {f.schedule === "weekly" && <label>Weekday<select value={f.weekday ?? 0} onChange={e => setF({ ...f, weekday: Number(e.target.value) })}>{WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label>}
           {f.schedule !== "manual" && <label>Time<input type="time" value={f.runTime ?? ""} onChange={e => setF({ ...f, runTime: e.target.value || null })} /></label>}
         </div>
+        <ExecutionMode f={f} setF={setF} />
         <div className="form-row">
           <label>Claude permissions<select value={f.permissionMode} onChange={e => setF({ ...f, permissionMode: e.target.value as JobInput["permissionMode"] })}><option value="plan">Read-only (plan mode)</option><option value="acceptEdits">May edit files (always needs approval to run)</option></select></label>
           <label className="check-row"><input type="checkbox" checked={f.requiresApproval} onChange={e => setF({ ...f, requiresApproval: e.target.checked })} /> Review the result before it counts as completed</label>
@@ -154,6 +156,21 @@ function JobModal({ initial, isNew, projects, onClose, onSave }: { initial: JobI
         {error && <div className="error-banner modal-error" role="alert">{error}</div>}
         <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button type="submit" className="primary-btn"><Check size={16} /> Save as draft</button></div>
       </form>
+    </div>
+  );
+}
+
+/** New one-shot run vs resuming a session linked to the project, plus the automatic retry limit. */
+function ExecutionMode({ f, setF }: { f: JobInput; setF: (f: JobInput) => void }) {
+  const [sessions, setSessions] = useState<Session[]>([]);
+  useEffect(() => { if (f.projectId) api.listSessions(f.projectId).then(setSessions).catch(() => setSessions([])); }, [f.projectId]);
+  return (
+    <div className="form-row three">
+      <label>Execution mode<select value={f.sessionId ? "resume" : "new"} onChange={e => setF({ ...f, sessionId: e.target.value === "resume" ? (sessions[0]?.id ?? null) : null })}>
+        <option value="new">New one-shot run</option><option value="resume" disabled={!sessions.length}>Resume an existing session{sessions.length ? "" : " (none linked)"}</option></select></label>
+      {f.sessionId && <label>Session<select value={f.sessionId} onChange={e => setF({ ...f, sessionId: e.target.value })}>
+        {sessions.map(s => <option key={s.id} value={s.id}>{(s.summary || s.firstPrompt || s.id).slice(0, 60)}</option>)}</select></label>}
+      <label>Automatic retries<input type="number" min={0} max={5} value={f.maxRetries} onChange={e => setF({ ...f, maxRetries: Math.max(0, Math.min(5, Number(e.target.value) || 0)) })} /></label>
     </div>
   );
 }

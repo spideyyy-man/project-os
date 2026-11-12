@@ -4,6 +4,7 @@
 import { chromium } from "playwright-core";
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -22,6 +23,7 @@ const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=e2e", "-
 git("init", "-q"); git("add", "."); git("commit", "-q", "-m", "initial commit");
 const fakeClaude = path.join(tmp, "fake-claude.cmd");
 fs.writeFileSync(fakeClaude, "@echo off\r\necho FAKE CLAUDE args: %*\r\nmore\r\n");
+const home = path.join(tmp, "home"); fs.mkdirSync(path.join(home, "Downloads"), { recursive: true }); // CSV exports land here, not in the real Downloads
 const transcripts = path.join(tmp, "claude");
 fs.mkdirSync(path.join(transcripts, "projects", "demo"), { recursive: true });
 fs.writeFileSync(path.join(transcripts, "projects", "demo", "s.jsonl"),
@@ -29,7 +31,7 @@ fs.writeFileSync(path.join(transcripts, "projects", "demo", "s.jsonl"),
 
 // ---------- helpers ----------
 async function launch() {
-  app = spawn(exe, [], { env: { ...process.env, PROJECT_OS_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: "ignore" });
+  app = spawn(exe, [], { env: { ...process.env, PROJECT_OS_EXPORT_DIR: path.join(home, "Downloads"), WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, "webview"), PROJECT_OS_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: "ignore" });
   for (let i = 0; i < 60; i++) {
     try { const r = await fetch(`http://127.0.0.1:${PORT}/json/version`); if (r.ok) break; } catch {}
     await new Promise(r => setTimeout(r, 500));
@@ -69,9 +71,10 @@ await step("2. Settings: create workspace, configure integrations", async () => 
   await page.getByLabel("New workspace name").fill("Business");
   await formWith("New workspace name").getByRole("button").click();
   await expectText("Workspace created"); await noError();
-  await page.getByLabel("claude executable for jobs").fill(fakeClaude);
-  await page.getByLabel("Transcript folder (session discovery)").fill(transcripts);
-  await page.locator(".panel", { hasText: "Claude Code & automation" }).getByRole("button", { name: "Save" }).click();
+  await page.locator(".settings-nav").getByRole("button", { name: "AI & agents" }).click();
+  await page.getByLabel("claude executable").fill(fakeClaude);
+  await page.getByLabel(/^Transcript folder/).fill(transcripts);
+  await page.locator(".panel", { hasText: "Leave blank for defaults" }).getByRole("button", { name: "Save" }).click();
   await expectText("Settings saved"); await noError();
 });
 
@@ -145,7 +148,7 @@ await step("8. Evidence: verified suggestion → attach & complete", async () =>
   await tab("Tasks");
   await page.getByLabel('Mark "Write tests" complete').click(); // dependency now met
   await page.waitForTimeout(500); await noError();
-  await page.locator(".progress-strip", { hasText: "2 of 2 tasks complete" }).waitFor();
+  await page.locator(".progress-strip", { hasText: "2 of 2 tasks" }).waitFor();
 });
 
 await step("9. Health + knowledge + decision + debt + report", async () => {
@@ -207,7 +210,7 @@ await step("12. Calendar: overlapping blocks flagged, reminder added", async () 
 });
 
 await step("13. Automations: job → run → result approval → completed", async () => {
-  await nav("Automations");
+  await nav("Prompt Scheduler");
   await page.getByRole("button", { name: "New job" }).click();
   await page.getByLabel("Name").fill("Risk review");
   await page.getByLabel("Prompt").fill("Summarise risks. Do not modify files.");
@@ -229,27 +232,160 @@ await step("13. Automations: job → run → result approval → completed", asy
 });
 
 await step("14. Search + dashboard widgets + backup", async () => {
-  await page.getByLabel("Search projects and tasks").fill("login");
-  await page.locator(".search-pop").getByText("Implement login flow").waitFor();
-  await page.getByLabel("Search projects and tasks").fill("");
   await nav("Command Center");
   await expectText("Next up"); await expectText("Engineering activity"); await expectText("Engineering intelligence");
   await page.screenshot({ path: path.join(shots, "14-dashboard.png"), fullPage: true });
   await nav("Settings");
+  await page.locator(".settings-nav").getByRole("button", { name: "Storage" }).click();
   await page.getByRole("button", { name: "Create backup now" }).click();
   await expectText("Backup written to"); await noError();
 });
 
-await step("15. Restart: everything persists", async () => {
+
+await step("16. Gateway: 3D entrance, keyboard travel, back to sidebar", async () => {
+  await nav("Command Center");
+  await page.keyboard.press("Control+g");
+  await expectText("Where are we going?");
+  await page.screenshot({ path: path.join(shots, "16-gateway.png") });
+  await page.keyboard.press("ArrowRight"); await page.keyboard.press("Enter");
+  await page.locator(".gateway").waitFor({ state: "detached" });
+  await page.locator(".page-heading h1", { hasText: "Projects" }).waitFor(); await noError();
+});
+
+await step("17. Command palette searches real data and runs actions", async () => {
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Command", { exact: true }).fill("login");
+  await page.locator(".palette-item", { hasText: "Implement login flow" }).waitFor();
+  await page.getByLabel("Command", { exact: true }).fill("create note");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Note title").waitFor(); await noError();
+});
+
+await step("18. Integrated terminal: PTY output, survives page change, stop", async () => {
+  await nav("Projects");
+  await page.locator(".project-card", { hasText: "Demo App" }).click();
+  await tab("Terminal");
+  await page.getByRole("button", { name: "PowerShell" }).click();
+  await page.locator(".term-host .xterm").first().waitFor();
+  await page.waitForTimeout(2500);
+  await page.locator(".term-host .xterm").first().click();
+  await page.keyboard.type('Write-Output ("e2e-" + (6*7))'); await page.keyboard.press("Enter");
+  await page.locator(".xterm-rows", { hasText: "e2e-42" }).first().waitFor({ timeout: 15000 });
+  await nav("Calendar"); // leave the page: the process must keep running
+  await page.locator(".dock-tab", { hasText: "powershell" }).first().click();
+  await page.locator(".dock .xterm-rows", { hasText: "e2e-42" }).first().waitFor();
+  await page.screenshot({ path: path.join(shots, "18-terminal.png") });
+  await page.locator(".dock").getByLabel("Stop process").first().click();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.locator(".dock .term-exit").first().waitFor({ timeout: 10000 }); await noError();
+});
+
+await step("19. Git: stage, diff, commit from the app", async () => {
+  fs.writeFileSync(path.join(repo, "notes.txt"), "hello from e2e\n");
+  await nav("Git Tracker");
+  await page.locator("tr", { hasText: "Demo App" }).click();
+  await page.locator(".file-row", { hasText: "notes.txt" }).click();
+  await page.locator(".diff", { hasText: "hello from e2e" }).waitFor();
+  await page.getByRole("button", { name: "Stage all" }).click();
+  await page.getByLabel("Commit message").fill("Add notes from e2e");
+  await page.getByRole("button", { name: /^Commit 1 file/ }).click();
+  await page.locator(".notice-banner", { hasText: "Committed" }).or(page.locator(".op-output.bad")).first().waitFor();
+  if (await page.locator(".op-output.bad").count()) throw new Error(`commit failed: ${(await page.locator(".op-output.bad").textContent()).slice(0, 300)}`);
+  await noError();
+  const head = git("log", "-1", "--pretty=%s");
+  if (!head.includes("Add notes from e2e")) throw new Error(`commit not in repo; HEAD is "${head.trim()}"`);
+  await page.getByRole("tab", { name: "history" }).click();
+  await expectText("Add notes from e2e");
+  await page.screenshot({ path: path.join(shots, "19-git.png") });
+});
+
+const freePort = await new Promise(r => { const srv = net.createServer().listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => r(p)); }); });
+await step("20. Preview: approval required, start server, health check, stop", async () => {
+  await nav("Projects");
+  await page.locator(".project-card", { hasText: "Demo App" }).click();
+  await tab("Preview");
+  await page.getByRole("button", { name: "Run configuration" }).click();
+  const m = page.locator("form.modal");
+  await m.getByLabel("Name", { exact: true }).fill("Test server");
+  await m.getByLabel("Program", { exact: true }).fill("node");
+  await m.getByLabel("Arguments").fill(`-e "require('http').createServer((q,s)=>s.end('ok')).listen(${freePort})"`);
+  await m.getByLabel("Port").fill(String(freePort));
+  await m.getByLabel("Health-check URL").fill(`http://localhost:${freePort}/`);
+  await m.getByLabel("Preview URL").fill(`http://localhost:${freePort}/`);
+  await m.getByRole("button", { name: "Save" }).click();
+  await expectText("needs approval");
+  if (await page.getByRole("button", { name: "Start", exact: true }).count()) throw new Error("unapproved command offered to start");
+  await page.getByRole("button", { name: "Review & approve" }).click();
+  await page.getByRole("button", { name: "Approve command" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.locator(".chip", { hasText: "HTTP 200" }).waitFor({ timeout: 25000 }); await noError();
+  await page.screenshot({ path: path.join(shots, "20-preview.png") });
+  await page.getByRole("button", { name: "Stop", exact: true }).first().click();
+  await page.locator(".chip", { hasText: "stopped" }).waitFor({ timeout: 10000 });
+});
+
+await step("21. Tasks & notes: personal task, note autosave, scratchpad", async () => {
+  await nav("Tasks & Notes");
+  await page.getByRole("tab", { name: "Personal tasks" }).click();
+  await page.getByLabel("New personal task").fill("Buy coffee beans");
+  await page.getByLabel("New personal task").press("Enter");
+  await expectText("Buy coffee beans"); await noError();
+  await page.getByRole("tab", { name: "Notes" }).click();
+  await page.getByRole("button", { name: "Note", exact: true }).click();
+  await page.getByLabel("Note title").fill("Release checklist");
+  await page.getByLabel("Note body").fill("- bump version\n- **build** installer");
+  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  await page.locator(".list-item", { hasText: "Release checklist" }).waitFor(); await noError();
+  await page.getByRole("tab", { name: "Scratchpad" }).click();
+  await page.getByLabel("Scratchpad").fill("remember to call the bank");
+  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+});
+
+await step("22. Calendar: personal event in week view", async () => {
+  await nav("Calendar");
+  await page.getByRole("button", { name: "Event", exact: true }).click();
+  await page.locator("form.modal").getByLabel("Title").fill("Team standup");
+  await page.locator("form.modal").getByRole("button", { name: "Save" }).click();
+  await page.locator("form.modal").waitFor({ state: "detached" }); await noError();
+  await page.getByRole("radio", { name: "Week" }).click();
+  await page.locator(".ev", { hasText: "Team standup" }).first().waitFor();
+});
+
+await step("23. Analytics from recorded data, CSV export, light theme", async () => {
+  await nav("Analytics");
+  await expectText("Data provenance"); await expectText("Measured time");
+  await page.getByRole("button", { name: "CSV" }).click();
+  await expectText("Exported to"); await noError();
+  await page.getByLabel("Switch to light theme").click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  await page.screenshot({ path: path.join(shots, "23-analytics-light.png") });
+  await page.getByLabel("Switch to dark theme").click();
+});
+
+await step("24. Restore a backup (safety copy first)", async () => {
+  await nav("Settings");
+  await page.locator(".settings-nav").getByRole("button", { name: "Storage" }).click();
+  await page.getByRole("button", { name: "Create backup now" }).click(); // newest backup = current data, so later steps still see it
+  await expectText("Backup written to");
+  await page.getByRole("button", { name: "Restore" }).first().click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Restore" }).click();
+  await expectText("Restored. Previous data saved as"); await noError();
+});
+
+await step("25. Restart: everything persists", async () => {
   await quit();
   await launch();
   await nav("Projects");
   await page.locator(".project-card", { hasText: "Demo App" }).waitFor();
   await page.locator(".project-card", { hasText: "other-lib" }).waitFor();
   await page.locator(".project-card", { hasText: "Demo App" }).click();
-  await page.locator(".progress-strip", { hasText: "2 of 2 tasks complete" }).waitFor();
-  await nav("Automations");
+  await page.locator(".progress-strip", { hasText: "2 of 2 tasks" }).waitFor();
+  await nav("Prompt Scheduler");
   await expectText("Risk review");
+  await nav("Tasks & Notes");
+  await page.getByRole("tab", { name: "Notes" }).click();
+  await expectText("Release checklist");
+  await page.getByRole("button", { name: /Notifications, \d+ unread/ }).waitFor({ timeout: 40000 }); // the reminder due today
 });
 
 await quit();

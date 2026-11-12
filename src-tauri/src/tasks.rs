@@ -18,7 +18,7 @@ pub struct Task {
     pub id: String, pub project_id: String, pub phase_id: Option<String>, pub parent_id: Option<String>,
     pub milestone_id: Option<String>, pub title: String, pub description: String, pub status: String, pub priority: String,
     pub due_date: Option<String>, pub estimate_minutes: Option<i64>, pub actual_minutes: Option<i64>,
-    pub assignee: Option<String>, pub blocker: String, pub depends_on: Vec<String>,
+    pub assignee: Option<String>, pub blocker: String, pub depends_on: Vec<String>, pub weight: f64,
     pub created_at: i64, pub updated_at: i64, pub completed_at: Option<i64>,
 }
 
@@ -52,9 +52,42 @@ impl TaskInput {
 #[serde(rename_all = "camelCase")]
 pub struct PhaseProgress { pub phase_id: Option<String>, pub completed: i64, pub eligible: i64, pub percent: Option<f64> }
 
-#[derive(Debug, Serialize, PartialEq)]
+/// `percent` is what is displayed: the manual override if set, else the automatic value.
+#[derive(Debug, Serialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct Progress { pub percent: Option<f64>, pub completed: i64, pub eligible: i64, pub phases: Vec<PhaseProgress> }
+pub struct Progress {
+    pub percent: Option<f64>, pub completed: i64, pub eligible: i64, pub phases: Vec<PhaseProgress>,
+    pub task_percent: Option<f64>, pub milestone_percent: Option<f64>, pub milestones_done: i64, pub milestones_total: i64,
+    pub task_weight: f64, pub automatic: Option<f64>, pub override_percent: Option<f64>, pub explanation: Vec<String>,
+}
+
+/// Combines task and milestone progress. A side with no measurable work is left out (the other gets the full weight);
+/// with neither, progress is unknown. The override, when set, replaces only the displayed value.
+pub fn combine(mut p: Progress, milestones: &[(f64, bool)], task_weight: f64, override_percent: Option<f64>) -> Progress {
+    let (mw, mdone) = milestones.iter().fold((0.0, 0.0), |(a, b), (w, d)| (a + w, b + if *d { *w } else { 0.0 }));
+    p.milestones_total = milestones.len() as i64;
+    p.milestones_done = milestones.iter().filter(|m| m.1).count() as i64;
+    p.milestone_percent = (mw > 0.0).then(|| mdone / mw * 100.0);
+    p.task_weight = task_weight;
+    p.automatic = match (p.task_percent, p.milestone_percent) {
+        (Some(t), Some(m)) => Some(t * task_weight + m * (1.0 - task_weight)),
+        (Some(t), None) => Some(t), (None, Some(m)) => Some(m), (None, None) => None,
+    };
+    let f = |x: Option<f64>| x.map(|v| format!("{v:.0}%")).unwrap_or_else(|| "no data".into());
+    p.explanation = vec![
+        format!("Tasks: {} of {} eligible done (weighted by task and phase weights) = {}", p.completed, p.eligible, f(p.task_percent)),
+        format!("Milestones: {} of {} confirmed (weighted) = {}", p.milestones_done, p.milestones_total, f(p.milestone_percent)),
+        match (p.task_percent, p.milestone_percent) {
+            (Some(_), Some(_)) => format!("Automatic = tasks × {:.0}% + milestones × {:.0}% = {}", task_weight * 100.0, (1.0 - task_weight) * 100.0, f(p.automatic)),
+            (None, None) => "Automatic: unknown, there is no measurable work yet".into(),
+            _ => format!("Automatic = {} (only one side has measurable work, so it carries the full weight)", f(p.automatic)),
+        },
+    ];
+    p.override_percent = override_percent;
+    if let Some(o) = override_percent { p.explanation.push(format!("Manual override: {o:.0}% is displayed instead of the automatic value")); }
+    p.percent = override_percent.or(p.automatic);
+    p
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,23 +100,25 @@ pub struct TaskHistory { pub id: i64, pub task_id: String, pub from_status: Opti
 ///   (tasks without a phase form one unphased bucket with weight 1); no eligible work → unknown (None), never 0%/100%.
 pub fn compute_progress(tasks: &[Task], phases: &[Phase]) -> Progress {
     let live_parents: HashSet<&str> = tasks.iter().filter(|t| t.status != "cancelled").filter_map(|t| t.parent_id.as_deref()).collect();
-    let mut buckets: HashMap<Option<&str>, (i64, i64)> = HashMap::new();
+    // Per phase bucket: (completed count, eligible count, completed weight, eligible weight).
+    let mut buckets: HashMap<Option<&str>, (i64, i64, f64, f64)> = HashMap::new();
     for t in tasks.iter().filter(|t| t.status != "cancelled" && !live_parents.contains(t.id.as_str())) {
-        let b = buckets.entry(t.phase_id.as_deref()).or_insert((0, 0));
-        b.1 += 1;
-        if t.status == "completed" { b.0 += 1; }
+        let b = buckets.entry(t.phase_id.as_deref()).or_insert((0, 0, 0.0, 0.0));
+        b.1 += 1; b.3 += t.weight;
+        if t.status == "completed" { b.0 += 1; b.2 += t.weight; }
     }
-    let pct = |c: i64, n: i64| if n == 0 { None } else { Some(c as f64 / n as f64 * 100.0) };
     let mut out = Vec::new();
     let (mut wsum, mut acc, mut done, mut all) = (0.0, 0.0, 0, 0);
     let mut push = |id: Option<&str>, weight: f64, out: &mut Vec<PhaseProgress>| {
-        let (c, n) = buckets.get(&id).copied().unwrap_or((0, 0));
-        out.push(PhaseProgress { phase_id: id.map(String::from), completed: c, eligible: n, percent: pct(c, n) });
-        if n > 0 { wsum += weight; acc += weight * c as f64 / n as f64; done += c; all += n; }
+        let (c, n, cw, nw) = buckets.get(&id).copied().unwrap_or((0, 0, 0.0, 0.0));
+        let share = (nw > 0.0).then(|| cw / nw);
+        out.push(PhaseProgress { phase_id: id.map(String::from), completed: c, eligible: n, percent: share.map(|x| x * 100.0) });
+        if let Some(x) = share { wsum += weight; acc += weight * x; done += c; all += n; }
     };
     for p in phases { push(Some(p.id.as_str()), p.weight, &mut out); }
     if buckets.contains_key(&None) { push(None, 1.0, &mut out); }
-    Progress { percent: if wsum > 0.0 { Some(acc / wsum * 100.0) } else { None }, completed: done, eligible: all, phases: out }
+    let percent = (wsum > 0.0).then(|| acc / wsum * 100.0);
+    Progress { percent, completed: done, eligible: all, phases: out, task_percent: percent, task_weight: 1.0, ..Default::default() }
 }
 
 // ---------- phases ----------
@@ -158,7 +193,7 @@ pub fn apply_roadmap(conn: &Connection, project_id: &str, names: &[String]) -> R
 }
 
 // ---------- tasks ----------
-const SELECT: &str = "SELECT id,project_id,phase_id,parent_id,milestone_id,title,description,status,priority,due_date,estimate_minutes,actual_minutes,assignee,blocker,created_at,updated_at,completed_at FROM tasks";
+const SELECT: &str = "SELECT id,project_id,phase_id,parent_id,milestone_id,title,description,status,priority,due_date,estimate_minutes,actual_minutes,assignee,blocker,created_at,updated_at,completed_at,weight FROM tasks";
 
 fn read(conn: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let id: String = r.get(0)?;
@@ -166,7 +201,7 @@ fn read(conn: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let depends_on = s.query_map([&id], |x| x.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(Task { id, project_id: r.get(1)?, phase_id: r.get(2)?, parent_id: r.get(3)?, milestone_id: r.get(4)?, title: r.get(5)?, description: r.get(6)?,
         status: r.get(7)?, priority: r.get(8)?, due_date: r.get(9)?, estimate_minutes: r.get(10)?, actual_minutes: r.get(11)?,
-        assignee: r.get(12)?, blocker: r.get(13)?, depends_on, created_at: r.get(14)?, updated_at: r.get(15)?, completed_at: r.get(16)? })
+        assignee: r.get(12)?, blocker: r.get(13)?, depends_on, created_at: r.get(14)?, updated_at: r.get(15)?, completed_at: r.get(16)?, weight: r.get(17)? })
 }
 
 fn query(conn: &Connection, sql: &str, p: &[&dyn rusqlite::ToSql]) -> R<Vec<Task>> {
@@ -320,15 +355,53 @@ pub fn set_dependencies(conn: &Connection, task_id: &str, depends_on: &[String])
     get_task(conn, task_id)
 }
 
+/// Task share of automatic progress: project setting, else global setting `progress.task_weight`, else 0.7.
+fn task_weight(conn: &Connection, project_id: &str) -> R<f64> {
+    let own: Option<f64> = conn.query_row("SELECT task_weight FROM projects WHERE id=?1", [project_id], |r| r.get(0)).optional().map_err(e)?.flatten();
+    let global = crate::projects::get_setting(conn, "progress.task_weight")?.and_then(|v| v.parse::<f64>().ok());
+    Ok(own.or(global).unwrap_or(0.7).clamp(0.0, 1.0))
+}
+
 pub fn project_progress(conn: &Connection, project_id: &str) -> R<Progress> {
-    Ok(compute_progress(&list_tasks(conn, project_id)?, &list_phases(conn, project_id)?))
+    let base = compute_progress(&list_tasks(conn, project_id)?, &list_phases(conn, project_id)?);
+    let mut s = conn.prepare("SELECT weight, completed_at IS NOT NULL FROM milestones WHERE project_id=?1").map_err(e)?;
+    let ms = s.query_map([project_id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, bool>(1)?))).map_err(e)?.collect::<rusqlite::Result<Vec<_>>>().map_err(e)?;
+    let ov: Option<f64> = conn.query_row("SELECT progress_override FROM projects WHERE id=?1", [project_id], |r| r.get(0)).optional().map_err(e)?.flatten();
+    let p = combine(base, &ms, task_weight(conn, project_id)?, ov);
+    // One history point per project per day (latest value wins), so the trend can be charted.
+    conn.execute("INSERT INTO progress_history(project_id,day,automatic,displayed) VALUES(?1,?2,?3,?4) ON CONFLICT(project_id,day) DO UPDATE SET automatic=?3,displayed=?4",
+        params![project_id, unix_to_day(now()), p.automatic, p.percent]).map_err(e)?;
+    Ok(p)
+}
+
+pub fn progress_history(conn: &Connection, project_id: &str) -> R<Vec<(String, Option<f64>, Option<f64>)>> {
+    let mut s = conn.prepare("SELECT day,automatic,displayed FROM progress_history WHERE project_id=?1 ORDER BY day DESC LIMIT 365").map_err(e)?;
+    let rows = s.query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(e)
+}
+
+/// Task share (0–1; None = global default) and manual override (0–100; None = automatic).
+pub fn set_progress_config(conn: &Connection, project_id: &str, task_weight: Option<f64>, override_percent: Option<f64>) -> R<Progress> {
+    if task_weight.is_some_and(|w| !(0.0..=1.0).contains(&w)) { return Err("Task weight must be between 0 and 1".into()); }
+    if override_percent.is_some_and(|o| !(0.0..=100.0).contains(&o)) { return Err("Override must be between 0 and 100".into()); }
+    if conn.execute("UPDATE projects SET task_weight=?1, progress_override=?2 WHERE id=?3", params![task_weight, override_percent, project_id]).map_err(e)? == 0 { return Err("Project not found".into()); }
+    event(conn, project_id, "progress", &match override_percent { Some(o) => format!("Progress override set to {o:.0}%"), None => "Progress set to automatic".into() }).map_err(e)?;
+    project_progress(conn, project_id)
+}
+
+/// Weight of one task or milestone in progress calculations.
+pub fn set_weight(conn: &Connection, kind: &str, id: &str, weight: f64) -> R<()> {
+    if !(weight > 0.0 && weight <= 100.0) { return Err("Weight must be between 0 and 100".into()); }
+    let table = match kind { "task" => "tasks", "milestone" => "milestones", _ => return Err("Unknown item".into()) };
+    if conn.execute(&format!("UPDATE {table} SET weight=?1 WHERE id=?2"), params![weight, id]).map_err(e)? == 0 { return Err("Not found".into()); }
+    Ok(())
 }
 
 #[cfg(test)]
 pub fn test_task(id: &str, parent: Option<&str>, phase: Option<&str>, status: &str) -> Task {
     Task { id: id.into(), project_id: "p".into(), phase_id: phase.map(Into::into), parent_id: parent.map(Into::into), milestone_id: None,
         title: id.into(), description: "".into(), status: status.into(), priority: "medium".into(), due_date: None, estimate_minutes: None,
-        actual_minutes: None, assignee: None, blocker: "".into(), depends_on: vec![], created_at: 0, updated_at: 0, completed_at: None }
+        actual_minutes: None, assignee: None, blocker: "".into(), depends_on: vec![], weight: 1.0, created_at: 0, updated_at: 0, completed_at: None }
 }
 
 #[cfg(test)]
@@ -339,6 +412,27 @@ mod tests {
     use crate::projects::{create_project, tests_input};
 
     fn ph(id: &str, w: f64) -> Phase { Phase { id: id.into(), project_id: "p".into(), name: id.into(), position: 0, weight: w } }
+
+    #[test]
+    fn hybrid_progress_weights_override_and_unknown() {
+        let mut heavy = t("1", None, None, "completed"); heavy.weight = 3.0;
+        let base = compute_progress(&[heavy, t("2", None, None, "backlog")], &[]);
+        assert_eq!(base.task_percent, Some(75.0)); // weighted 3/(3+1), not 1/2
+        let p = combine(compute_progress(&[heavy_done()], &[]), &[(1.0, true), (1.0, false)], 0.6, None);
+        assert_eq!(p.automatic.map(|x| x.round()), Some(80.0)); // 100×0.6 + 50×0.4
+        let only_ms = combine(compute_progress(&[], &[]), &[(2.0, true), (2.0, false)], 0.7, None);
+        assert_eq!(only_ms.percent, Some(50.0));
+        let none = combine(compute_progress(&[], &[]), &[], 0.7, None);
+        assert_eq!(none.percent, None); // no measurable work is never reported as 0 or 100
+        let ov = combine(compute_progress(&[], &[]), &[], 0.7, Some(40.0));
+        assert_eq!((ov.percent, ov.automatic), (Some(40.0), None));
+        let c = memory();
+        let pr = create_project(&c, &tests_input("P")).unwrap();
+        assert!(set_progress_config(&c, &pr.id, Some(1.5), None).is_err());
+        assert_eq!(set_progress_config(&c, &pr.id, None, Some(25.0)).unwrap().percent, Some(25.0));
+        assert_eq!(progress_history(&c, &pr.id).unwrap().len(), 1);
+    }
+    fn heavy_done() -> Task { t("x", None, None, "completed") }
 
     #[test]
     fn no_tasks_is_unknown_not_zero() {

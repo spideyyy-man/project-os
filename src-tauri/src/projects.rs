@@ -297,11 +297,26 @@ pub fn get_setting(conn: &Connection, key: &str) -> R<Option<String>> {
 
 pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
     const ALLOWED: &[&str] = &["scan.exclude", "ui.theme", "ui.workspace", "ui.dashboard", "health.weights", "automation.permission", "claude.dir",
-        "automation.claude_path", "automation.claude_config_dir"];
+        "automation.claude_path", "automation.claude_config_dir",
+        // v2
+        "ui.nav_mode", "ui.close_to_tray", "ui.motion", "ui.layout", "notify.muted", "notify.toasts", "notify.quiet", "progress.task_weight",
+        "terminal.default_shell", "terminal.custom_shell", "terminal.font_size", "terminal.external", "ide.preferred", "tracking.idle_minutes", "git.confirm_push"];
     if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
     if value.len() > 2000 { return Err("Setting value too long".into()); }
     if key == "automation.permission" { one_of("automation policy", value, crate::automation::POLICIES)?; }
     if key == "health.weights" && !value.trim().is_empty() && serde_json::from_str::<std::collections::HashMap<String, f64>>(value).is_err() { return Err(r#"Health weights must be JSON like {"delivery":0.4,"engineering":0.3,"execution":0.3}"#.into()); }
+    let num = |lo: f64, hi: f64, label: &str| -> R<()> {
+        if value.trim().is_empty() || value.trim().parse::<f64>().is_ok_and(|v| (lo..=hi).contains(&v)) { Ok(()) } else { Err(format!("{label} must be a number from {lo} to {hi}")) }
+    };
+    match key {
+        "progress.task_weight" => num(0.0, 1.0, "Task weight")?,
+        "terminal.font_size" => num(8.0, 32.0, "Font size")?,
+        "tracking.idle_minutes" => num(1.0, 240.0, "Idle threshold")?,
+        "ui.theme" if !value.is_empty() => one_of("theme", value, &["dark", "light", "system"])?,
+        "ui.nav_mode" if !value.is_empty() => one_of("navigation mode", value, &["gateway", "sidebar"])?,
+        "terminal.default_shell" if !value.is_empty() => one_of("shell", value, &["powershell", "pwsh", "cmd", "custom"])?,
+        _ => {}
+    }
     conn.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).map_err(e)?;
     if key.starts_with("automation.") { crate::automation::audit(conn, "user", "setting.change", key, value)?; }
     Ok(())

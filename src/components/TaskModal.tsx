@@ -22,6 +22,7 @@ export function TaskModal({ task, tasks, phases, milestones, onClose, onSaved }:
   const others = tasks.filter(t => t.id !== task.id);
   const hasChildren = tasks.some(t => t.parentId === task.id);
 
+  const [weight, setWeight] = useState(String(task.weight ?? 1));
   async function save(e: React.FormEvent) {
     e.preventDefault();
     const found = validateTask(form);
@@ -32,6 +33,7 @@ export function TaskModal({ task, tasks, phases, milestones, onClose, onSaved }:
       // Dependencies first so a completion that depends on them is validated against the new list.
       if (deps.join() !== task.dependsOn.join()) await api.setDependencies(task.id, deps);
       await api.updateTask(task.id, form);
+      if (Number(weight) !== task.weight) await api.setWeight("task", task.id, Number(weight));
       onSaved();
     } catch (err) { setErrors({ form: errorMessage(err) }); } finally { setSaving(false); }
   }
@@ -57,6 +59,7 @@ export function TaskModal({ task, tasks, phases, milestones, onClose, onSaved }:
           <label>Actual (min, recorded)<input type="number" min={0} value={form.actualMinutes ?? ""} onChange={e => set("actualMinutes", num(e.target.value))} />{errors.actual && <span className="field-error">{errors.actual}</span>}</label>
           <label>Assignee / agent<input value={form.assignee ?? ""} placeholder="me, claude, …" onChange={e => set("assignee", e.target.value || null)} /></label>
         </div>
+        <label>Progress weight<input type="number" min={0.1} max={100} step={0.5} value={weight} onChange={e => setWeight(e.target.value)} aria-describedby="w-hint" /><small id="w-hint" className="hint">Relative to other tasks in the same phase (default 1)</small></label>
         <label>Blocker note<input value={form.blocker} placeholder="What is blocking this?" onChange={e => set("blocker", e.target.value)} /></label>
         <fieldset className="dep-list">
           <legend>Depends on</legend>

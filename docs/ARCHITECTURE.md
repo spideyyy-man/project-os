@@ -6,6 +6,7 @@ Tauri 2 · Rust (rusqlite, bundled SQLite) · React 19 + TypeScript + Vite · Ta
 ## Layers
 ```
 React pages/components (src/components)     presentation + inline validation (src/lib.ts mirrors backend rules)
+src/terminals.ts                             xterm instances kept outside React (pages mount/unmount views; processes live in Rust)
         │ typed wrappers (src/api.ts) → Tauri invoke
 main.rs                                      thin command layer; also the headless `--run-job <id>` entry point
         │
@@ -18,7 +19,12 @@ Domain modules (all take &Connection; unit-tested on in-memory SQLite)
   claude.rs     Claude Code transcript discovery, session↔project matching, launch/resume
   intel.rs      knowledge + revisions, decisions, debt, composite health, insights, Markdown reports
   calendar.rs   time blocks, conflicts, reminders
-  automation.rs scheduled jobs, permission gate, approvals, execution, audit, Task Scheduler XML
+  automation.rs scheduled jobs (new one-shot or resume-session), permission gate, approvals, retries, audit, Task Scheduler XML
+  terminal.rs   TerminalManager: PTY sessions (portable-pty / ConPTY), output events + replay buffer, process-tree kill
+  gitops.rs     GitManager: status, diff, stage, commit, branches, checkout, merge, pull/push (never force), compare, remotes
+  devenv.rs     PreviewManager run configs (approval-gated), health/port checks, IDE + external terminal launchers, agent registry, idle time
+  productivity.rs notes/scratchpad, personal tasks, calendar events, NotificationManager, manual timer
+  analytics.rs  daily series with provenance; measured time = union of intervals (no double counting)
   db.rs / util.rs  migrations, backup, validation, date math
         │
 SQLite (WAL, busy timeout) at %APPDATA%\dev.spideyy.projectos\project-os.sqlite
@@ -46,3 +52,19 @@ Three dimensions (Delivery, Engineering, Execution) start at 100 and lose points
 
 ## Progress model (tasks.rs::compute_progress)
 Cancelled tasks are excluded and blocked tasks stay incomplete. A parent with live subtasks is replaced by its subtasks. Phase % = completed/eligible. Project % = weighted mean over phases that have eligible work. No eligible work → unknown.
+
+## v2 shell and design system
+- `src/design.css` holds every design token (colour, radius, spacing, elevation, motion) for dark and light themes; `style.css` references tokens only. Theme and motion are set on `<html data-theme data-motion>` from settings.
+- Navigation: grouped sidebar, Ctrl+K command palette (real data + actions), Ctrl+` terminal dock, Ctrl+G 3D gateway. The gateway is CSS 3D (no WebGL): portals on a ring, travel-through transition, reverse transition on open, 2D grid under reduced motion. `ui.nav_mode` remembers gateway vs sidebar.
+- Window close hides to the system tray (setting `ui.close_to_tray`); terminals and dev servers keep running. Quitting (tray → Quit) kills every terminal's process tree. Scheduled prompts still run through Task Scheduler with the app closed.
+- Notifications: rows in `notifications`, polled every 30 s (which also turns due reminders/deadlines/overdue items into notifications once per day); new ones become Windows toasts unless disabled or in quiet hours.
+
+## v2 integrations
+| Integration | Mechanism | Never |
+|---|---|---|
+| Integrated terminal | ConPTY via portable-pty; programs resolved to absolute paths; `.cmd` launchers via `cmd /D /C` with metacharacters refused and `NoDefaultCurrentDirectoryInExePath=1` (a `node.exe` planted in the repo is not picked up) | shell-string interpolation |
+| Claude in terminal | `claude [--resume <uuid>]` in the project folder; session must exist on disk; CLAUDE_CONFIG_DIR from settings | resume an unknown id |
+| Git writes | argv `git` in the registered folder; audit-logged | force-push, reset, clean, discard |
+| Previews | approved run config → PTY; port-conflict check before start; health = HTTP GET to localhost only | run an unapproved or edited command, or one whose package.json scripts changed since approval |
+| IDE / external terminal | detected install paths; folder passed as one argument | build a command line from user text |
+| Idle detection | `GetLastInputInfo` (time of last input only) | record keystrokes or screens |

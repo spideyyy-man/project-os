@@ -1,0 +1,288 @@
+//! GitManager: status, diffs, staging, commits, branches, pull/push/merge for a registered project's folder.
+//! Always argv (no shell), always the folder from the database. Destructive operations (reset, clean, force push,
+//! discarding changes) are deliberately not offered. Every write is recorded in the audit log with its output.
+use crate::activity::project_dir;
+use crate::util::*;
+use rusqlite::Connection;
+use serde::Serialize;
+use std::path::Path;
+
+type R<T> = Result<T, String>;
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange { pub path: String, pub orig_path: Option<String>, pub index: String, pub worktree: String, pub conflict: bool }
+
+#[derive(Debug, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStatus {
+    pub branch: Option<String>, pub upstream: Option<String>, pub ahead: i64, pub behind: i64,
+    pub files: Vec<FileChange>, pub remotes: Vec<(String, String)>, pub last_commit: Option<(String, String, i64)>, pub merging: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpResult { pub ok: bool, pub output: String }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Branch { pub name: String, pub remote: bool, pub upstream: String, pub committed_at: i64, pub current: bool }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry { pub hash: String, pub author: String, pub at: i64, pub subject: String, pub refs: String }
+
+fn run(dir: &Path, args: &[&str]) -> R<(bool, String, String)> {
+    let out = quiet_command("git").args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-C"]).arg(dir).args(args)
+        .env("GIT_TERMINAL_PROMPT", "0").output().map_err(|_| "Git is not installed or not on PATH".to_string())?;
+    Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+}
+
+fn read(dir: &Path, args: &[&str]) -> R<String> {
+    let (ok, out, err) = run(dir, args)?;
+    if ok { Ok(out) } else { Err(err.trim().to_string()) }
+}
+
+fn repo(conn: &Connection, project_id: &str) -> R<std::path::PathBuf> {
+    let dir = project_dir(conn, project_id)?;
+    if !dir.join(".git").exists() { return Err("The project folder is not a Git repository".into()); }
+    Ok(dir)
+}
+
+/// Runs a write operation, audits it with its output, and reports failure as data (the output explains recovery).
+fn op(conn: &Connection, project_id: &str, action: &str, dir: &Path, args: &[&str]) -> R<OpResult> {
+    let (ok, out, err) = run(dir, args)?;
+    let output = format!("{}{}", out, err).trim().to_string();
+    crate::automation::audit(conn, "user", &format!("git.{action}"), project_id, &format!("{} → {}", args.join(" "), if ok { "ok" } else { "failed" }))?;
+    if ok { crate::projects::event(conn, project_id, "git", &format!("Git {action}")).map_err(|e| e.to_string())?; }
+    Ok(OpResult { ok, output })
+}
+
+/// Parses `git status --porcelain=v1 -b -z`.
+pub fn parse_status(raw: &str) -> RepoStatus {
+    let mut s = RepoStatus::default();
+    let mut parts = raw.split('\0').filter(|p| !p.is_empty());
+    while let Some(rec) = parts.next() {
+        if let Some(h) = rec.strip_prefix("## ") {
+            let (head, track) = h.split_once(" [").map(|(a, b)| (a, Some(b.trim_end_matches(']')))).unwrap_or((h, None));
+            let (branch, upstream) = head.split_once("...").map(|(a, b)| (a, Some(b))).unwrap_or((head, None));
+            let branch = branch.strip_prefix("No commits yet on ").unwrap_or(branch);
+            s.branch = (!branch.starts_with("HEAD (no branch)")).then(|| branch.to_string());
+            s.upstream = upstream.map(String::from);
+            for t in track.unwrap_or("").split(", ") {
+                if let Some(n) = t.strip_prefix("ahead ") { s.ahead = n.parse().unwrap_or(0); }
+                if let Some(n) = t.strip_prefix("behind ") { s.behind = n.parse().unwrap_or(0); }
+            }
+            continue;
+        }
+        if rec.len() < 4 { continue; }
+        let (x, y, path) = (&rec[0..1], &rec[1..2], rec[3..].to_string());
+        let orig_path = if x == "R" || x == "C" { parts.next().map(String::from) } else { None };
+        let conflict = matches!(&rec[0..2], "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU");
+        s.files.push(FileChange { path, orig_path, index: x.into(), worktree: y.into(), conflict });
+    }
+    s
+}
+
+pub fn status(conn: &Connection, project_id: &str) -> R<RepoStatus> {
+    let dir = repo(conn, project_id)?;
+    let mut s = parse_status(&read(&dir, &["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all"])?);
+    s.remotes = read(&dir, &["remote", "-v"]).unwrap_or_default().lines().filter(|l| l.ends_with("(fetch)"))
+        .filter_map(|l| { let mut f = l.split_whitespace(); Some((f.next()?.to_string(), f.next()?.to_string())) }).collect();
+    s.last_commit = read(&dir, &["log", "-1", "--pretty=format:%h%x1f%s%x1f%at"]).ok().and_then(|l| {
+        let mut f = l.split('\x1f'); Some((f.next()?.to_string(), f.next()?.to_string(), f.next()?.trim().parse().ok()?)) });
+    s.merging = dir.join(".git").join("MERGE_HEAD").exists();
+    Ok(s)
+}
+
+/// A repo-relative path from `git status` (never absolute, never escaping the repo).
+fn safe_rel(path: &str) -> R<&str> {
+    let p = Path::new(path);
+    if path.is_empty() || p.is_absolute() || path.contains(':') || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) { return Err("Invalid file path".into()); }
+    Ok(path)
+}
+
+/// Unified diff for one file. Untracked files are shown as fully added (text files ≤ 256 KB).
+pub fn diff(conn: &Connection, project_id: &str, path: &str, staged: bool) -> R<String> {
+    let dir = repo(conn, project_id)?;
+    let path = safe_rel(path)?;
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv"];
+    if staged { args.push("--cached"); }
+    args.extend(["--", path]);
+    let d = read(&dir, &args)?;
+    if !d.is_empty() || staged { return Ok(d); }
+    let untracked = !read(&dir, &["ls-files", "--others", "--exclude-standard", "--", path])?.trim().is_empty();
+    if !untracked { return Ok(d); }
+    let full = dir.join(path);
+    let meta = std::fs::symlink_metadata(&full).map_err(|e| e.to_string())?;
+    if !meta.is_file() { return Ok("(new symlink or special file — not previewed)".into()); }
+    if meta.len() > 256 * 1024 { return Ok(format!("(new file, {} KB — too large to preview)", meta.len() / 1024)); }
+    let text = String::from_utf8(std::fs::read(&full).map_err(|e| e.to_string())?).map_err(|_| "(new binary file)".to_string())?;
+    let lines: Vec<&str> = text.lines().collect();
+    Ok(format!("--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{} @@\n{}", lines.len(), lines.iter().map(|l| format!("+{l}\n")).collect::<String>()))
+}
+
+pub fn stage(conn: &Connection, project_id: &str, paths: &[String]) -> R<OpResult> {
+    let dir = repo(conn, project_id)?;
+    let mut args = vec!["add", "--"];
+    for p in paths { args.push(safe_rel(p)?); }
+    op(conn, project_id, "stage", &dir, &args)
+}
+
+pub fn unstage(conn: &Connection, project_id: &str, paths: &[String]) -> R<OpResult> {
+    let dir = repo(conn, project_id)?;
+    let mut args = vec!["restore", "--staged", "--"];
+    for p in paths { args.push(safe_rel(p)?); }
+    op(conn, project_id, "unstage", &dir, &args)
+}
+
+pub fn commit(conn: &Connection, project_id: &str, message: &str) -> R<OpResult> {
+    let message = message.trim();
+    if message.is_empty() { return Err("Commit message is required".into()); }
+    let dir = repo(conn, project_id)?;
+    let r = op(conn, project_id, "commit", &dir, &["commit", "-m", message])?;
+    if r.ok { let _ = crate::activity::sync_git(conn, project_id); }
+    Ok(r)
+}
+
+fn valid_branch(dir: &Path, name: &str) -> R<()> {
+    if name.starts_with('-') || !run(dir, &["check-ref-format", "--branch", name])?.0 { return Err(format!("“{name}” is not a valid branch name")); }
+    Ok(())
+}
+
+pub fn branches(conn: &Connection, project_id: &str) -> R<Vec<Branch>> {
+    let dir = repo(conn, project_id)?;
+    Ok(read(&dir, &["for-each-ref", "--sort=-committerdate", "--format=%(refname)%1f%(refname:short)%1f%(upstream:short)%1f%(committerdate:unix)%1f%(HEAD)", "refs/heads", "refs/remotes"])?
+        .lines().filter_map(|l| {
+            let f: Vec<&str> = l.split('\x1f').collect();
+            if f.len() < 5 || f[0].ends_with("/HEAD") { return None; }
+            Some(Branch { name: f[1].into(), remote: f[0].starts_with("refs/remotes/"), upstream: f[2].into(), committed_at: f[3].trim().parse().unwrap_or(0), current: f[4].trim() == "*" })
+        }).collect())
+}
+
+pub fn create_branch(conn: &Connection, project_id: &str, name: &str, switch: bool) -> R<OpResult> {
+    let dir = repo(conn, project_id)?;
+    valid_branch(&dir, name)?;
+    if switch { op(conn, project_id, "create-branch", &dir, &["switch", "-c", name]) } else { op(conn, project_id, "create-branch", &dir, &["branch", name]) }
+}
+
+/// `git switch` refuses to overwrite local changes, so nothing is discarded.
+pub fn checkout(conn: &Connection, project_id: &str, name: &str) -> R<OpResult> {
+    let dir = repo(conn, project_id)?;
+    if name.is_empty() || name.starts_with('-') { return Err("Invalid branch name".into()); }
+    // A remote branch name like `origin/x` switches to (or creates) the local tracking branch `x`.
+    let local = branches(conn, project_id)?.into_iter().find(|b| b.remote && b.name == name).map(|_| name.split_once('/').map(|(_, l)| l).unwrap_or(name));
+    op(conn, project_id, "checkout", &dir, &["switch", local.unwrap_or(name)])
+}
+
+pub fn pull(conn: &Connection, project_id: &str) -> R<OpResult> {
+    let dir = repo(conn, project_id)?;
+    let r = op(conn, project_id, "pull", &dir, &["pull", "--ff-only"])?;
+    if r.ok { let _ = crate::activity::sync_git(conn, project_id); }
+    Ok(r)
+}
+
+pub fn fetch(conn: &Connection, project_id: &str) -> R<OpResult> { let dir = repo(conn, project_id)?; op(conn, project_id, "fetch", &dir, &["fetch", "--prune"]) }
+
+/// Never forces. Without an upstream the current branch is published to `origin` and tracked.
+pub fn push(conn: &Connection, project_id: &str) -> R<OpResult> {
+    let dir = repo(conn, project_id)?;
+    let s = parse_status(&read(&dir, &["status", "--porcelain=v1", "-b", "-z"])?);
+    let branch = s.branch.ok_or("Detached HEAD: check out a branch before pushing")?;
+    if s.upstream.is_some() { op(conn, project_id, "push", &dir, &["push"]) } else { op(conn, project_id, "push", &dir, &["push", "-u", "origin", &branch]) }
+}
+
+pub fn merge(conn: &Connection, project_id: &str, branch: &str) -> R<OpResult> {
+    let dir = repo(conn, project_id)?;
+    if branch.is_empty() || branch.starts_with('-') { return Err("Invalid branch name".into()); }
+    op(conn, project_id, "merge", &dir, &["merge", "--no-edit", branch])
+}
+
+/// The one recovery step offered: abort an in-progress merge (restores the pre-merge state).
+pub fn merge_abort(conn: &Connection, project_id: &str) -> R<OpResult> { let dir = repo(conn, project_id)?; op(conn, project_id, "merge-abort", &dir, &["merge", "--abort"]) }
+
+pub fn log(conn: &Connection, project_id: &str, rev: Option<&str>, limit: i64) -> R<Vec<LogEntry>> {
+    let dir = repo(conn, project_id)?;
+    let n = limit.clamp(1, 1000).to_string();
+    let mut args = vec!["log", "-n", &n, "--pretty=format:%H%x1f%an%x1f%at%x1f%s%x1f%D%x1e"];
+    if let Some(r) = rev { if r.starts_with('-') { return Err("Invalid revision".into()); } args.push(r); args.push("--"); }
+    let raw = match read(&dir, &args) { Ok(r) => r, Err(e) if e.contains("does not have any commits") => String::new(), Err(e) => return Err(e) };
+    Ok(raw.split('\x1e').filter_map(|rec| {
+        let f: Vec<&str> = rec.trim_matches(['\n', '\r']).split('\x1f').collect();
+        (f.len() >= 5).then(|| LogEntry { hash: f[0].into(), author: f[1].into(), at: f[2].trim().parse().unwrap_or(0), subject: f[3].into(), refs: f[4].into() })
+    }).collect())
+}
+
+pub fn show(conn: &Connection, project_id: &str, hash: &str) -> R<String> {
+    if hash.len() < 7 || hash.len() > 40 || !hash.chars().all(|c| c.is_ascii_hexdigit()) { return Err("Invalid commit hash".into()); }
+    let dir = repo(conn, project_id)?;
+    read(&dir, &["show", "--stat", "--patch", "--no-ext-diff", "--no-textconv", "--format=commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n%B", hash])
+}
+
+/// Commits on `b` not on `a`, and the files that differ between them.
+pub fn compare(conn: &Connection, project_id: &str, a: &str, b: &str) -> R<(String, String)> {
+    if a.starts_with('-') || b.starts_with('-') { return Err("Invalid branch".into()); }
+    let dir = repo(conn, project_id)?;
+    Ok((read(&dir, &["log", "--oneline", "-n", "200", &format!("{a}..{b}"), "--"])?, read(&dir, &["diff", "--stat", "--no-ext-diff", "--no-textconv", &format!("{a}...{b}"), "--"])?))
+}
+
+pub fn add_remote(conn: &Connection, project_id: &str, name: &str, url: &str) -> R<OpResult> {
+    valid_url("Remote URL", &Some(url.to_string()))?;
+    if name.is_empty() || name.starts_with('-') || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) { return Err("Invalid remote name".into()); }
+    let dir = repo(conn, project_id)?;
+    op(conn, project_id, "remote-add", &dir, &["remote", "add", name, url])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::memory;
+    use crate::projects::{create_project, tests_input};
+    use std::process::Command;
+
+    #[test]
+    fn parses_porcelain_status() {
+        let raw = "## main...origin/main [ahead 2, behind 1]\0M  src/a.rs\0 M b.txt\0R  new.rs\0old.rs\0UU conflict.txt\0?? notes.md\0";
+        let s = parse_status(raw);
+        assert_eq!((s.branch.as_deref(), s.upstream.as_deref(), s.ahead, s.behind), (Some("main"), Some("origin/main"), 2, 1));
+        assert_eq!(s.files.len(), 5);
+        assert_eq!(s.files[2].orig_path.as_deref(), Some("old.rs"));
+        assert!(s.files[3].conflict);
+        assert_eq!((s.files[4].index.as_str(), s.files[4].worktree.as_str()), ("?", "?"));
+        assert_eq!(parse_status("## No commits yet on main\0").branch.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn rejects_paths_outside_repo() {
+        assert!(safe_rel("../x").is_err());
+        assert!(safe_rel("C:\\x").is_err());
+        assert!(safe_rel("src/ok.rs").is_ok());
+    }
+
+    #[test]
+    fn stage_commit_branch_round_trip() {
+        let dir = std::env::temp_dir().join(format!("projos-git-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = |a: &[&str]| Command::new("git").arg("-C").arg(&dir).args(a).output().unwrap();
+        g(&["init", "-q", "-b", "main"]); g(&["config", "user.email", "t@t"]); g(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        let c = memory();
+        let mut i = tests_input("Repo"); i.path = Some(dir.to_string_lossy().into());
+        let p = create_project(&c, &i).unwrap();
+        let s = status(&c, &p.id).unwrap();
+        assert_eq!(s.files.len(), 1);
+        assert!(diff(&c, &p.id, "a.txt", false).unwrap().contains("+one"));
+        assert!(stage(&c, &p.id, &["a.txt".into()]).unwrap().ok);
+        assert!(commit(&c, &p.id, "  ").is_err());
+        assert!(commit(&c, &p.id, "first").unwrap().ok);
+        assert!(status(&c, &p.id).unwrap().files.is_empty());
+        assert!(create_branch(&c, &p.id, "feature/x", true).unwrap().ok);
+        assert!(create_branch(&c, &p.id, "bad name", false).is_err());
+        assert_eq!(status(&c, &p.id).unwrap().branch.as_deref(), Some("feature/x"));
+        assert!(checkout(&c, &p.id, "main").unwrap().ok);
+        assert_eq!(log(&c, &p.id, None, 10).unwrap().len(), 1);
+        assert!(branches(&c, &p.id).unwrap().iter().any(|b| b.name == "feature/x" && !b.current));
+        let audited: i64 = c.query_row("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'git.%'", [], |r| r.get(0)).unwrap();
+        assert!(audited >= 4);
+    }
+}
