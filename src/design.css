@@ -647,3 +647,55 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .tt-up{font-size:var(--fs-sm);padding:3px 0}.tt-up .mono{color:var(--accent-text);margin-right:6px}
 .tt-readonly{display:flex;gap:6px;align-items:flex-start;font-size:var(--fs-xs);color:var(--text-3);margin:0;line-height:1.5}
 @media (max-width:1180px){.tt-day-body{grid-template-columns:1fr}.tt-cell{height:78px}}
+
+/* ---------- v3 Analytics: bounded four-node space ---------- */
+.an-bar{display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);margin-bottom:var(--s-3)}
+.an-stage{--px:0deg;--py:0deg;position:relative;height:clamp(460px,62vh,640px);border-radius:var(--r-lg);border:1px solid var(--border);overflow:hidden;outline:none;perspective:1000px;
+  background:radial-gradient(circle at 50% 52%,color-mix(in srgb,var(--accent) 10%,transparent),transparent 45%),
+    radial-gradient(1px 1px at 20% 30%,var(--text-4),transparent),radial-gradient(1px 1px at 70% 20%,var(--text-4),transparent),radial-gradient(1px 1px at 85% 70%,var(--text-4),transparent),radial-gradient(1px 1px at 30% 80%,var(--text-4),transparent),radial-gradient(1px 1px at 55% 60%,var(--text-4),transparent),var(--surface-0)}
+.an-stage:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
+/* The world plane is in front of the nodes (they sit at negative z), so it must not take pointer hits. */
+.an-world{position:absolute;inset:0;transform-style:preserve-3d;transition:transform 700ms var(--ease-out);pointer-events:none}
+.an-world .an-node{pointer-events:auto}
+.an-stage .an-world{rotate:var(--py) 1 0 0}
+.an-center{position:absolute;left:50%;top:50%;width:0;height:0;transform-style:preserve-3d}
+.an-beacon{position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;background:radial-gradient(circle,var(--accent-strong),var(--accent) 55%,transparent 70%);box-shadow:0 0 30px color-mix(in srgb,var(--accent) 60%,transparent)}
+.an-beacon::after{content:"";position:absolute;inset:-18px;border-radius:50%;border:1px solid color-mix(in srgb,var(--accent) 50%,transparent);animation:an-pulse 2.4s var(--ease-out) infinite}
+@keyframes an-pulse{from{transform:scale(.4);opacity:1}to{transform:scale(2.2);opacity:0}}
+.an-you{position:absolute;left:-30px;top:22px;width:60px;text-align:center;font:600 var(--fs-xs) var(--display);color:var(--text-3);letter-spacing:1px;text-transform:uppercase}
+.an-platform{position:absolute;left:-150px;top:30px;width:300px;height:60px;border-radius:50%;border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);background:radial-gradient(ellipse,color-mix(in srgb,var(--accent) 12%,transparent),transparent 70%);transform:rotateX(70deg)}
+.an-node{position:absolute;left:50%;top:50%;width:230px;margin:-62px 0 0 -115px;display:grid;justify-items:center;gap:6px;padding:16px 14px;border-radius:var(--r-lg);
+  background:var(--glass);border:1px solid var(--glass-border);backdrop-filter:blur(10px);color:var(--text-1);text-align:center;box-shadow:var(--elev-2);
+  transition:transform 700ms var(--ease-out),border-color var(--dur),box-shadow var(--dur)}
+.an-node strong{font:700 var(--fs-md) var(--display)}.an-node small{font-size:var(--fs-xs);color:var(--text-3)}
+.an-icon{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--accent-bg);color:var(--accent-text)}
+.an-node.side-left{transform:translate3d(-330px,0,-120px) rotateY(32deg)}
+.an-node.side-right{transform:translate3d(330px,0,-120px) rotateY(-32deg)}
+.an-node.side-top{transform:translate3d(0,-200px,-120px) rotateX(-26deg)}
+.an-node.side-bottom{transform:translate3d(0,200px,-120px) rotateX(26deg)}
+.an-node.focus{border-color:color-mix(in srgb,var(--accent) 60%,transparent);box-shadow:var(--elev-3),0 0 40px color-mix(in srgb,var(--accent) 22%,transparent)}
+.an-node.focus.side-left{transform:translate3d(-330px,0,-40px) rotateY(18deg) scale(1.08)}
+.an-node.focus.side-right{transform:translate3d(330px,0,-40px) rotateY(-18deg) scale(1.08)}
+.an-node.focus.side-top{transform:translate3d(0,-200px,-40px) rotateX(-12deg) scale(1.08)}
+.an-node.focus.side-bottom{transform:translate3d(0,200px,-40px) rotateX(12deg) scale(1.08)}
+.an-node:focus-visible{outline:2px solid var(--accent-strong);outline-offset:3px}
+.an-node:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.an-stage.entering .an-world{transition:transform 450ms var(--ease-in-out),opacity 450ms;opacity:0;scale:1.6}
+.an-detail-head{display:flex;align-items:center;gap:var(--s-4);margin-bottom:var(--s-4)}
+.an-detail-head h2{flex:1;margin:0;font:700 var(--fs-xl) var(--display)}
+.an-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:var(--s-3)}
+.an-repo{display:grid;gap:8px}
+.an-repo-top{display:flex;justify-content:space-between;align-items:baseline}
+.an-repo small{font-size:var(--fs-xs);color:var(--text-3)}
+.an-spark{width:100%;height:28px;fill:var(--ok);opacity:.85}
+.an-split{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--s-3)}
+.an-split h3{margin:0 0 8px;font:700 var(--fs-sm) var(--display)}
+.an-insights{display:grid;gap:var(--s-3)}
+.an-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-3)}
+@media (max-width:1180px){.an-split{grid-template-columns:1fr}.an-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.an-node.side-left,.an-node.focus.side-left{transform:translate3d(-230px,0,-120px) rotateY(28deg)}.an-node.side-right,.an-node.focus.side-right{transform:translate3d(230px,0,-120px) rotateY(-28deg)}}
+:root[data-motion=subtle] .an-node,:root[data-motion=reduced] .an-node{transform:none!important;position:relative;left:auto;top:auto;margin:0}
+:root[data-motion=subtle] .an-world,:root[data-motion=reduced] .an-world{position:relative;inset:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-3);padding:var(--s-4);transform:none!important}
+:root[data-motion=subtle] .an-center,:root[data-motion=reduced] .an-center{display:none}
+:root[data-motion=subtle] .an-stage,:root[data-motion=reduced] .an-stage{height:auto}
+/* A nested page wrapper inside the flex column must not shrink to its content (e.g. the Analytics stage has no intrinsic width). */
+.page-wrap{width:100%}

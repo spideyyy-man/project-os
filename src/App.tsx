@@ -15,7 +15,7 @@ import { ProjectsDepth } from "./components/ProjectsDepth";
 import { GitPage, GitPanel } from "./components/GitPage";
 import { ProjectPreviews } from "./components/PreviewsPage";
 import { TasksNotesPage } from "./components/TasksNotes";
-import { AnalyticsV2 } from "./components/Analytics";
+import { AnalyticsSpace } from "./components/AnalyticsSpace";
 import { Gateway, type Portal } from "./components/Gateway";
 import { CommandPalette, type PaletteActions } from "./components/CommandPalette";
 import { NotificationCenter, TimerPill, useNotifications } from "./components/ShellExtras";
@@ -229,7 +229,7 @@ function Shell() {
             : page === "Scheduler" ? <AutomationsPage projects={projects} onError={onError} onNotice={setNotice} newJobAt={intent?.action === "new-job" ? intent.at : 0} />
             : page === "Tasks" ? <TasksNotesPage projects={scoped} intent={intent} onOpenProject={id => openProject(id)} onError={onError} onNotice={setNotice} />
             : page === "Calendar" ? <CalendarPage projects={scoped} onOpenProject={id => openProject(id)} onError={onError} />
-            : page === "Analytics" ? <AnalyticsV2 projects={scoped} onOpenProject={id => openProject(id)} onError={onError} onNotice={setNotice} />
+            : page === "Analytics" ? <AnalyticsSpace projects={scoped} onOpenProject={id => openProject(id)} onError={onError} onNotice={setNotice} />
             : <Settings workspaces={workspaces} domains={domains} prefs={prefs ?? {}} setPref={setPref} onChanged={refresh} onError={onError} onNotice={setNotice} onOpen={go}
                 projects={projects} activeWorkspaceId={activeWs || null} initialSection={settingsSection} />}
           </div>

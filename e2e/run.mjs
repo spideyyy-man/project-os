@@ -449,9 +449,20 @@ await step("22. Calendar: time travel into today, then a personal event in week 
   await page.locator(".ev", { hasText: "Team standup" }).first().waitFor();
 });
 
-await step("23. Analytics from recorded data, CSV export, light theme", async () => {
+await step("23. Analytics space: four destinations, insights from recorded data, CSV export, light theme", async () => {
   await nav("Analytics");
-  await expectText("Data provenance"); await expectText("Measured time");
+  for (const n of ["Projects", "Repositories", "Claude sessions", "Development insights"]) await page.locator(".an-node", { hasText: n }).waitFor();
+  await page.locator(".an-stage").focus(); await page.keyboard.press("ArrowRight");
+  await page.locator(".an-node.focus", { hasText: "Repositories" }).waitFor();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(shots, "23-space.png") });
+  await page.keyboard.press("Enter");
+  await page.locator(".an-detail h2", { hasText: "Repositories" }).waitFor();
+  await page.locator(".an-repo", { hasText: "Demo App" }).waitFor(); await noError(); // commits recorded earlier in this run
+  await page.getByRole("button", { name: "Analytics space" }).click();
+  await page.locator(".an-node", { hasText: "Development insights" }).click();
+  await page.locator(".an-detail h2", { hasText: "Development insights" }).waitFor();
+  if (await page.getByText(/hours worked|token/i).filter({ hasNot: page.locator(".hint") }).count() > 1) throw new Error("V2 metrics leaked into Analytics");
   await page.getByRole("button", { name: "CSV" }).click();
   await expectText("Exported to"); await noError();
   await page.getByLabel("Switch to light theme").click();
