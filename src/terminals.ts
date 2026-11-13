@@ -14,8 +14,8 @@ const subs = new Set<() => void>();
 let snapshot: TermInfo[] = [];
 const emit = () => { snapshot = [...entries.values()].map(e => e.info).sort((a, b) => a.startedAt - b.startedAt); subs.forEach(f => f()); };
 
-const DARK = { background: "#0b0e14", foreground: "#d8deea", cursor: "#c6c0ff", selectionBackground: "#6a60ee66", black: "#1b2130", brightBlack: "#5f6b80", blue: "#80b7f6", green: "#62d6a8", red: "#ff8f86", yellow: "#e8bb6a", magenta: "#d3a8ff", cyan: "#6fd3e6" };
-const LIGHT = { background: "#fbfbfd", foreground: "#1d2433", cursor: "#4d42d8", selectionBackground: "#5b50e633", black: "#1d2433", brightBlack: "#8a93a5", blue: "#1b5fb6", green: "#0f7a53", red: "#b42318", yellow: "#8a5a00", magenta: "#7339c2", cyan: "#0b7285" };
+const DARK = { background: "#121316", foreground: "#e2dfd9", cursor: "#e8935c", selectionBackground: "#d9824a55", black: "#23262b", brightBlack: "#67645f", blue: "#82a6d8", green: "#62c08f", red: "#ec7a72", yellow: "#d8b44c", magenta: "#c49ac9", cyan: "#7fc4c4" };
+const LIGHT = { background: "#ffffff", foreground: "#1a1917", cursor: "#b65f2c", selectionBackground: "#b65f2c33", black: "#1a1917", brightBlack: "#958f86", blue: "#2c5e9c", green: "#1f7a4f", red: "#b3261e", yellow: "#866700", magenta: "#7a3f86", cyan: "#1d6e6e" };
 const theme = () => (document.documentElement.dataset.theme === "light" ? LIGHT : DARK);
 let fontSize = 12;
 

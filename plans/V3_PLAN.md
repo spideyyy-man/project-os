@@ -1,0 +1,60 @@
+# v3: immersive UI, preview intelligence (started 2026-11-13)
+
+The source brief is the user's "Master implementation prompt: Project OS" in the 2026-11-13 conversation. This file is the working checklist; tick items only after they are verified.
+
+## Phase 0 audit: implementation map
+
+Baseline: cargo test 76 passed, npm test 22, typecheck clean, real-app e2e 24/24.
+
+| Area | Exists | Reuse | Required change |
+|---|---|---|---|
+| Projects | `ProjectsPage` grid/list/kanban; `projects.rs` CRUD, workspaces, tags, discovery | project queries, `latest_previews` | depth-sequence page, activity-ordered, preview-backed cards, search-to-focus |
+| Project Workspace | `ProjectDetail` (9 tabs) + Terminal/Git/Preview tabs (`Workspace.tsx`) | all tabs, PTY, run configs, capture panel | header (branch, last activity, location), type-aware actions, Claude sessions in-workspace |
+| Git Tracker | `GitPage` + `gitops.rs` (status/diff/stage/commit/branch/pull/push/merge) | `gitops.rs` only (single service) | repository gates, commit rows with file counts, date filters, safe branch delete, expandable commits |
+| Prompt Scheduler | `automation.rs` jobs/runs/approvals/audit, Task Scheduler headless runs, `session_id` | the whole backend | **one active job per project (DB-enforced)**, project-session resolution at run time, pinboard + workbench UI, 12-hour clock |
+| Notes & Tasks | `notes`, `personal_tasks`, scratchpad | tables and commands | category, archived, x/y position columns; spatial desk UI with drag |
+| Calendar | `calendar.rs` blocks/reminders/conflicts, `events`, month/week/day/agenda | aggregation sources | read-only daily history from sessions/git/runs/events, warp transition, `09:15 AM · November 12, 2026` format |
+| Analytics | `analytics.rs` days/projects/approvals, SVG charts | recorded-activity queries | four-node spatial navigation; remove hours worked from the UI (the backend stays) |
+| Settings | `Settings.tsx` (theme, tools, backups, agents) | settings allowlist | categories A–F, diagnostics (claude/git versions, scheduler health, DB integrity) |
+| Preview capture | none | n/a | **done in Phase 1** |
+| Navigation | 12 sidebar entries + gateway | palette, notifications | 7 entries; Command Center, Claude Code, Previews, Knowledge and Discovery fold into Projects/Workspace/Settings, so nothing is deleted |
+
+Risks:
+- The machine has had about 1.5 GB of free RAM. Builds use `CARGO_BUILD_JOBS=2`.
+- The JS bundle is 826 KB in one chunk, so 3D scenes must be lazy-loaded.
+- Removing pages from the nav must keep their functions reachable.
+
+Decisions:
+- **3D: CSS 3D transforms plus a small canvas for particles, no Three.js.** Every requested scene (depth sequence, gates, pinboard lift, calendar warp, four-node space) is achievable with GPU-composited CSS and falls back to 2D trivially. The brief allows Three.js only "where justified".
+- **Capture:** headless Edge/Chrome for web and rendered text, Win32 `PrintWindow` for windows, ffmpeg for video frames, and the `png` crate for validation and thumbnails. The `png` crate is the only new dependency.
+
+## Phases
+- [x] **1. Preview capture.**
+  - `capture.rs` service, v9 `preview_captures`, CLI `--capture`, skill `.claude/skills/project-preview-capture`, Preview-tab panel, auto-capture on first healthy preview.
+  - Real captures verified: web page, desktop window, video frame, redacted README. In-app capture verified by e2e step 20.
+- [x] **2. Design system.**
+  - Graphite + copper tokens for dark and light: one accent, colour otherwise only for state. The rainbow gradient, per-project and per-portal colours, and the blue/purple shell wash are gone, and the terminal theme was retuned.
+  - Type scale: the smallest sizes were lifted (8–12px became 10–13px); Segoe UI Variable for text, Cascadia for code.
+  - Motion levels Immersive / Subtle / Reduced (`ui.motion`, validated in Rust; the OS setting wins). `src/motion.ts` adds `useMotionLevel`, `useFrameLoop` (pauses while the window is hidden, cancels on unmount) and `damp`/`clamp`.
+  - Keyframes `depth-in`, `depth-out` and `fade`; `.surface-solid`, `.surface-glass` and `.elev-hover`; a global focus ring.
+  - Verified by the e2e screenshots in dark, light and the gateway.
+- [ ] 3. Shell: 7-item nav, contextual header, palette actions (capture preview, schedule prompt, …), transition toggle.
+- [ ] 4. Projects depth page + Workspace header/actions.
+- [ ] 5. Git Tracker gates + commit timeline + filters + branch delete.
+- [ ] 6. Prompt Scheduler: pinboard/workbench, one-active-job-per-project (migration), session resolution.
+- [ ] 7. Notes & Tasks desk (migration: category/archived/position).
+- [ ] 8. Calendar warp + daily history aggregation.
+- [ ] 9. Analytics four-node space (no hours/tokens).
+- [ ] 10. Settings categories + diagnostics.
+- [ ] 11. Migration upgrade tests, e2e for every page, packaging.
+
+## Design references (`design-refs/`, mechanics only: no colours, placeholder data, telemetry, "IST" or Orbitron)
+| File | Page | Reuse |
+|---|---|---|
+| `Pasted text(20261113-045838).txt` | Projects depth | Cards every 8.5 Z units, x ±4.5, ±0.35 rad tilt toward the centre. Wheel `deltaY*0.025`, clamped, eased 0.08/frame (≈ `damp` λ5); W/S and arrows step ±3.5. Camera parallax ±1.5 x / ±1.2 y. Cards slide 0.8 toward the centre as the camera nears (`sin(prox·π)` over 14 units) and float ±0.12. Fog plus drifting particles. **No visible rings.** |
+| `Pasted text (2)(8).txt` | Project card | Full-bleed preview; on hover the preview fades and details fade in (stack, last worked, Claude session, branch, server, progress). Pointer tilt ±12°/±14°, `perspective(1000px)`, scale 1.02. No action buttons by default. |
+| `Pasted text (3)(2).txt` | Git gates | Pillars, torus ring, floating commit node, label, floor glow. Drag/wheel inertia `v*=0.92`, depth scale 0.85→1.10. Its layout is a carousel, so it must be re-laid out as forward depth. |
+| `Pasted text (4)(1).txt` | Analytics | Camera at the origin; drag yaw 0.004/px, pitch 0.003/px clamped ±0.45; centre beacon and platform; billboards face inward. **Clamp to 4 nodes** (L Projects, R Repos, B Sessions, T Insights). |
+| `Pasted text (5)(1).txt` | Scheduler | Pinboard lift: `translateZ(45px) scale(1.02)` over 0.55s `cubic-bezier(.16,1,.3,1)`; veil; the workbench blurs 8px, dims to brightness .65 and scales .985; cards regrid to 3 (2 below 1024px); Ctrl+B lock toggle. Desk clock on a shelf with pointer tilt ±14°, seconds and AM/PM; memo cards with tape and pins. |
+| `Pasted text (6).txt` | Calendar | Warp 950ms `(.16,1,.3,1)`: scale 1→1.4→2.8→3.4, blur 0→12px, brightness 1→2.5, fade out; the day view swaps in at 850ms. Reverse 850ms. Day view: timeline plus overview, repos and a read-only notice. |
+| (none) | Notes & Tasks desk | No reference: design from the brief. |

@@ -4,6 +4,7 @@ mod activity;
 mod analytics;
 mod automation;
 mod calendar;
+mod capture;
 mod claude;
 mod db;
 mod devenv;
@@ -18,7 +19,7 @@ mod terminal;
 mod util;
 
 use projects::{DashboardStats, Domain, Project, ProjectEvent, ProjectInput, SearchHit, Workspace};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use scan::{Candidate, ScanHistory, ScanRoot};
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Manager, State};
@@ -239,7 +240,12 @@ async fn network_op(path: PathBuf, project_id: String, f: fn(&Connection, &str) 
 #[tauri::command] fn delete_run_config(id: String, db: State<Db>) -> R<()> { with(&db, |c| devenv::delete_config(c, &id)) }
 #[tauri::command] fn approve_run_config(id: String, db: State<Db>) -> R<devenv::RunConfig> { with(&db, |c| devenv::approve_config(c, &id)) }
 #[tauri::command] fn suggest_run_configs(project_id: String, db: State<Db>) -> R<Vec<devenv::RunConfigInput>> { with(&db, |c| devenv::suggest_configs(c, &project_id)) }
-#[tauri::command] async fn preview_health(url: String) -> R<u16> { tauri::async_runtime::spawn_blocking(move || devenv::health(&url)).await.map_err(|e| e.to_string())? }
+#[tauri::command] async fn preview_health(url: String, app: AppHandle) -> R<u16> {
+    let u = url.clone();
+    let status = tauri::async_runtime::spawn_blocking(move || devenv::health(&u)).await.map_err(|e| e.to_string())??;
+    if status < 500 { auto_capture(&app, &url); }
+    Ok(status)
+}
 #[tauri::command] fn port_in_use(port: u16) -> bool { devenv::port_in_use(port) }
 #[tauri::command] fn detect_tools() -> Vec<devenv::Tool> { devenv::detect_tools() }
 #[tauri::command] fn open_with(project_id: String, tool_id: String, db: State<Db>) -> R<()> { with(&db, |c| devenv::open_with(c, &project_id, &tool_id)) }
@@ -295,10 +301,75 @@ struct Toasted(std::sync::atomic::AtomicI64);
 }
 #[tauri::command] fn data_location(db: State<Db>) -> String { db.1.to_string_lossy().into() }
 
+// ---------- v3: preview capture ----------
+fn previews_root(db: &State<Db>) -> PathBuf { db.1.parent().map(|p| p.join("previews")).unwrap_or_else(|| PathBuf::from("previews")) }
+
+fn live_for(t: &terminal::Terminals, project_id: &str) -> capture::Live {
+    let mine: Vec<terminal::TermInfo> = t.list().into_iter().filter(|i| i.project_id.as_deref() == Some(project_id)).collect();
+    let text = mine.iter().max_by_key(|i| i.started_at).and_then(|i| t.buffer(&i.id).ok()).map(|b| b.0);
+    capture::Live { terminal_pids: mine.iter().filter(|i| i.running).filter_map(|i| i.pid).collect(), terminal_text: text }
+}
+
+/// Plans under the DB lock, captures without it (a web capture takes several seconds), then records the outcome.
+fn capture_project(app: &AppHandle, project_id: &str, hints: &capture::Hints, trigger: &str) -> R<capture::Capture> {
+    let (db, t) = (app.state::<Db>(), app.state::<terminal::Terminals>());
+    let _busy = capture::Busy::take(project_id)?;
+    let live = live_for(&t, project_id);
+    let plan = with(&db, |c| capture::plan(c, project_id, hints, &live))?;
+    let root = previews_root(&db);
+    let id = uuid::Uuid::new_v4().to_string();
+    let outcome = capture::execute(&plan, &root.join(project_id), &id);
+    with(&db, |c| capture::record(c, &root, &plan, &id, trigger, outcome))
+}
+
+/// A running preview's first healthy response triggers one capture, at most every `preview.auto_minutes` (default 30; 0 = off).
+fn auto_capture(app: &AppHandle, url: &str) {
+    let db = app.state::<Db>();
+    let due = with(&db, |c| {
+        let minutes = projects::get_setting(c, "preview.auto_minutes")?.and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(30);
+        if minutes <= 0 { return Ok(None); }
+        let pid: Option<String> = c.query_row("SELECT project_id FROM run_configs WHERE preview_url=?1 OR health_url=?1 LIMIT 1", [url], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+        let Some(pid) = pid else { return Ok(None) };
+        let last: Option<i64> = c.query_row("SELECT MAX(captured_at) FROM preview_captures WHERE project_id=?1", [&pid], |r| r.get(0)).map_err(|e| e.to_string())?;
+        Ok(last.is_none_or(|t| util::now() - t >= minutes * 60).then_some(pid))
+    });
+    if let Ok(Some(pid)) = due {
+        let (app, url) = (app.clone(), url.to_string());
+        // Capture outcomes (including failures) are recorded by capture_project; only "could not even plan" lands here.
+        std::thread::spawn(move || if let Err(e) = capture_project(&app, &pid, &capture::Hints { url: Some(url), ..Default::default() }, "auto") { eprintln!("automatic capture skipped: {e}"); });
+    }
+}
+
+#[tauri::command] async fn capture_preview(project_id: String, hints: Option<capture::Hints>, app: AppHandle) -> R<capture::Capture> {
+    tauri::async_runtime::spawn_blocking(move || capture_project(&app, &project_id, &hints.unwrap_or_default(), "manual")).await.map_err(|e| e.to_string())?
+}
+#[tauri::command] fn list_previews(project_id: String, db: State<Db>) -> R<Vec<capture::Capture>> { with(&db, |c| capture::history(c, &project_id)) }
+#[tauri::command] fn latest_previews(db: State<Db>) -> R<Vec<capture::Capture>> { with(&db, capture::latest_valid) }
+#[tauri::command] fn preview_image(id: String, thumb: bool, db: State<Db>) -> R<String> { let root = previews_root(&db); with(&db, |c| capture::image_data_url(c, &root, &id, thumb)) }
+
 /// Same location Tauri uses for `app_data_dir()` on Windows (identifier from tauri.conf.json).
 fn headless_db_path() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("PROJECT_OS_DATA_DIR") { return Some(PathBuf::from(d).join("project-os.sqlite")); }
     Some(PathBuf::from(std::env::var("APPDATA").ok()?).join("dev.spideyy.projectos").join("project-os.sqlite"))
+}
+
+/// `--capture <project id | folder> [--url U] [--file F] [--window-title T]`
+fn cli_capture(args: &[String]) -> R<String> {
+    let target = args.first().ok_or("usage: project-os --capture <project id | project folder> [--url U] [--file F] [--window-title T]")?;
+    let mut hints = capture::Hints::default();
+    let mut it = args[1..].iter();
+    while let Some(flag) = it.next() {
+        let v = it.next().cloned().ok_or(format!("{flag} needs a value"))?;
+        match flag.as_str() { "--url" => hints.url = Some(v), "--file" => hints.file = Some(v), "--window-title" => hints.window_title = Some(v), _ => return Err(format!("unknown option {flag}")) }
+    }
+    let path = headless_db_path().ok_or("APPDATA is not set")?;
+    let conn = db::open(&path).map_err(|e| e.to_string())?;
+    let n = util::normalize_path(target);
+    let id: String = conn.query_row("SELECT p.id FROM projects p LEFT JOIN project_locations l ON l.project_id=p.id AND l.is_primary=1 WHERE p.id=?1 OR l.normalized_path=?2 LIMIT 1", [target.as_str(), n.as_str()], |r| r.get(0))
+        .map_err(|_| format!("No registered project matches {target}"))?;
+    let root = path.parent().map(|p| p.join("previews")).ok_or("Unknown data folder")?;
+    let cap = capture::capture_now(&conn, &root, &id, &hints, &capture::Live::default(), "cli")?;
+    serde_json::to_string_pretty(&cap).map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -314,6 +385,10 @@ fn main() {
             }
         };
         std::process::exit(code);
+    }
+    if args.get(1).map(String::as_str) == Some("--capture") {
+        // Used by the project-preview-capture Claude skill: same service as the app, result printed as JSON.
+        std::process::exit(match cli_capture(&args[2..]) { Ok(json) => { println!("{json}"); 0 } Err(e) => { println!("{}", serde_json::json!({ "error": e })); 1 } });
     }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -366,7 +441,8 @@ fn main() {
             detect_tools, open_with, list_agents, idle_seconds, open_url,
             list_notes, save_note, delete_note, get_scratchpad, save_scratchpad, list_personal, add_personal, set_personal_done, delete_personal,
             list_events, save_event, delete_event, mark_notifications, notifications_poll, timer_get, timer_start, timer_pause, timer_stop,
-            get_analytics, write_export, list_backups, restore_backup, data_location
+            get_analytics, write_export, list_backups, restore_backup, data_location,
+            capture_preview, list_previews, latest_previews, preview_image
         ])
         .build(tauri::generate_context!())
         .expect("error while building Project OS");

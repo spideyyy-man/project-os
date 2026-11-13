@@ -48,9 +48,9 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
         <nav className="settings-nav" aria-label="Settings sections">{SECTIONS.map(s => <button key={s} className={section === s ? "active" : ""} aria-current={section === s ? "page" : undefined} onClick={() => setSection(s)}>{s}</button>)}</nav>
         <div className="settings-section">
           {section === "General" && <>
-            {panel("Appearance", "Theme and motion", <div className="field-grid">
+            {panel("Appearance", "Theme and motion. Immersive uses 3D camera transitions; Subtle keeps quick fades only; Reduced turns animation off (your OS reduced-motion setting always wins).", <div className="field-grid">
               {seg("ui.theme", "Theme", [["dark", "Dark"], ["light", "Light"], ["system", "System"]], "dark")}
-              {seg("ui.motion", "Animation", [["full", "Full"], ["reduced", "Reduced"]], "full")}
+              {seg("ui.motion", "Motion", [["full", "Immersive"], ["subtle", "Subtle"], ["reduced", "Reduced"]], "full")}
             </div>)}
             {panel("Navigation & window", "How you move around and what closing the window does", <div className="field-grid">
               {seg("ui.nav_mode", "Start in", [["gateway", "3D gateway"], ["sidebar", "Sidebar"]], "sidebar")}

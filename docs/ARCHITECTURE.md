@@ -68,3 +68,20 @@ Cancelled tasks are excluded and blocked tasks stay incomplete. A parent with li
 | Previews | approved run config → PTY; port-conflict check before start; health = HTTP GET to localhost only | run an unapproved or edited command, or one whose package.json scripts changed since approval |
 | IDE / external terminal | detected install paths; folder passed as one argument | build a command line from user text |
 | Idle detection | `GetLastInputInfo` (time of last input only) | record keystrokes or screens |
+
+## v3 preview capture (capture.rs)
+Planning runs under the DB lock and capturing runs without it. The service takes the first real target in this order:
+1. A responding local run config (headless Edge or Chrome screenshot with a throwaway profile).
+2. A visible window owned by the project: a process started from one of its terminals, an exe inside its folder, or the capture app the user set in `preview.apps`. Captured with `PrintWindow` full-content, so overlapping windows are excluded; minimized windows are reported, never captured.
+3. A video or image under 7 days old (20 KB or larger) generated in the project. Videos become an ffmpeg frame. The search skips excluded folders and never follows symlinks.
+4. The deployed `live_url`.
+5. Terminal output, then README, then the folder layout, rendered by Edge after secrets are redacted.
+
+Images must be 64 px or larger in both dimensions and not a single flat colour. Hints (URL, file or window title from the UI, the CLI or the skill) are honoured only when they point at the project.
+
+Triggers:
+- Manual: the Capture now button.
+- `project-os.exe --capture <id|folder> [--url|--file|--window-title]`, used by the `.claude/skills/project-preview-capture` skill.
+- Automatic: on a preview's first healthy response, at most every `preview.auto_minutes` (default 30; 0 turns it off).
+
+Images reach the webview as data URLs read only from inside the previews folder.

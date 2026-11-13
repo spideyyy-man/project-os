@@ -12,6 +12,7 @@ Migrations live in `src-tauri/src/db.rs` (`PRAGMA user_version`, one transaction
 | v6 | 5 | `work_sessions.start_time` (time blocks), `reminders`, `scheduled_jobs`, `job_executions`, `approval_requests` (run_job / job_result), `audit_log` |
 | v7 | 5 fix | `job_executions.prompt`, `job_executions.permission_mode` (what was approved is what runs) |
 | v8 | v2 | `notifications`, `notes` (scratchpad = id `scratchpad`), `personal_tasks` (recurrence), `events` (recurrence), `run_configs` (approved_hash = exact program/args/cwd/env fingerprint), `terminal_log`, `progress_history` (one row per project per day), `active_timer` (single row); cols `projects.progress_override`, `projects.task_weight`, `tasks.weight`, `milestones.weight`, `scheduled_jobs.session_id`, `scheduled_jobs.max_retries`; indexes on git/task completion times |
+| v9 | v3 | `preview_captures`: one row per capture attempt (type, source app, description, file + thumbnail path under `<data dir>/previews/<project>/`, is_valid, error, trigger). A CHECK requires valid rows to have both files. Latest valid per project = newest `is_valid=1`; failures never replace it. 12 valid + 20 failed kept per project; older files are deleted only from inside the previews folder. |
 
 ## Key rules (enforced in Rust, tested)
 - A project belongs to one workspace; extra grouping is via tags. A folder belongs to at most one project.

@@ -99,6 +99,11 @@ export interface Branch { name: string; remote: boolean; upstream: string; commi
 export interface LogEntry { hash: string; author: string; at: number; subject: string; refs: string }
 export interface RunConfigInput { name: string; program: string; args: string[]; cwd: string; env: [string, string][]; port: number | null; healthUrl: string | null; previewUrl: string | null }
 export interface RunConfig extends RunConfigInput { id: string; projectId: string; approved: boolean }
+export interface Capture {
+  id: string; projectId: string; capturedAt: number; projectType: string; captureType: string; sourceApplication: string;
+  sourceDescription: string; filePath: string | null; thumbnailPath: string | null; isValid: boolean; error: string | null; trigger: string;
+}
+export interface CaptureHints { url?: string; file?: string; windowTitle?: string }
 export interface Tool { id: string; name: string; kind: "ide" | "terminal"; path: string }
 export interface Agent { id: string; name: string; installed: boolean; path: string | null; integrated: boolean; capabilities: string[]; note: string }
 export interface Note { id: string; title: string; body: string; folder: string; tags: string; pinned: boolean; projectId: string | null; createdAt: number; updatedAt: number }

@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<meta content="web_dashboard" name="shell-type"/>
+<title>Project OS - Prompt Scheduler</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&amp;family=JetBrains+Mono:wght@100..900&amp;family=Orbitron:wght@500;700;900&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Three.js for interactive 3D particle depth & lighting parallax -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+    @layer base {
+      html, body {
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+      body {
+        overscroll-behavior: none;
+      }
+    }
+    ::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* 7-Segment style LED glow font */
+    .font-led {
+      font-family: 'Orbitron', 'JetBrains Mono', monospace;
+    }
+
+    /* Perspective container for workbench */
+    .workbench-stage {
+      perspective: 1200px;
+    }
+
+    /* Realistic 3D Box Perspective for Clock */
+    .perspective-clock {
+      perspective: 1000px;
+    }
+    .clock-chassis {
+      transform-style: preserve-3d;
+      transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.25s ease;
+    }
+
+    /* Base Pinboard styling before hover/expansion */
+    #pinboard-panel {
+      transform-origin: center center;
+      transform-style: preserve-3d;
+      transition: all 0.55s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.55s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* When expanded (via hover or active state):
+       Lifts up in 3D perspective towards the user from center origin,
+       detaches into a floating centered board with 14px border perimeter,
+       surrounded by glowing cyber-cyan rim light and realistic ambient drop shadow */
+    #workbench-container.pinboard-active #pinboard-panel,
+    #workbench-container:not(.pinboard-locked-off) #pinboard-panel:hover {
+      position: absolute;
+      top: 14px;
+      bottom: 14px;
+      left: 14px;
+      right: 14px;
+      width: calc(100% - 28px) !important;
+      max-width: calc(100% - 28px) !important;
+      height: calc(100% - 28px) !important;
+      z-index: 50;
+      border-radius: 0.75rem;
+      transform: translateZ(45px) scale(1.02);
+      box-shadow: 
+        0 0 0 1px rgba(56, 189, 248, 0.45),
+        0 0 35px -5px rgba(56, 189, 248, 0.25),
+        0 30px 70px -15px rgba(0, 0, 0, 0.95);
+    }
+
+    /* Soft blurred backdrop veil behind the floating expanded pinboard */
+    #pinboard-backdrop-veil {
+      transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    #workbench-container.pinboard-active #pinboard-backdrop-veil,
+    #workbench-container:not(.pinboard-locked-off) #pinboard-panel:hover ~ #pinboard-backdrop-veil {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Creation panel softens and blurs into background during pinboard hover */
+    #creation-panel {
+      transition: filter 0.5s ease, opacity 0.5s ease, transform 0.5s ease;
+    }
+    #workbench-container.pinboard-active #creation-panel,
+    #workbench-container:not(.pinboard-locked-off) #pinboard-panel:hover ~ #creation-panel {
+      filter: blur(8px) brightness(0.65);
+      transform: scale(0.985);
+      pointer-events: none;
+    }
+
+    /* Grid multi-column spacious reorganization inside expanded state */
+    #workbench-container.pinboard-active #cards-grid-container,
+    #workbench-container:not(.pinboard-locked-off) #pinboard-panel:hover #cards-grid-container {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.5rem;
+    }
+    @media (max-width: 1024px) {
+      #workbench-container.pinboard-active #cards-grid-container,
+      #workbench-container:not(.pinboard-locked-off) #pinboard-panel:hover #cards-grid-container {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 640px) {
+      #workbench-container.pinboard-active #cards-grid-container,
+      #workbench-container:not(.pinboard-locked-off) #pinboard-panel:hover #cards-grid-container {
+        grid-template-columns: repeat(1, minmax(0, 1fr));
+      }
+    }
+
+    /* Grid paper pattern */
+    .bg-grid-subtle {
+      background-size: 20px 20px;
+      background-image: 
+        linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+    }
+  </style>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-primary-container": "#004965",
+            "background": "#101319",
+            "primary-fixed-dim": "#7bd0ff",
+            "secondary-container": "#4f319c",
+            "on-surface": "#e1e2eb",
+            "on-secondary-container": "#bea8ff",
+            "surface-container-lowest": "#0b0e14",
+            "secondary-fixed": "#e8ddff",
+            "on-background": "#e1e2eb",
+            "error-container": "#93000a",
+            "primary-fixed": "#c4e7ff",
+            "primary": "#8ed5ff",
+            "on-error": "#690005",
+            "inverse-primary": "#00668a",
+            "primary-container": "#38bdf8",
+            "on-tertiary-fixed-variant": "#005236",
+            "on-tertiary-container": "#004e34",
+            "secondary": "#cebdff",
+            "on-secondary-fixed-variant": "#4f319c",
+            "on-primary": "#00354a",
+            "on-secondary-fixed": "#21005e",
+            "surface-container-low": "#191c22",
+            "surface-container-high": "#272a30",
+            "on-surface-variant": "#bdc8d1",
+            "outline-variant": "#3e484f",
+            "on-tertiary": "#003824",
+            "on-secondary": "#381385",
+            "secondary-fixed-dim": "#cebdff",
+            "on-primary-fixed": "#001e2c",
+            "on-tertiary-fixed": "#002113",
+            "surface-container": "#1d2026",
+            "inverse-surface": "#e1e2eb",
+            "tertiary-container": "#30c88f",
+            "surface-dim": "#101319",
+            "surface-tint": "#7bd0ff",
+            "tertiary": "#56e5a9",
+            "surface-container-highest": "#32353b",
+            "tertiary-fixed-dim": "#4edea3",
+            "on-primary-fixed-variant": "#004c69",
+            "error": "#ffb4ab",
+            "inverse-on-surface": "#2d3037",
+            "on-error-container": "#ffdad6",
+            "surface": "#101319",
+            "surface-variant": "#32353b",
+            "outline": "#87929a",
+            "surface-bright": "#363940",
+            "tertiary-fixed": "#6ffbbe"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "fontFamily": {
+            "body-sm": ["Geist"],
+            "shortcut-key": ["JetBrains Mono"],
+            "headline-md": ["Geist"],
+            "headline-sm": ["Geist"],
+            "title-md": ["Geist"],
+            "label-md": ["JetBrains Mono"],
+            "label-sm": ["JetBrains Mono"],
+            "code-output": ["JetBrains Mono"],
+            "headline-lg": ["Geist"],
+            "body-md": ["Geist"]
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-background font-body-md text-body-md text-on-surface select-none antialiased min-h-screen flex flex-col h-screen overflow-hidden">
+<!-- Interactive 3D Ambient Canvas Background (Three.js) -->
+<canvas class="fixed inset-0 pointer-events-none z-0 opacity-40" id="ambient-3d-canvas"></canvas>
+<!-- Full-width Top Navigation Bar (No persistent sidebar) -->
+<header class="h-14 bg-surface-container-lowest/90 backdrop-blur-md border-b border-outline-variant/30 z-40 px-4 md:px-6 flex items-center justify-between shrink-0">
+<div class="flex items-center gap-4">
+<!-- Project OS Branding -->
+<div class="flex items-center gap-2.5">
+<img alt="Project OS Logo" class="h-7 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrCHyueNmwfprgJxyMIOT9CRa_2v54NWgGApbbuV3Srey0kJ5CgQcGIsoB4TOhlQknIpdJCtqd5wUDNjCzvK62opTJink8wLLRekrV3i9vCEi6vOG9VSu5Xa0MR5tYski4U9IVQQo6IdRyNmLnVDC8V3IkzW8SX72S6V6DMq2YZumAcC6bd_GBpa6Rczl9cbMEuZIq2yzrfre724jJXRNNLgmnerWCWn6h2llurXhKtb"/>
+<div class="flex flex-col">
+<span class="font-headline-sm text-sm font-bold text-on-surface tracking-tight leading-none">Project OS</span>
+<span class="font-shortcut-key text-[10px] text-on-surface-variant leading-none mt-1 tracking-wider uppercase">v2.8.4 • SCHEDULER</span>
+</div>
+</div>
+<div class="h-5 w-px bg-outline-variant/30"></div>
+<!-- Active Workspace / Repository Picker -->
+<div class="flex items-center bg-surface-container-low border border-outline-variant/40 rounded px-2.5 py-1 gap-2 cursor-pointer hover:bg-surface-container transition-colors">
+<span class="material-symbols-outlined text-base text-primary">account_tree</span>
+<div class="flex items-center gap-1.5 font-label-md text-xs">
+<span class="text-on-surface font-semibold">aurora-engine</span>
+<span class="text-on-surface-variant/50">/</span>
+<span class="text-on-surface-variant">main</span>
+<span class="material-symbols-outlined text-xs text-on-surface-variant/70">expand_more</span>
+</div>
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary ml-1 animate-pulse"></span>
+</div>
+<!-- Quick Command Bar Search -->
+<div class="relative hidden lg:flex items-center">
+<div class="flex items-center bg-surface-container-lowest border border-outline-variant/40 rounded px-3 py-1.5 w-64 xl:w-80 text-on-surface-variant focus-within:border-primary-container focus-within:text-on-surface transition-colors">
+<span class="material-symbols-outlined text-base mr-2 text-on-surface-variant/70">search</span>
+<input class="bg-transparent border-none outline-none font-body-sm text-xs text-on-surface placeholder:text-on-surface-variant/50 w-full" placeholder="Search prompts, scheduled runs, tasks..." type="text"/>
+<kbd class="font-shortcut-key text-[10px] px-1.5 py-0.5 rounded bg-surface-container-high border border-outline-variant/40 text-on-surface-variant">⌘K</kbd>
+</div>
+</div>
+</div>
+<!-- Right utility controls -->
+<div class="flex items-center gap-3">
+<!-- Quick Action Buttons -->
+<div class="hidden md:flex items-center gap-1.5 font-shortcut-key text-xs">
+<button class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-container-low hover:bg-surface-container border border-outline-variant/30 text-on-surface hover:text-primary transition-colors">
+<span class="material-symbols-outlined text-sm">terminal</span>
+<span>Terminal</span>
+<kbd class="text-on-surface-variant/60 text-[10px]">⌥T</kbd>
+</button>
+<button class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-container-low hover:bg-surface-container border border-outline-variant/30 text-on-surface hover:text-secondary transition-colors">
+<span class="material-symbols-outlined text-sm">smart_toy</span>
+<span>Run Agent</span>
+<kbd class="text-on-surface-variant/60 text-[10px]">⌥A</kbd>
+</button>
+</div>
+<div class="h-4 w-px bg-outline-variant/40 hidden md:block"></div>
+<!-- Hardware Telemetry Pills -->
+<div class="hidden sm:flex items-center gap-2 font-shortcut-key text-xs bg-surface-container-low border border-outline-variant/30 px-2.5 py-1 rounded">
+<div class="flex items-center gap-1">
+<span class="text-on-surface-variant/60">CPU</span>
+<span class="text-tertiary font-semibold">18%</span>
+</div>
+<div class="w-px h-3 bg-outline-variant/30"></div>
+<div class="flex items-center gap-1">
+<span class="text-on-surface-variant/60">MEM</span>
+<span class="text-on-surface font-semibold">6.4<span class="text-on-surface-variant/50">/32G</span></span>
+</div>
+<div class="w-px h-3 bg-outline-variant/30"></div>
+<div class="flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+<span class="text-on-surface-variant">IST READY</span>
+</div>
+</div>
+<!-- User avatar -->
+<div class="flex items-center gap-2 pl-1">
+<div class="relative">
+<img alt="Profile" class="w-8 h-8 rounded-full object-cover ring-1 ring-outline-variant/40" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCCzEuWdaMk-tQGDewW6zoSLP_4zwjUmW7mRSFqq2LhwJlraUGxPR8X2NMU8DYKDDAMKSG2bn-fEKmbUNpNPzyo-z1plN4xJwwn30NhP3-nX25BHhS67Gj3jUuUG4DHjaB8JpKOqgS015UgN5Q5G3YD3PsFuWFbA_Xg_kKLlW0ZJ0JYvv13lyMDy-rsrGzeGdEXVULF6P_ginw0JjUTraoVr9TfptM8-WBxcnW2S8o"/>
+<span class="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-tertiary ring-1 ring-background"></span>
+</div>
+</div>
+</div>
+</header>
+<!-- Sub-Header Ribbon: Context, Engine Status & Full Expand Action -->
+<div class="h-9 px-4 md:px-6 bg-surface-container-lowest/80 backdrop-blur border-b border-outline-variant/20 flex items-center justify-between z-30 shrink-0">
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-1.5 font-label-md text-xs text-primary font-semibold">
+<span class="material-symbols-outlined text-sm">schedule_send</span>
+<span>PROMPT SCHEDULER</span>
+</div>
+<span class="text-outline-variant font-shortcut-key text-[10px]">/</span>
+<span class="font-shortcut-key text-xs text-on-surface-variant/80 uppercase">Automation Dispatch</span>
+<span class="px-2 py-0.5 rounded bg-tertiary-container/20 text-tertiary font-shortcut-key text-[10px] font-medium flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+<span>DAEMON ARMED (ASIA/KOLKATA)</span>
+</span>
+</div>
+<div class="flex items-center gap-3 font-shortcut-key text-xs">
+<span class="text-on-surface-variant/70 hidden sm:inline">QUEUE:</span>
+<span class="px-2 py-0.5 rounded bg-surface-container-high text-on-surface font-semibold text-[11px]" id="queue-badge-count">3 SCHEDULED</span>
+<div class="w-px h-3 bg-outline-variant/30 mx-0.5"></div>
+<span class="text-on-surface-variant/60 hidden sm:inline">TIMEZONE:</span>
+<span class="text-primary font-semibold">IST (UTC+5:30)</span>
+<button class="ml-2 flex items-center gap-1 px-2.5 py-0.5 rounded bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/30 text-on-surface transition-colors cursor-pointer text-xs" id="manual-expand-btn">
+<span class="material-symbols-outlined text-xs">open_in_full</span>
+<span id="expand-btn-text">Expand Pinboard</span>
+<kbd class="text-on-surface-variant/60 text-[9px] ml-0.5">⌘B</kbd>
+</button>
+</div>
+</div>
+<!-- Master Interactive Split / Fullscreen Workspace with Perspective Stage -->
+<main class="relative flex-1 flex w-full overflow-hidden bg-background z-10 workbench-stage" id="workbench-container">
+<!-- Soft Glassmorphism Backdrop Veil that smoothly reveals around 14px perimeter border -->
+<div class="absolute inset-0 z-35 bg-black/60 backdrop-blur-xl pointer-events-none opacity-0" id="pinboard-backdrop-veil"></div>
+<!-- ========================================================================= -->
+<!-- LEFT PANEL: PHYSICAL CORKBOARD & PINBOARD (Floating 3D Scale Center Hover) -->
+<!-- ========================================================================= -->
+<section class="relative z-40 w-[42%] h-full flex flex-col overflow-hidden bg-surface-container-lowest border-r border-outline-variant/30 shadow-[8px_0_28px_rgba(0,0,0,0.6)] cursor-default" id="pinboard-panel" title="Hover over pinboard to float and expand into focus">
+<!-- Physical Corkboard Background Texture -->
+<div class="absolute inset-0 z-0 bg-[#16120e] pointer-events-none opacity-95">
+<svg class="absolute inset-0 w-full h-full opacity-35 mix-blend-color-dodge" xmlns="http://www.w3.org/2000/svg">
+<filter id="cork-noise-fx">
+<feturbulence basefrequency="0.65" numoctaves="4" stitchtiles="stitch" type="fractalNoise"></feturbulence>
+<fecolormatrix type="matrix" values="0.33 0 0 0 0.12  0 0.33 0 0 0.08  0 0 0.33 0 0 0.05  0 0 0 0.8 0"></fecolormatrix>
+</filter>
+<rect filter="url(#cork-noise-fx)" height="100%" width="100%"></rect>
+</svg>
+<div class="absolute inset-0 bg-gradient-to-r from-black/70 via-transparent to-black/80"></div>
+<div class="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/85"></div>
+</div>
+<!-- Pinboard Header Bar -->
+<div class="relative z-40 px-5 py-3 bg-black/50 backdrop-blur-md flex items-center justify-between shrink-0 border-b border-white/5">
+<div class="flex items-center gap-2.5">
+<div class="w-3.5 h-3.5 rounded-full bg-[#c0392b] shadow-[0_0_8px_rgba(192,57,43,0.8)] ring-1 ring-amber-300/40"></div>
+<h2 class="font-headline-sm text-sm md:text-base font-semibold tracking-tight text-[#f2e6d6]">
+            Physical Pinboard
+          </h2>
+<span class="font-shortcut-key text-[10px] px-2 py-0.5 rounded bg-amber-950/70 text-amber-200/90 font-medium border border-amber-800/40">
+            DISPATCH WALL
+          </span>
+</div>
+<div class="flex items-center gap-2">
+<!-- Expanded View indicator shown on hover -->
+<div class="flex items-center gap-1.5 text-xs font-shortcut-key text-amber-100/90 bg-black/60 border border-amber-500/30 px-2.5 py-1 rounded shadow-sm">
+<span class="material-symbols-outlined text-xs text-primary animate-pulse">fullscreen</span>
+<span class="hidden sm:inline">Hover/Tap to Expand Fullscreen</span>
+<span class="sm:hidden">Expand</span>
+</div>
+</div>
+</div>
+<!-- Filter ribbon inside pinboard -->
+<div class="relative z-40 px-5 py-2 bg-black/35 backdrop-blur-sm flex items-center justify-between shrink-0 font-shortcut-key text-xs border-b border-white/5">
+<div class="flex items-center gap-1.5">
+<button class="px-2.5 py-0.5 rounded bg-amber-900/60 text-amber-100 font-semibold shadow-sm border border-amber-700/50">All (3)</button>
+<button class="px-2.5 py-0.5 rounded text-amber-200/60 hover:text-amber-100 hover:bg-black/40 transition-colors">Immediate</button>
+<button class="px-2.5 py-0.5 rounded text-amber-200/60 hover:text-amber-100 hover:bg-black/40 transition-colors">Nightly (IST)</button>
+</div>
+<div class="flex items-center gap-1.5 text-amber-200/70">
+<span class="material-symbols-outlined text-xs">push_pin</span>
+<span class="text-[10px]">TIME-LOCKED TO ASIA/KOLKATA</span>
+</div>
+</div>
+<!-- Corkboard Surface with Pinned Cards (Dynamically responsive grid in fullscreen) -->
+<div class="relative z-20 flex-1 p-5 md:p-6 overflow-y-auto overflow-x-hidden" id="pinboard-scroll-area">
+<div class="grid grid-cols-1 gap-5 transition-all duration-500 ease-out" id="cards-grid-container">
+<!-- Pinned Note 1: Nightly Vector Embeddings -->
+<article class="relative group/card transform rotate-[-0.8deg] transition-all duration-300 hover:rotate-0 hover:scale-[1.02] hover:z-40">
+<!-- Physical Washi Tape on top edge -->
+<div class="absolute -top-3 left-1/3 w-20 h-5 bg-amber-200/40 backdrop-blur-[2px] rotate-[-2deg] shadow-sm pointer-events-none z-30" style="clip-path: polygon(3% 0%, 97% 3%, 100% 95%, 0% 98%);"></div>
+<!-- Metallic Brass Tack -->
+<div class="absolute -top-2 left-6 z-30 w-4 h-4 rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-700 shadow-[0_3px_5px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.9)] flex items-center justify-center pointer-events-none">
+<div class="w-1.5 h-1.5 rounded-full bg-amber-600/60 shadow-inner"></div>
+</div>
+<!-- Paper memo body -->
+<div class="bg-[#1f1b18] text-[#e8dfd5] p-4 rounded-sm shadow-[0_8px_20px_rgba(0,0,0,0.7)] hover:shadow-[0_12px_28px_rgba(0,0,0,0.9)] border border-amber-900/30 transition-all">
+<div class="flex items-start justify-between gap-2 mb-2.5">
+<div class="flex flex-wrap items-center gap-1.5">
+<span class="px-2 py-0.5 rounded-sm bg-surface-container-highest/80 text-primary font-shortcut-key text-[10px] font-bold tracking-tight border border-primary/20">
+                    aurora-engine
+                  </span>
+<span class="px-2 py-0.5 rounded-sm bg-black/50 text-on-surface-variant font-shortcut-key text-[10px]">
+                    branch: main
+                  </span>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-tertiary-container/30 text-tertiary font-shortcut-key text-[10px] font-semibold flex items-center gap-1 shadow-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-ping"></span>
+<span>ARMED</span>
+</span>
+</div>
+<p class="font-body-md text-sm font-medium text-[#f7eee4] leading-relaxed mb-3">
+                “Sync nightly vector embeddings for aurora-engine codebase and trigger AST re-index for semantic retrieval daemons.”
+              </p>
+<div class="pt-2.5 bg-black/30 -mx-4 -mb-4 px-4 py-2 mt-2 flex items-center justify-between text-xs font-shortcut-key border-t border-white/5">
+<div class="flex items-center gap-1.5 text-primary">
+<span class="material-symbols-outlined text-sm text-primary">alarm</span>
+<span class="font-semibold text-primary">Tomorrow 04:30 AM IST</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="p-1 rounded hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors" title="Edit Schedule">
+<span class="material-symbols-outlined text-xs">edit_calendar</span>
+</button>
+<button class="p-1 rounded hover:bg-error-container/40 text-error transition-colors" onclick="this.closest('article').remove(); window.decrementQueue();" title="Cancel Scheduled Prompt">
+<span class="material-symbols-outlined text-xs">delete</span>
+</button>
+</div>
+</div>
+</div>
+</article>
+<!-- Pinned Note 2: Hyper Cache PR Diffs -->
+<article class="relative group/card transform rotate-[1.2deg] transition-all duration-300 hover:rotate-0 hover:scale-[1.02] hover:z-40">
+<!-- Physical Red Pushpin -->
+<div class="absolute -top-3 right-8 z-30 w-4 h-4 rounded-full bg-gradient-to-br from-red-400 via-red-600 to-red-950 shadow-[0_3px_5px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.7)] flex items-center justify-center pointer-events-none">
+<div class="w-1.5 h-1.5 rounded-full bg-white/70"></div>
+</div>
+<!-- Paper memo body -->
+<div class="bg-[#1c1a17] text-[#e8dfd5] p-4 rounded-sm shadow-[0_8px_20px_rgba(0,0,0,0.7)] hover:shadow-[0_12px_28px_rgba(0,0,0,0.9)] border border-amber-900/30 transition-all">
+<div class="flex items-start justify-between gap-2 mb-2.5">
+<div class="flex flex-wrap items-center gap-1.5">
+<span class="px-2 py-0.5 rounded-sm bg-surface-container-highest/80 text-secondary font-shortcut-key text-[10px] font-bold tracking-tight border border-secondary/20">
+                    hyper-cache-kv
+                  </span>
+<span class="px-2 py-0.5 rounded-sm bg-black/50 text-on-surface-variant font-shortcut-key text-[10px]">
+                    branch: develop
+                  </span>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-secondary-container/30 text-secondary font-shortcut-key text-[10px] font-semibold flex items-center gap-1 shadow-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+<span>QUEUED</span>
+</span>
+</div>
+<p class="font-body-md text-sm font-medium text-[#f7eee4] leading-relaxed mb-3">
+                “Evaluate Claude agent pull request diffs on hyper-cache-kv, test concurrent lock states, and run criterion latency benchmarks.”
+              </p>
+<div class="pt-2.5 bg-black/30 -mx-4 -mb-4 px-4 py-2 mt-2 flex items-center justify-between text-xs font-shortcut-key border-t border-white/5">
+<div class="flex items-center gap-1.5 text-secondary">
+<span class="material-symbols-outlined text-sm">alarm</span>
+<span class="font-semibold">Oct 28, 11:00 PM IST</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="p-1 rounded hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors" title="Edit Schedule">
+<span class="material-symbols-outlined text-xs">edit_calendar</span>
+</button>
+<button class="p-1 rounded hover:bg-error-container/40 text-error transition-colors" onclick="this.closest('article').remove(); window.decrementQueue();" title="Cancel Scheduled Prompt">
+<span class="material-symbols-outlined text-xs">delete</span>
+</button>
+</div>
+</div>
+</div>
+</article>
+<!-- Pinned Note 3: Stitch Extension SBOM Scan -->
+<article class="relative group/card transform rotate-[-1.5deg] transition-all duration-300 hover:rotate-0 hover:scale-[1.02] hover:z-40">
+<!-- Physical Cyan Pushpin -->
+<div class="absolute -top-3 left-10 z-30 w-4 h-4 rounded-full bg-gradient-to-br from-cyan-300 via-cyan-500 to-cyan-900 shadow-[0_3px_5px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.7)] flex items-center justify-center pointer-events-none">
+<div class="w-1.5 h-1.5 rounded-full bg-white/70"></div>
+</div>
+<!-- Paper memo body -->
+<div class="bg-[#1a1c1d] text-[#e8dfd5] p-4 rounded-sm shadow-[0_8px_20px_rgba(0,0,0,0.7)] hover:shadow-[0_12px_28px_rgba(0,0,0,0.9)] border border-cyan-900/30 transition-all">
+<div class="flex items-start justify-between gap-2 mb-2.5">
+<div class="flex flex-wrap items-center gap-1.5">
+<span class="px-2 py-0.5 rounded-sm bg-surface-container-highest/80 text-primary-container font-shortcut-key text-[10px] font-bold tracking-tight border border-primary-container/20">
+                    stitch-extension
+                  </span>
+<span class="px-2 py-0.5 rounded-sm bg-black/50 text-on-surface-variant font-shortcut-key text-[10px]">
+                    branch: main
+                  </span>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-shortcut-key text-[10px] font-semibold flex items-center gap-1 shadow-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-outline"></span>
+<span>PENDING</span>
+</span>
+</div>
+<p class="font-body-md text-sm font-medium text-[#f7eee4] leading-relaxed mb-3">
+                “Perform automated vulnerability scan on npm dependencies and generate SPDX SBOM compliance report for release candidate.”
+              </p>
+<div class="pt-2.5 bg-black/30 -mx-4 -mb-4 px-4 py-2 mt-2 flex items-center justify-between text-xs font-shortcut-key border-t border-white/5">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-sm">alarm</span>
+<span class="font-semibold text-on-surface">Nov 01, 09:00 AM IST</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="p-1 rounded hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors" title="Edit Schedule">
+<span class="material-symbols-outlined text-xs">edit_calendar</span>
+</button>
+<button class="p-1 rounded hover:bg-error-container/40 text-error transition-colors" onclick="this.closest('article').remove(); window.decrementQueue();" title="Cancel Scheduled Prompt">
+<span class="material-symbols-outlined text-xs">delete</span>
+</button>
+</div>
+</div>
+</div>
+</article>
+<!-- Dynamic Pinned Cards Injection Target -->
+<div class="contents" id="dynamic-pinned-cards"></div>
+</div>
+</div>
+<!-- Pinboard Footer Status -->
+<div class="relative z-40 px-5 py-2.5 bg-black/60 backdrop-blur text-amber-200/70 text-xs font-shortcut-key flex items-center justify-between border-t border-white/5">
+<span class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-xs text-tertiary">check_circle</span>
+<span>Auto-persistence synced to SQLite engine</span>
+</span>
+<span class="text-on-surface-variant/40">CORK-SYS v2.4 • EXPANDABLE</span>
+</div>
+</section>
+<!-- Split Resizer Accent Line -->
+<div class="w-1 bg-surface-container-high/40 hover:bg-primary/80 transition-colors z-20 cursor-col-resize shrink-0"></div>
+<!-- ========================================================================= -->
+<!-- RIGHT PANEL: CREATION WORKSPACE WITH REDESIGNED PHYSICAL CLOCK BOX       -->
+<!-- (Softly blurs & dims gracefully when pinboard floats and expands)         -->
+<!-- ========================================================================= -->
+<section class="flex-1 h-full flex flex-col bg-surface-container-lowest overflow-y-auto relative z-10 px-6 lg:px-10 py-5 transition-all duration-500 ease-out" id="creation-panel">
+<!-- Top Row: Compact Date Picker & Agent Telemetry -->
+<div class="flex flex-wrap items-center justify-between gap-4 pb-3 mb-1 shrink-0 border-b border-outline-variant/20">
+<div>
+<div class="font-shortcut-key text-[10px] tracking-wider uppercase text-on-surface-variant/70 flex items-center gap-1 mb-1">
+<span class="material-symbols-outlined text-xs text-primary">calendar_month</span>
+<span>EXECUTION DATE (IST MANDATED)</span>
+</div>
+<div class="flex items-center gap-2">
+<!-- Compact date input -->
+<div class="relative flex items-center bg-surface-container-low border border-outline-variant/30 px-3 py-1.5 rounded text-on-surface shadow-sm hover:bg-surface-container transition-colors">
+<span class="material-symbols-outlined text-sm text-primary mr-2">event</span>
+<input class="bg-transparent text-xs font-label-md text-on-surface outline-none cursor-pointer" id="exec-date-input" type="date"/>
+</div>
+<!-- Quick preset buttons -->
+<div class="flex items-center gap-1 font-shortcut-key text-xs">
+<button class="px-2.5 py-1 rounded bg-surface-container-low hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer" id="preset-today" type="button">
+                Today
+              </button>
+<button class="px-2.5 py-1 rounded bg-surface-container-high text-primary font-semibold transition-colors cursor-pointer" id="preset-tomorrow" type="button">
+                Tomorrow
+              </button>
+<button class="px-2.5 py-1 rounded bg-surface-container-low hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer" id="preset-weekend" type="button">
+                +2 Days
+              </button>
+</div>
+</div>
+</div>
+<!-- Quick Status Card Indicator -->
+<div class="flex items-center gap-3 bg-surface-container-low/80 border border-outline-variant/30 px-3.5 py-2 rounded">
+<div class="flex flex-col text-right">
+<span class="font-shortcut-key text-[9px] text-on-surface-variant/70">AGENT DISPATCH SLOTS</span>
+<span class="font-label-sm text-xs text-tertiary font-bold">4 AVAILABLE / 1 ACTIVE</span>
+</div>
+<span class="material-symbols-outlined text-xl text-tertiary">memory</span>
+</div>
+</div>
+<!-- ========================================================================= -->
+<!-- REDESIGNED REAL PHYSICAL RECTANGULAR DESK CLOCK BOX (OTD-1003 Inspired)   -->
+<!-- Features: 3D beveled chassis, top tactile buttons, smoked acrylic display -->
+<!-- ========================================================================= -->
+<div class="relative my-4 flex flex-col items-center justify-center shrink-0 perspective-clock" id="desk-clock-wrapper">
+<!-- Top Mechanical Tactile Buttons & Snooze Bar on top edge of clock box -->
+<div class="relative z-30 flex items-center justify-center gap-4 -mb-1">
+<!-- Button Left -->
+<div class="w-7 h-2 bg-gradient-to-t from-[#20242e] to-[#454c5d] rounded-t-sm shadow-[0_-2px_4px_rgba(0,0,0,0.6)] cursor-pointer hover:translate-y-0.5 transition-transform" title="Dimmer Mode"></div>
+<!-- Center Tactile Snooze / Sync Bar -->
+<div class="w-36 h-2.5 bg-gradient-to-t from-[#1b1f28] via-[#333a4a] to-[#515b70] rounded-t-md shadow-[0_-3px_6px_rgba(0,0,0,0.7)] flex items-center justify-center cursor-pointer hover:translate-y-0.5 transition-transform active:brightness-125" title="Snooze / Manual IST Recalibrate">
+<div class="w-16 h-0.5 bg-primary/40 rounded-full"></div>
+</div>
+<!-- Button Right -->
+<div class="w-7 h-2 bg-gradient-to-t from-[#20242e] to-[#454c5d] rounded-t-sm shadow-[0_-2px_4px_rgba(0,0,0,0.6)] cursor-pointer hover:translate-y-0.5 transition-transform" title="Alarm Toggle"></div>
+</div>
+<!-- Realistic Rectangular Clock Chassis (Matte Dark Anodized Aluminum with Chamfered Edges) -->
+<div class="clock-chassis relative z-20 w-full max-w-xl rounded-xl bg-gradient-to-b from-[#2b303c] via-[#161a22] to-[#0c0e13] p-3.5 sm:p-4 shadow-[0_24px_50px_-10px_rgba(0,0,0,0.95),0_0_0_1px_rgba(255,255,255,0.08),inset_0_1px_2px_rgba(255,255,255,0.25)] border-t border-white/20" id="interactive-clock-chassis">
+<!-- Bezel Screws & Status Engraving -->
+<div class="flex items-center justify-between px-2 pb-2 text-[10px] font-shortcut-key text-on-surface-variant/60">
+<div class="flex items-center gap-2">
+<span class="inline-block w-1.5 h-1.5 rounded-full bg-[#4a5366] shadow-[inset_0_1px_1px_rgba(0,0,0,0.8)]"></span>
+<span class="tracking-widest uppercase font-semibold text-on-surface-variant/80">OTD-1003 DESK CHRONOMETER</span>
+</div>
+<div class="flex items-center gap-3">
+<span class="flex items-center gap-1.5 text-tertiary font-semibold">
+<span class="w-2 h-2 rounded-full bg-tertiary animate-pulse shadow-[0_0_8px_rgba(86,229,169,0.8)]"></span>
+<span>ACTIVE SYNC</span>
+</span>
+<span class="inline-block w-1.5 h-1.5 rounded-full bg-[#4a5366] shadow-[inset_0_1px_1px_rgba(0,0,0,0.8)]"></span>
+</div>
+</div>
+<!-- Smoked Acrylic Front Faceplate with Inner Bevel -->
+<div class="relative rounded-lg bg-[#07090d] p-4 sm:p-5 shadow-[inset_0_6px_16px_rgba(0,0,0,0.98),0_1px_0_rgba(255,255,255,0.06)] border border-white/5 overflow-hidden">
+<!-- Subtle Horizontal CRT / LED Matrix Scanlines -->
+<div class="absolute inset-0 bg-[linear-gradient(rgba(18,16,16,0)_50%,rgba(0,0,0,0.5)_50%)] bg-[length:100%_4px] pointer-events-none opacity-30 z-10"></div>
+<!-- Glass glare highlight sheen across top right corner -->
+<div class="absolute -right-20 -top-20 w-64 h-64 bg-gradient-to-br from-white/10 via-primary/5 to-transparent rounded-full pointer-events-none blur-2xl z-10"></div>
+<!-- LED Display Face -->
+<div class="relative z-20 flex flex-col items-center justify-center text-center">
+<!-- Top Row Info: Timezone & Daemon state -->
+<div class="w-full flex items-center justify-between text-xs font-shortcut-key text-primary/80 tracking-wider mb-2 px-1">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-xs text-primary">public</span>
+<span class="font-medium">ASIA/KOLKATA (IST UTC+5:30)</span>
+</div>
+<div class="flex items-center gap-1.5 text-tertiary font-bold tracking-widest text-[11px]">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+<span>DISPATCH ARMED</span>
+</div>
+</div>
+<!-- High-Contrast Crisp 7-Segment Digital Numerals -->
+<div class="flex items-baseline justify-center gap-1 font-led select-none tracking-normal text-primary drop-shadow-[0_0_24px_rgba(56,189,248,0.55)] my-1">
+<!-- Hours -->
+<span class="text-5xl sm:text-6xl font-black tabular-nums tracking-wider" id="clock-hours">--</span>
+<!-- Colon 1 -->
+<span class="text-4xl sm:text-5xl font-extrabold text-primary animate-pulse opacity-90 mx-0.5" id="clock-colon-1">:</span>
+<!-- Minutes -->
+<span class="text-5xl sm:text-6xl font-black tabular-nums tracking-wider" id="clock-minutes">--</span>
+<!-- Colon 2 -->
+<span class="text-4xl sm:text-5xl font-extrabold text-primary animate-pulse opacity-90 mx-0.5" id="clock-colon-2">:</span>
+<!-- Seconds -->
+<span class="text-5xl sm:text-6xl font-black tabular-nums text-primary/95 tracking-wider" id="clock-seconds">--</span>
+<!-- AM / PM / IST Pill -->
+<span class="ml-2.5 font-shortcut-key text-sm sm:text-base font-bold px-2 py-0.5 rounded bg-primary-container/20 text-primary-container border border-primary-container/30 align-top shadow-[0_0_10px_rgba(56,189,248,0.3)]" id="clock-ampm">
+                  IST
+                </span>
+</div>
+<!-- Live Date & System Sync Status beneath numerals -->
+<div class="mt-2 text-xs font-shortcut-key uppercase tracking-widest text-on-surface-variant/80 flex items-center justify-center gap-2" id="clock-date-str">
+                SYNCING ORBITAL CLOCK...
+              </div>
+</div>
+</div>
+<!-- Clock Stand Rubber Feet Detail -->
+<div class="w-full flex justify-between px-10 pt-2">
+<div class="w-10 h-1.5 bg-[#08090d] rounded-full shadow-[inset_0_1px_2px_rgba(0,0,0,0.9)]"></div>
+<div class="w-10 h-1.5 bg-[#08090d] rounded-full shadow-[inset_0_1px_2px_rgba(0,0,0,0.9)]"></div>
+</div>
+</div>
+<!-- Physical Desk Shelf (Brushed Dark Oak Plank with ambient LED glow reflection) -->
+<div class="relative w-full max-w-2xl h-4 bg-gradient-to-r from-[#171410] via-[#2d241c] to-[#171410] rounded-sm shadow-[0_12px_24px_rgba(0,0,0,0.85)] -mt-2 z-10 flex items-center justify-between px-6 border-b border-black/80">
+<!-- Metallic Shelf Support Bracket Left -->
+<div class="w-6 h-3 bg-gradient-to-b from-[#3a3d45] to-[#1a1b1f] rounded-b shadow-md border-t border-white/10"></div>
+<!-- Warm subtle downward glow cast onto paper pad below -->
+<div class="w-80 h-1.5 bg-primary/25 blur-md rounded-full"></div>
+<!-- Metallic Shelf Support Bracket Right -->
+<div class="w-6 h-3 bg-gradient-to-b from-[#3a3d45] to-[#1a1b1f] rounded-b shadow-md border-t border-white/10"></div>
+</div>
+</div>
+<!-- ========================================================================= -->
+<!-- PROMPT DISPATCH MEMO: Notebook Parchment Pad Form Area                   -->
+<!-- ========================================================================= -->
+<div class="relative z-10 w-full max-w-2xl mx-auto my-2 flex-1 flex flex-col">
+<!-- Physical Clip at Top -->
+<div class="w-28 h-3.5 mx-auto bg-gradient-to-r from-zinc-700 via-zinc-400 to-zinc-800 rounded-t-sm shadow-[0_2px_6px_rgba(0,0,0,0.8)] relative -mb-1 z-30 flex items-center justify-center border-t border-white/30">
+<div class="w-20 h-1 bg-black/50 rounded-full"></div>
+</div>
+<!-- Notebook Pad Surface -->
+<div class="relative flex-1 bg-surface-container-low border border-outline-variant/30 rounded-b p-5 shadow-[0_16px_36px_rgba(0,0,0,0.7)] flex flex-col justify-between bg-grid-subtle">
+<!-- Top binder tear bar -->
+<div class="flex items-center justify-between pb-3 mb-3 border-b border-outline-variant/20 bg-surface-container/60 -mx-5 -mt-5 px-5 py-2.5 rounded-t">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-base text-primary">edit_note</span>
+<span class="font-headline-sm text-sm font-semibold text-on-surface tracking-tight">
+                Prompt Dispatch Memo
+              </span>
+</div>
+<div class="flex items-center gap-1.5 text-xs font-shortcut-key text-on-surface-variant">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+<span>RULE: 1 ACTIVE DISPATCH / PROJECT</span>
+</div>
+</div>
+<!-- Form Area -->
+<form class="flex-1 flex flex-col justify-between space-y-4" id="schedule-prompt-form" onsubmit="event.preventDefault(); window.handleSchedulePrompt();">
+<!-- Row 1: Target Project & Repository Scope -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+<!-- Project Dropdown -->
+<div>
+<label class="block font-shortcut-key text-[10px] uppercase tracking-wider text-on-surface-variant/80 mb-1" for="project-select">
+                  Target Project <span class="text-error">*</span>
+</label>
+<div class="relative">
+<select class="w-full bg-surface-container-lowest text-on-surface font-label-md text-xs px-3 py-2 rounded border border-outline-variant/30 outline-none focus:ring-1 focus:ring-primary focus:border-primary appearance-none cursor-pointer transition-all" id="project-select" required="">
+<option disabled="" selected="" value="">Select project...</option>
+<option value="aurora-engine">aurora-engine (Core Runtime)</option>
+<option value="hyper-cache-kv">hyper-cache-kv (In-Memory KV)</option>
+<option value="stitch-extension">stitch-extension (Desktop Bridge)</option>
+<option value="lib-vector-search">lib-vector-search (HNSW Indices)</option>
+<option value="auth-broker-prod">auth-broker-prod (Identity Gateway)</option>
+<option value="__NEW_PROJECT__">+ Create New Project...</option>
+</select>
+<span class="material-symbols-outlined text-sm text-on-surface-variant/60 absolute right-2.5 top-2.5 pointer-events-none">unfold_more</span>
+</div>
+</div>
+<!-- Repository Dropdown -->
+<div>
+<label class="block font-shortcut-key text-[10px] uppercase tracking-wider text-on-surface-variant/80 mb-1" for="repo-select">
+                  Repository Scope
+                </label>
+<div class="relative">
+<select class="w-full bg-surface-container-lowest text-on-surface font-label-md text-xs px-3 py-2 rounded border border-outline-variant/30 outline-none focus:ring-1 focus:ring-primary focus:border-primary appearance-none cursor-pointer transition-all" id="repo-select">
+<option value="aurora-engine (origin/main)">aurora-engine (origin/main)</option>
+<option value="hyper-cache-kv">hyper-cache-kv (origin/develop)</option>
+<option value="stitch-extension">stitch-extension</option>
+<option value="lib-vector-search">lib-vector-search</option>
+<option value="auth-broker-prod">auth-broker-prod</option>
+<option value="Workspace-wide">Workspace-wide Scope</option>
+</select>
+<span class="material-symbols-outlined text-sm text-on-surface-variant/60 absolute right-2.5 top-2.5 pointer-events-none">unfold_more</span>
+</div>
+</div>
+</div>
+<!-- Row 2: Target Execution Time Picker (IST Steppers) -->
+<div class="bg-surface-container-lowest/90 border border-outline-variant/30 p-3 rounded flex flex-wrap items-center justify-between gap-3 shadow-inner">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-base text-primary">alarm_on</span>
+<div>
+<div class="font-shortcut-key text-[10px] text-on-surface-variant/80 uppercase">EXECUTION TIME (IST)</div>
+<div class="font-label-sm text-xs text-on-surface font-medium">Target dispatch hour &amp; minute</div>
+</div>
+</div>
+<!-- Time Controls -->
+<div class="flex items-center gap-1.5 font-label-md text-xs">
+<input class="w-12 bg-surface-container-high border border-outline-variant/40 text-center py-1 rounded text-primary font-bold outline-none focus:ring-1 focus:ring-primary" id="time-hour" max="12" min="1" title="Hour (1-12)" type="number" value="05"/>
+<span class="font-bold text-on-surface-variant">:</span>
+<input class="w-12 bg-surface-container-high border border-outline-variant/40 text-center py-1 rounded text-primary font-bold outline-none focus:ring-1 focus:ring-primary" id="time-minute" max="59" min="0" title="Minute (0-59)" type="number" value="30"/>
+<select class="bg-surface-container-high border border-outline-variant/40 text-primary font-bold py-1 px-2 rounded outline-none cursor-pointer" id="time-ampm">
+<option selected="" value="AM">AM</option>
+<option value="PM">PM</option>
+</select>
+<span class="font-shortcut-key text-[10px] text-tertiary px-1.5 py-0.5 rounded bg-tertiary-container/20 ml-1 border border-tertiary/20">
+                  IST
+                </span>
+</div>
+</div>
+<!-- Row 3: Main Prompt Textarea -->
+<div class="flex-1 flex flex-col">
+<div class="flex items-center justify-between mb-1">
+<label class="font-shortcut-key text-[10px] uppercase tracking-wider text-on-surface-variant/80" for="prompt-textarea">
+                  AGENT PROMPT DIRECTIVE <span class="text-error">*</span>
+</label>
+<div class="font-shortcut-key text-[10px] text-on-surface-variant/70">
+<span id="char-counter">0</span> / 2,000 CHARACTERS
+                </div>
+</div>
+<div class="relative flex-1">
+<textarea class="w-full h-full min-h-[110px] bg-surface-container-lowest text-on-surface font-body-sm text-xs p-3 rounded border border-outline-variant/30 outline-none focus:ring-1 focus:ring-primary placeholder:text-on-surface-variant/40 resize-none leading-relaxed transition-all" id="prompt-textarea" oninput="document.getElementById('char-counter').innerText = this.value.length" placeholder="Type prompt instructions for autonomous agent execution (e.g., Run test suite, summarize commits, AST re-index, and open pull request with telemetry report)..." required="" rows="4"></textarea>
+</div>
+</div>
+<!-- Row 4: Action Buttons & Concurrency Warning -->
+<div class="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant/20">
+<div class="flex items-center gap-1.5 text-on-surface-variant/70 font-shortcut-key text-[10px]">
+<span class="material-symbols-outlined text-xs text-primary">lock_clock</span>
+<span>Timezone locked to Asia/Kolkata (IST). Strict single-dispatch concurrency.</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="px-3 py-1.5 rounded bg-surface-container-high hover:bg-surface-container text-on-surface-variant hover:text-on-surface font-body-sm text-xs transition-colors cursor-pointer" onclick="document.getElementById('schedule-prompt-form').reset(); document.getElementById('char-counter').innerText = '0';" type="button">
+                  Clear Draft
+                </button>
+<button class="flex items-center gap-2 px-4 py-1.5 rounded bg-primary-container hover:bg-primary font-headline-sm text-xs font-semibold text-on-primary-container shadow-md transition-all cursor-pointer transform active:scale-95" type="submit">
+<span class="material-symbols-outlined text-sm">push_pin</span>
+<span>Pin &amp; Schedule Prompt (IST)</span>
+<kbd class="ml-1 text-[10px] px-1 py-0.2 rounded bg-black/20 text-on-primary-container font-shortcut-key">↵</kbd>
+</button>
+</div>
+</div>
+</form>
+</div>
+</div>
+</section>
+</main>
+<!-- Notification Toast Container -->
+<div class="fixed bottom-10 right-6 z-50 pointer-events-none flex flex-col gap-2" id="toast-container"></div>
+<!-- Persistent Bottom Status Bar (Full Width) -->
+<footer class="h-7 bg-surface-container-lowest border-t border-outline-variant/30 z-40 px-4 md:px-6 flex items-center justify-between font-shortcut-key text-xs select-none shrink-0">
+<div class="flex items-center gap-4">
+<div class="flex items-center gap-1.5 text-on-surface-variant hover:text-on-surface cursor-pointer">
+<span class="material-symbols-outlined text-xs text-primary">fork_right</span>
+<span class="text-on-surface">main</span>
+<span class="text-tertiary">+14</span>
+<span class="text-error">-3</span>
+</div>
+<div class="w-px h-3 bg-outline-variant/30"></div>
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-1 text-on-surface-variant/80">
+<span class="w-1.5 h-1.5 rounded-full bg-outline"></span>
+<span>Claude Daemon: <span class="text-on-surface">idle</span></span>
+</div>
+<div class="flex items-center gap-1 text-on-surface-variant/80">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+<span>Postgres: <span class="text-tertiary">:5432</span></span>
+</div>
+<div class="flex items-center gap-1 text-on-surface-variant/80">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+<span>Next.js: <span class="text-tertiary">:3000</span></span>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-4 text-on-surface-variant/70">
+<div class="flex items-center gap-1.5">
+<span>UTF-8</span>
+<span class="text-outline-variant">•</span>
+<span>LF</span>
+<span class="text-outline-variant">•</span>
+<span>TypeScript 5.4</span>
+</div>
+<div class="w-px h-3 bg-outline-variant/30"></div>
+<div class="flex items-center gap-1 text-tertiary font-medium">
+<span class="material-symbols-outlined text-xs">check_circle</span>
+<span>SYNCHRONIZED (IST)</span>
+</div>
+</div>
+</footer>
+<!-- Interactivity Scripts: Clock tick, Pinboard Hover Expansion, Dynamic Three.js Parallax -->
+<script>
+    (function () {
+      // 1. Digital Clock Live Continuous IST (Asia/Kolkata) Tick
+      const clockHours = document.getElementById('clock-hours');
+      const clockMinutes = document.getElementById('clock-minutes');
+      const clockSeconds = document.getElementById('clock-seconds');
+      const clockAmPm = document.getElementById('clock-ampm');
+      const clockDateStr = document.getElementById('clock-date-str');
+      const dateInput = document.getElementById('exec-date-input');
+
+      function updateISTClock() {
+        const now = new Date();
+        const optionsTime = {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: true
+        };
+        const optionsDate = {
+          timeZone: 'Asia/Kolkata',
+          weekday: 'short',
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit'
+        };
+
+        try {
+          const timeFormatter = new Intl.DateTimeFormat('en-US', optionsTime);
+          const parts = timeFormatter.formatToParts(now);
+          let hh = '--', mm = '--', ss = '--', dayPeriod = 'IST';
+          for (const p of parts) {
+            if (p.type === 'hour') hh = p.value;
+            if (p.type === 'minute') mm = p.value;
+            if (p.type === 'second') ss = p.value;
+            if (p.type === 'dayPeriod') dayPeriod = p.value.toUpperCase();
+          }
+
+          if (clockHours) clockHours.textContent = hh;
+          if (clockMinutes) clockMinutes.textContent = mm;
+          if (clockSeconds) clockSeconds.textContent = ss;
+          if (clockAmPm) clockAmPm.textContent = dayPeriod + ' IST';
+
+          const dateFormatter = new Intl.DateTimeFormat('en-US', optionsDate);
+          if (clockDateStr) {
+            clockDateStr.textContent = dateFormatter.format(now).toUpperCase() + ' • ASIA/KOLKATA TIMEBASE';
+          }
+        } catch (e) {
+          console.error('IST clock error:', e);
+        }
+      }
+
+      function initDefaultDate() {
+        const d = new Date();
+        d.setDate(d.getDate() + 1);
+        const iso = d.toISOString().split('T')[0];
+        if (dateInput) dateInput.value = iso;
+      }
+
+      // 2. Date presets
+      const btnToday = document.getElementById('preset-today');
+      const btnTomorrow = document.getElementById('preset-tomorrow');
+      const btnWeekend = document.getElementById('preset-weekend');
+
+      if (btnToday) {
+        btnToday.addEventListener('click', () => {
+          const d = new Date();
+          dateInput.value = d.toISOString().split('T')[0];
+          setActivePreset(btnToday);
+        });
+      }
+      if (btnTomorrow) {
+        btnTomorrow.addEventListener('click', () => {
+          const d = new Date();
+          d.setDate(d.getDate() + 1);
+          dateInput.value = d.toISOString().split('T')[0];
+          setActivePreset(btnTomorrow);
+        });
+      }
+      if (btnWeekend) {
+        btnWeekend.addEventListener('click', () => {
+          const d = new Date();
+          d.setDate(d.getDate() + 2);
+          dateInput.value = d.toISOString().split('T')[0];
+          setActivePreset(btnWeekend);
+        });
+      }
+
+      function setActivePreset(activeBtn) {
+        [btnToday, btnTomorrow, btnWeekend].forEach(b => {
+          if (!b) return;
+          b.classList.remove('bg-surface-container-high', 'text-primary', 'font-semibold');
+          b.classList.add('bg-surface-container-low', 'text-on-surface-variant');
+        });
+        activeBtn.classList.remove('bg-surface-container-low', 'text-on-surface-variant');
+        activeBtn.classList.add('bg-surface-container-high', 'text-primary', 'font-semibold');
+      }
+
+      // 3. Pinboard Hover Effect & 3D Center-Expansion Interaction
+      // - Rather than sliding left-to-right, the pinboard scales up smoothly from the center towards the user
+      // - Floats with 14px margins on all edges (top: 14px, bottom: 14px, left: 14px, right: 14px)
+      // - Displays rich blurred glassmorphism backdrop veil around perimeter, blurring creation workspace
+      const workbenchContainer = document.getElementById('workbench-container');
+      const pinboardPanel = document.getElementById('pinboard-panel');
+      const manualExpandBtn = document.getElementById('manual-expand-btn');
+      const expandBtnText = document.getElementById('expand-btn-text');
+      let isManualLocked = false;
+
+      function setPinboardExpanded(expanded) {
+        if (expanded) {
+          workbenchContainer.classList.add('pinboard-active');
+          if (expandBtnText) expandBtnText.textContent = 'Collapse Board';
+        } else {
+          workbenchContainer.classList.remove('pinboard-active');
+          if (expandBtnText) expandBtnText.textContent = 'Expand Pinboard';
+        }
+      }
+
+      if (pinboardPanel) {
+        pinboardPanel.addEventListener('mouseenter', () => {
+          if (!isManualLocked) setPinboardExpanded(true);
+        });
+        pinboardPanel.addEventListener('mouseleave', () => {
+          if (!isManualLocked) setPinboardExpanded(false);
+        });
+      }
+
+      if (manualExpandBtn) {
+        manualExpandBtn.addEventListener('click', () => {
+          isManualLocked = !isManualLocked;
+          setPinboardExpanded(isManualLocked);
+        });
+      }
+
+      window.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+          e.preventDefault();
+          isManualLocked = !isManualLocked;
+          setPinboardExpanded(isManualLocked);
+        }
+      });
+
+      // 4. Form Submission and Dynamic Pinboard Injection
+      let scheduledCount = 3;
+      window.handleSchedulePrompt = function () {
+        const project = document.getElementById('project-select').value;
+        const repo = document.getElementById('repo-select').value;
+        const hour = document.getElementById('time-hour').value.padStart(2, '0');
+        const min = document.getElementById('time-minute').value.padStart(2, '0');
+        const ampm = document.getElementById('time-ampm').value;
+        const dateVal = document.getElementById('exec-date-input').value || 'Tomorrow';
+        const promptText = document.getElementById('prompt-textarea').value.trim();
+
+        if (!project || !promptText) return;
+
+        const container = document.getElementById('dynamic-pinned-cards');
+        const card = document.createElement('article');
+        const randomRot = (Math.random() * 2 - 1).toFixed(1);
+        card.className = `relative group/card transform rotate-[${randomRot}deg] transition-all duration-300 hover:rotate-0 hover:scale-[1.02] hover:z-40`;
+
+        card.innerHTML = `
+          <div class="absolute -top-3 left-8 z-30 w-4 h-4 rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-700 shadow-[0_3px_5px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.9)] flex items-center justify-center pointer-events-none">
+            <div class="w-1.5 h-1.5 rounded-full bg-amber-600/60 shadow-inner"></div>
+          </div>
+          <div class="bg-[#1f1b18] text-[#e8dfd5] p-4 rounded-sm shadow-[0_8px_20px_rgba(0,0,0,0.7)] hover:shadow-[0_12px_28px_rgba(0,0,0,0.9)] border border-amber-900/30 transition-all">
+            <div class="flex items-start justify-between gap-2 mb-2.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-sm bg-surface-container-highest/80 text-primary font-shortcut-key text-[10px] font-bold tracking-tight border border-primary/20">
+                  ${project}
+                </span>
+                <span class="px-2 py-0.5 rounded-sm bg-black/50 text-on-surface-variant font-shortcut-key text-[10px]">
+                  ${repo}
+                </span>
+              </div>
+              <span class="px-2 py-0.5 rounded-full bg-tertiary-container/30 text-tertiary font-shortcut-key text-[10px] font-semibold flex items-center gap-1 shadow-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+                <span>ARMED</span>
+              </span>
+            </div>
+            <p class="font-body-md text-sm font-medium text-[#f7eee4] leading-relaxed mb-3">
+              &ldquo;${promptText.replace(/</g, '&lt;').replace(/>/g, '&gt;')}&rdquo;
+            </p>
+            <div class="pt-2.5 bg-black/30 -mx-4 -mb-4 px-4 py-2 mt-2 flex items-center justify-between text-xs font-shortcut-key border-t border-white/5">
+              <div class="flex items-center gap-1.5 text-primary">
+                <span class="material-symbols-outlined text-sm">alarm</span>
+                <span class="font-semibold">${dateVal} ${hour}:${min} ${ampm} IST</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button onclick="this.closest('article').remove(); window.decrementQueue();" title="Cancel Scheduled Prompt" class="p-1 rounded hover:bg-error-container/40 text-error transition-colors">
+                  <span class="material-symbols-outlined text-xs">delete</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+
+        if (container) container.prepend(card);
+
+        scheduledCount++;
+        const queueBadge = document.getElementById('queue-badge-count');
+        if (queueBadge) queueBadge.textContent = `${scheduledCount} SCHEDULED`;
+
+        showToast(`Prompt pinned for execution at ${hour}:${min} ${ampm} IST (${dateVal})`);
+        document.getElementById('schedule-prompt-form').reset();
+        document.getElementById('char-counter').innerText = '0';
+        initDefaultDate();
+      };
+
+      window.decrementQueue = function () {
+        scheduledCount = Math.max(0, scheduledCount - 1);
+        const queueBadge = document.getElementById('queue-badge-count');
+        if (queueBadge) queueBadge.textContent = `${scheduledCount} SCHEDULED`;
+        showToast('Scheduled prompt removed from pinboard.');
+      };
+
+      function showToast(msg) {
+        const toastContainer = document.getElementById('toast-container');
+        if (!toastContainer) return;
+        const toast = document.createElement('div');
+        toast.className = 'pointer-events-auto flex items-center gap-2 px-3 py-2 rounded bg-surface-container-high text-on-surface border border-outline-variant/40 shadow-xl font-shortcut-key text-xs transition-all duration-300';
+        toast.innerHTML = `
+          <span class="material-symbols-outlined text-sm text-tertiary">check_circle</span>
+          <span>${msg}</span>
+        `;
+        toastContainer.appendChild(toast);
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          setTimeout(() => toast.remove(), 300);
+        }, 3500);
+      }
+
+      // 5. Interactive 3D Parallax & Depth (Physical Clock Box tilt + Three.js Ambient Particles)
+      const clockChassis = document.getElementById('interactive-clock-chassis');
+      const clockWrapper = document.getElementById('desk-clock-wrapper');
+
+      if (clockWrapper && clockChassis) {
+        clockWrapper.addEventListener('mousemove', (e) => {
+          const rect = clockWrapper.getBoundingClientRect();
+          const x = e.clientX - rect.left - rect.width / 2;
+          const y = e.clientY - rect.top - rect.height / 2;
+          const rotX = (-(y / rect.height) * 14).toFixed(2);
+          const rotY = ((x / rect.width) * 14).toFixed(2);
+          clockChassis.style.transform = `rotateX(${rotX}deg) rotateY(${rotY}deg) translateZ(10px)`;
+          clockChassis.style.boxShadow = `${-rotY * 2}px ${20 + Number(rotX)}px 45px rgba(0,0,0,0.95)`;
+        });
+
+        clockWrapper.addEventListener('mouseleave', () => {
+          clockChassis.style.transform = `rotateX(0deg) rotateY(0deg) translateZ(0px)`;
+          clockChassis.style.boxShadow = `0 24px 50px -10px rgba(0,0,0,0.95)`;
+        });
+      }
+
+      // Three.js Ambient Particle Floating Mesh
+      try {
+        const canvas = document.getElementById('ambient-3d-canvas');
+        if (canvas && window.THREE) {
+          const scene = new THREE.Scene();
+          const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+          camera.position.z = 80;
+
+          const renderer = new THREE.WebGLRenderer({ canvas: canvas, alpha: true, antialias: true });
+          renderer.setSize(window.innerWidth, window.innerHeight);
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+          // Create floating subtle particles
+          const particleCount = 120;
+          const geometry = new THREE.BufferGeometry();
+          const positions = new Float32Array(particleCount * 3);
+          const scales = new Float32Array(particleCount);
+
+          for (let i = 0; i < particleCount * 3; i += 3) {
+            positions[i] = (Math.random() - 0.5) * 180;
+            positions[i + 1] = (Math.random() - 0.5) * 120;
+            positions[i + 2] = (Math.random() - 0.5) * 80;
+            scales[i / 3] = Math.random() * 2 + 1;
+          }
+
+          geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+          const material = new THREE.PointsMaterial({
+            color: 0x38bdf8,
+            size: 1.5,
+            transparent: true,
+            opacity: 0.35,
+            blending: THREE.AdditiveBlending
+          });
+
+          const particleSystem = new THREE.Points(geometry, material);
+          scene.add(particleSystem);
+
+          let mouseX = 0, mouseY = 0;
+          window.addEventListener('mousemove', (e) => {
+            mouseX = (e.clientX - window.innerWidth / 2) * 0.0005;
+            mouseY = (e.clientY - window.innerHeight / 2) * 0.0005;
+          });
+
+          window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+          });
+
+          function animateThree() {
+            requestAnimationFrame(animateThree);
+            particleSystem.rotation.y += 0.0008;
+            particleSystem.rotation.x += 0.0004;
+            camera.position.x += (mouseX * 40 - camera.position.x) * 0.05;
+            camera.position.y += (-mouseY * 40 - camera.position.y) * 0.05;
+            camera.lookAt(scene.position);
+            renderer.render(scene, camera);
+          }
+          animateThree();
+        }
+      } catch (err) {
+        console.warn('Three.js ambient init skipped:', err);
+      }
+
+      // Initialize
+      updateISTClock();
+      setInterval(updateISTClock, 1000);
+      initDefaultDate();
+    })();
+  </script>
+</body></html>

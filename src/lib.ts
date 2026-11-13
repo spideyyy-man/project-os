@@ -8,6 +8,8 @@ export const TASK_STATUSES: { value: TaskStatus; label: string }[] = [
 ];
 
 export const formatDate = (stamp: number) => new Date(stamp * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+/** "09:15 AM · November 12, 2026" in the computer's local time zone (no zone suffix). */
+export const stamp = (unix: number) => { const d = new Date(unix * 1000); return `${d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true })} · ${d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`; };
 export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(s => s[0]).join("").toUpperCase();
 export const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 export const formatPercent = (p: number | null) => (p === null ? "No data" : `${Math.round(p)}%`);

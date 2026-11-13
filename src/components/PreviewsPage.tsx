@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ExternalLink, Globe, Maximize2, Minimize2, Pencil, Play, Plus, RotateCw, ShieldCheck, Square, Trash2, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Camera, Check, ExternalLink, Globe, Maximize2, Minimize2, Pencil, Play, Plus, RotateCw, ShieldCheck, Square, Trash2, Wand2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { Project, RunConfig, RunConfigInput, TermInfo } from "../types";
-import { initials } from "../lib";
+import type { Capture, Project, RunConfig, RunConfigInput, TermInfo } from "../types";
+import { initials, stamp } from "../lib";
 import { terminals } from "../terminals";
 import { useTerminals } from "./TerminalDock";
 import { Empty, useConfirm } from "./ui";
@@ -17,8 +17,8 @@ export function parseEnv(s: string): [string, string][] {
 }
 const blank = (): RunConfigInput => ({ name: "", program: "npm", args: ["run", "dev"], cwd: "", env: [], port: null, healthUrl: null, previewUrl: null });
 const commandText = (c: RunConfigInput) => `${c.program} ${joinArgs(c.args)}`.trim();
-const PALETTE = ["#6a60ee", "#3aa3ff", "#a36bff", "#62d6a8", "#e8bb6a", "#ff9f97"];
-const color = (id: string) => PALETTE[[...id].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTE.length];
+// One restrained identity for every project: no per-project random colours.
+const color = (_id: string) => "var(--accent)";
 
 type Health = Record<string, number | "down" | undefined>;
 
@@ -82,6 +82,60 @@ function ConfigModal({ project, initial, onClose, onSaved }: { project: Project;
 }
 
 /** Run configurations and running servers for one project (project workspace tab and the gallery). */
+const CAPTURE_LABEL: Record<string, string> = {
+  browser: "Browser", "application-window": "App window", "video-frame": "Video frame", "generated-image": "Generated image",
+  "terminal-output": "Terminal output", documentation: "Documentation", "project-structure": "Folder layout", document: "Document",
+};
+export const captureLabel = (t: string) => CAPTURE_LABEL[t] ?? t;
+
+function CaptureThumb({ c, active, onPick, onError }: { c: Capture; active: boolean; onPick: () => void; onError: (s: string) => void }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => { api.previewImage(c.id, true).then(setSrc).catch(e => onError(errorMessage(e))); }, [c.id, onError]);
+  return <button className={active ? "capture-thumb active" : "capture-thumb"} onClick={onPick} title={`${captureLabel(c.captureType)} · ${stamp(c.capturedAt)}`} aria-label={`Show capture from ${stamp(c.capturedAt)}`}>
+    {src ? <img src={src} alt="" /> : <span />}</button>;
+}
+
+/** The project's saved preview: latest valid capture, its source and time, history, and a manual capture action. */
+export function CapturePanel({ project, onError, onNotice }: { project: Project; onError: (s: string) => void; onNotice: (s: string) => void }) {
+  const [history, setHistory] = useState<Capture[]>([]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [img, setImg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.listPreviews(project.id).then(setHistory).catch(e => onError(errorMessage(e))), [project.id, onError]);
+  useEffect(() => { void load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]); // picks up automatic captures
+  const valid = history.filter(c => c.isValid);
+  const shown = valid.find(c => c.id === picked) ?? valid[0];
+  const lastFailure = history[0] && !history[0].isValid ? history[0] : null;
+  useEffect(() => { setImg(null); if (shown) api.previewImage(shown.id, false).then(setImg).catch(e => onError(errorMessage(e))); }, [shown?.id, onError]);
+  const capture = () => {
+    setBusy(true);
+    api.capturePreview(project.id)
+      .then(c => { if (c.isValid) onNotice(`Captured: ${c.sourceDescription}`); else onError(`Capture failed: ${c.error ?? "unknown reason"}`); setPicked(null); return load(); })
+      .catch(e => onError(errorMessage(e))).finally(() => setBusy(false));
+  };
+  return (
+    <section className="capture-panel" aria-label="Project preview">
+      <div className="capture-head">
+        <div><strong>Project preview</strong><small>A saved screenshot of what this project is doing — the running app, its window, a recent render, or its latest output.</small></div>
+        <button className="primary-btn tiny" disabled={busy || !project.primaryPath} onClick={capture}><Camera size={13} /> {busy ? "Capturing…" : "Capture now"}</button>
+      </div>
+      {lastFailure && <div className="capture-fail" role="status">Last attempt failed ({stamp(lastFailure.capturedAt)}): {lastFailure.error}{shown ? " — showing the latest valid capture." : ""}</div>}
+      {!shown ? <Empty icon={<Camera size={20} />} title="No preview yet" body={project.primaryPath ? "Capture one now. Project OS picks the most meaningful real view: a running local app, the project's window, a recent render, or its output." : "Link a local folder to this project first."} />
+        : <figure className="capture-figure">
+            <div className="capture-frame">{img ? <img src={img} alt={`Saved capture: ${shown.sourceDescription}`} /> : <span className="capture-loading">Loading image…</span>}</div>
+            <figcaption>
+              <span className="chip">Saved capture</span><span className="chip">{captureLabel(shown.captureType)}</span>
+              <span>{shown.sourceDescription}</span>
+              <span className="mono">{stamp(shown.capturedAt)}</span>
+              {shown.sourceApplication && <span className="muted-text">via {shown.sourceApplication}</span>}
+              {shown.trigger !== "manual" && <span className="muted-text">{shown.trigger === "auto" ? "automatic" : shown.trigger}</span>}
+            </figcaption>
+          </figure>}
+      {valid.length > 1 && <div className="capture-history" aria-label="Capture history">{valid.map(c => <CaptureThumb key={c.id} c={c} active={c.id === shown?.id} onPick={() => setPicked(c.id)} onError={onError} />)}</div>}
+    </section>
+  );
+}
+
 export function ProjectPreviews({ project, onError, onNotice }: { project: Project; onError: (s: string) => void; onNotice: (s: string) => void }) {
   const [configs, setConfigs] = useState<RunConfig[]>([]);
   const [editing, setEditing] = useState<RunConfig | "new" | null>(null);
@@ -103,6 +157,7 @@ export function ProjectPreviews({ project, onError, onNotice }: { project: Proje
   const start = (c: RunConfig) => terminals.preview(c.id).then(() => onNotice(`Started ${c.name}`)).catch(e => onError(errorMessage(e)));
   return (
     <div>
+      <CapturePanel project={project} onError={onError} onNotice={onNotice} />
       <div className="toolbar-row"><button className="primary-btn tiny" disabled={!project.primaryPath} onClick={() => setEditing("new")}><Plus size={13} /> Run configuration</button>
         {project.liveUrl && <button className="secondary-btn tiny" onClick={() => setBrowse(project.liveUrl)}><Globe size={13} /> Deployed site</button>}</div>
       {configs.length === 0 && <Empty icon={<Play size={20} />} title="No run configurations" body={project.primaryPath ? "Add a dev-server command (Project OS can suggest one from package.json). You approve it before the first run." : "Link a local folder to this project first."} />}

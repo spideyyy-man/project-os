@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1.0" name="viewport"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+    }
+  </style>
+</head>
+<body>
+<!-- STITCH_THREEJS_START:ANIMATION_13 class="fixed inset-0 w-full h-full bg-transparent" -->
+<div class="fixed inset-0 w-full h-full bg-transparent" style="display:block;">
+<script src="https://ajax.googleapis.com/ajax/libs/threejs/r125/three.min.js"></script>
+<div id="threejs-container-ANIMATION_13" style="width:100%;height:100%"></div>
+<script>
+(function() {
+  const container = document.getElementById('threejs-container-ANIMATION_13');
+  const devicePixelRatio = window.devicePixelRatio || 1;
+  const width = container.clientWidth || window.innerWidth;
+const height = container.clientHeight || window.innerHeight;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x0b0e14, 0.035);
+
+const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
+camera.position.set(0, 0, 15);
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+renderer.setSize(width, height);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+container.appendChild(renderer.domElement);
+
+// Ambient and Directional Lighting
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0x38bdf8, 1.8);
+dirLight.position.set(5, 12, 10);
+scene.add(dirLight);
+
+const cyanPoint = new THREE.PointLight(0x38bdf8, 3.5, 30);
+cyanPoint.position.set(-6, 2, 5);
+scene.add(cyanPoint);
+
+const emeraldPoint = new THREE.PointLight(0x10b981, 3.5, 30);
+emeraldPoint.position.set(6, -2, 5);
+scene.add(emeraldPoint);
+
+// Tunnel Guide Grid Lines & Rings along Z-axis
+const tunnelGroup = new THREE.Group();
+scene.add(tunnelGroup);
+
+const ringCount = 28;
+const ringSpacing = 4.5;
+const ringRadius = 5.2;
+
+for (let i = 0; i < ringCount; i++) {
+  const zPos = -i * ringSpacing + 10;
+  const ringGeo = new THREE.BufferGeometry();
+  const segments = 4; // Octagonal / Rectangular tech tunnel frame
+  const ringPts = [];
+  const halfW = 7.5;
+  const halfH = 4.8;
+  
+  // Wireframe portal loop
+  ringPts.push(new THREE.Vector3(-halfW, halfH, zPos));
+  ringPts.push(new THREE.Vector3(halfW, halfH, zPos));
+  ringPts.push(new THREE.Vector3(halfW, -halfH, zPos));
+  ringPts.push(new THREE.Vector3(-halfW, -halfH, zPos));
+  ringPts.push(new THREE.Vector3(-halfW, halfH, zPos));
+  
+  ringGeo.setFromPoints(ringPts);
+  const ringMat = new THREE.LineBasicMaterial({
+    color: i % 2 === 0 ? 0x1e293b : 0x0f172a,
+    transparent: true,
+    opacity: 0.7
+  });
+  const line = new THREE.Line(ringGeo, ringMat);
+  tunnelGroup.add(line);
+}
+
+// Particle stream rushing along Z to give speed sensation
+const particleCount = 450;
+const particleGeo = new THREE.BufferGeometry();
+const particlePos = new Float32Array(particleCount * 3);
+const particleSpeeds = new Float32Array(particleCount);
+
+for (let i = 0; i < particleCount; i++) {
+  particlePos[i * 3] = (Math.random() - 0.5) * 16;
+  particlePos[i * 3 + 1] = (Math.random() - 0.5) * 12;
+  particlePos[i * 3 + 2] = (Math.random() - 0.5) * 120;
+  particleSpeeds[i] = 0.4 + Math.random() * 0.8;
+}
+
+particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePos, 3));
+const particleMat = new THREE.PointsMaterial({
+  color: 0x38bdf8,
+  size: 0.08,
+  transparent: true,
+  opacity: 0.65
+});
+const particleSystem = new THREE.Points(particleGeo, particleMat);
+scene.add(particleSystem);
+
+// Projects Data for Left and Right alternating 3D Card Nodes
+const projectsData = [
+  { name: 'aurora-engine', side: 'left', status: 'Active Dev', color: 0x38bdf8, tag: 'Next.js 15 • Go', port: ':3000', icon: '⚡' },
+  { name: 'hyper-cache-kv', side: 'right', status: 'Tests Pass', color: 0x10b981, tag: 'Rust Tokio • RESP3', port: ':6379', icon: '🦀' },
+  { name: 'stitch-extension', side: 'left', status: 'In Review', color: 0xa855f7, tag: 'React 19 • WebExt', port: ':5173', icon: '🧩' },
+  { name: 'lib-vector-search', side: 'right', status: 'Shipped v1.4', color: 0x34d399, tag: 'pgvector • AVX-512', port: 'Vault', icon: '📦' },
+  { name: 'auth-broker-prod', side: 'left', status: 'Standby', color: 0x06b6d4, tag: 'OAuth2 Proxy • ZeroTrust', port: ':8080', icon: '🔒' },
+  { name: 'daemon-mesh-v2', side: 'right', status: 'Building', color: 0xf59e0b, tag: 'eBPF • Kernel IPC', port: ':9090', icon: '🛰️' },
+  { name: 'telemetry-streamer', side: 'left', status: 'Active Dev', color: 0x38bdf8, tag: 'gRPC • ClickHouse', port: ':4317', icon: '📡' },
+  { name: 'ast-compiler-core', side: 'right', status: 'Shipped v2.8', color: 0x10b981, tag: 'LLVM JIT • SIMD', port: 'Vault', icon: '⚙️' }
+];
+
+// Helper to create card textures with crisp canvas rendering
+function createProjectCardTexture(item) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 300;
+  const ctx = canvas.getContext('2d');
+
+  // Background
+  ctx.fillStyle = '#10141d';
+  ctx.fillRect(0, 0, 512, 300);
+
+  // Border & Glow
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = item.side === 'left' ? 'rgba(56, 189, 248, 0.7)' : 'rgba(16, 185, 129, 0.7)';
+  ctx.strokeRect(4, 4, 504, 292);
+
+  // Top header bar
+  ctx.fillStyle = item.side === 'left' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(16, 185, 129, 0.15)';
+  ctx.fillRect(4, 4, 504, 56);
+
+  // Icon / Dot
+  ctx.fillStyle = item.side === 'left' ? '#38bdf8' : '#10b981';
+  ctx.beginPath();
+  ctx.arc(36, 32, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Status Badge
+  ctx.font = 'bold 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = item.side === 'left' ? '#38bdf8' : '#10b981';
+  ctx.fillText(item.status.toUpperCase(), 56, 38);
+
+  // Port / Release Tag
+  ctx.font = 'bold 20px monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.textAlign = 'right';
+  ctx.fillText(item.port, 480, 38);
+  ctx.textAlign = 'left';
+
+  // Title
+  ctx.font = 'bold 34px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(item.name, 32, 120);
+
+  // Subtitle / Tech stack
+  ctx.font = '22px monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(item.tag, 32, 165);
+
+  // Divider Line
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(32, 200);
+  ctx.lineTo(480, 200);
+  ctx.stroke();
+
+  // Bottom action hint
+  ctx.font = 'bold 20px monospace';
+  ctx.fillStyle = item.side === 'left' ? '#38bdf8' : '#34d399';
+  ctx.fillText(item.side === 'left' ? 'WARP WORKSPACE ↵' : 'INSPECT VAULT ↵', 32, 245);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.minFilter = THREE.LinearFilter;
+  return texture;
+}
+
+// Generate 3D Meshes for Cards alternating left and right
+const cardMeshes = [];
+const cardStepZ = 8.5; // distance between cards in depth
+
+projectsData.forEach((item, index) => {
+  const cardGroup = new THREE.Group();
+  
+  // Card base dimensions
+  const cardW = 4.2;
+  const cardH = 2.46;
+  const cardGeo = new THREE.BoxGeometry(cardW, cardH, 0.1);
+  
+  const texture = createProjectCardTexture(item);
+  const cardMat = new THREE.MeshStandardMaterial({
+    map: texture,
+    roughness: 0.3,
+    metalness: 0.4
+  });
+  
+  const mesh = new THREE.Mesh(cardGeo, cardMat);
+  cardGroup.add(mesh);
+
+  // Cyber edge accent wireframe
+  const edgeGeo = new THREE.EdgesGeometry(cardGeo);
+  const edgeMat = new THREE.LineBasicMaterial({
+    color: item.color,
+    transparent: true,
+    opacity: 0.8
+  });
+  const edgeLines = new THREE.LineSegments(edgeGeo, edgeMat);
+  cardGroup.add(edgeLines);
+
+  // Placement along tunnel: left is x = -4.8, right is x = +4.8
+  const isLeft = item.side === 'left';
+  const targetX = isLeft ? -4.5 : 4.5;
+  const baseZ = -index * cardStepZ;
+  
+  // Initial position: slight tilt towards camera center
+  cardGroup.position.set(targetX, (Math.random() - 0.5) * 0.4, baseZ);
+  cardGroup.rotation.y = isLeft ? 0.35 : -0.35;
+  cardGroup.rotation.z = isLeft ? 0.02 : -0.02;
+
+  scene.add(cardGroup);
+  cardMeshes.push({
+    group: cardGroup,
+    data: item,
+    baseX: targetX,
+    baseZ: baseZ,
+    index: index,
+    isLeft: isLeft
+  });
+});
+
+// Navigation interaction state
+let cameraZ = 12;
+let targetCameraZ = 12;
+let mouseX = 0;
+let mouseY = 0;
+let isDragging = false;
+let previousY = 0;
+
+function onMouseMove(event) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+  mouseX = (x / rect.width) * 2 - 1;
+  mouseY = -(y / rect.height) * 2 + 1;
+}
+
+function onWheel(event) {
+  event.preventDefault();
+  targetCameraZ -= event.deltaY * 0.025;
+  // Clamp flight depth
+  const minZ = -projectsData.length * cardStepZ + 15;
+  const maxZ = 14;
+  targetCameraZ = Math.max(minZ, Math.min(maxZ, targetCameraZ));
+}
+
+window.addEventListener('mousemove', onMouseMove);
+window.addEventListener('wheel', onWheel, { passive: false });
+
+// Keyboard arrows for depth travel
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+    targetCameraZ -= 3.5;
+  } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+    targetCameraZ += 3.5;
+  }
+  const minZ = -projectsData.length * cardStepZ + 15;
+  const maxZ = 14;
+  targetCameraZ = Math.max(minZ, Math.min(maxZ, targetCameraZ));
+});
+
+function onResize() {
+  const w = container.clientWidth || window.innerWidth;
+  const h = container.clientHeight || window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', onResize);
+
+// Animation Loop
+let clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = clock.getDelta();
+  const time = clock.getElapsedTime();
+
+  // Smooth camera flight navigation
+  cameraZ += (targetCameraZ - cameraZ) * 0.08;
+  camera.position.z = cameraZ;
+
+  // Parallax tilt from mouse
+  camera.position.x += (mouseX * 1.5 - camera.position.x) * 0.05;
+  camera.position.y += (mouseY * 1.2 - camera.position.y) * 0.05;
+  camera.lookAt(camera.position.x * 0.3, camera.position.y * 0.3, camera.position.z - 15);
+
+  // Animate particles rushing towards or past camera
+  const positions = particleSystem.geometry.attributes.position.array;
+  for (let i = 0; i < particleCount; i++) {
+    positions[i * 3 + 2] += particleSpeeds[i] * 0.2;
+    if (positions[i * 3 + 2] > cameraZ + 5) {
+      positions[i * 3 + 2] = cameraZ - 100;
+    }
+  }
+  particleSystem.geometry.attributes.position.needsUpdate = true;
+
+  // Pop-out / Floating hover effect on cards as camera approaches
+  cardMeshes.forEach((card) => {
+    const distToCam = Math.abs(card.group.position.z - camera.position.z);
+    
+    // As the camera reaches near the card, pop it out slightly into view
+    const proximity = Math.max(0, 1 - distToCam / 14);
+    const popOffset = Math.sin(proximity * Math.PI) * 0.8;
+    
+    if (card.isLeft) {
+      card.group.position.x = card.baseX + popOffset;
+      card.group.rotation.y = 0.35 - (popOffset * 0.15);
+    } else {
+      card.group.position.x = card.baseX - popOffset;
+      card.group.rotation.y = -0.35 + (popOffset * 0.15);
+    }
+
+    // Subtle gentle floating
+    card.group.position.y = Math.sin(time * 1.5 + card.index) * 0.12;
+  });
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+})();
+</script>
+</div>
+<!-- STITCH_THREEJS_END:ANIMATION_13 -->
+</body>
+</html>

@@ -246,6 +246,8 @@ await step("16. Gateway: 3D entrance, keyboard travel, back to sidebar", async (
   await nav("Command Center");
   await page.keyboard.press("Control+g");
   await expectText("Where are we going?");
+  await page.locator(".portal").first().waitFor({ state: "visible" }); await page.waitForTimeout(1200); // let the portals settle
+  if (!(await page.locator(".portal").first().isVisible())) throw new Error("portals not rendered");
   await page.screenshot({ path: path.join(shots, "16-gateway.png") });
   await page.keyboard.press("ArrowRight"); await page.keyboard.press("Enter");
   await page.locator(".gateway").waitFor({ state: "detached" });
@@ -319,6 +321,13 @@ await step("20. Preview: approval required, start server, health check, stop", a
   await page.getByRole("button", { name: "Approve command" }).click();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.locator(".chip", { hasText: "HTTP 200" }).waitFor({ timeout: 25000 }); await noError();
+  // The first healthy response triggers one automatic capture of the running app (real headless-browser screenshot).
+  await page.locator(".capture-figure figcaption", { hasText: "Saved capture" }).waitFor({ timeout: 60000 });
+  await page.locator(".capture-frame img").waitFor({ timeout: 10000 });
+  await expectText("automatic");
+  await page.getByRole("button", { name: "Capture now" }).click();
+  await page.locator(".notice-banner", { hasText: "Captured: Running app at" }).waitFor({ timeout: 60000 }); await noError();
+  if (await page.locator(".capture-thumb").count() < 2) throw new Error("capture history not shown");
   await page.screenshot({ path: path.join(shots, "20-preview.png") });
   await page.getByRole("button", { name: "Stop", exact: true }).first().click();
   await page.locator(".chip", { hasText: "stopped" }).waitFor({ timeout: 10000 });

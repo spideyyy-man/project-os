@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&amp;family=JetBrains+Mono:wght@100..900&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{"colors":{"on-primary-container":"#004965","background":"#101319","primary-fixed-dim":"#7bd0ff","secondary-container":"#4f319c","on-surface":"#e1e2eb","on-secondary-container":"#bea8ff","surface-container-lowest":"#0b0e14","secondary-fixed":"#e8ddff","on-background":"#e1e2eb","error-container":"#93000a","primary-fixed":"#c4e7ff","primary":"#8ed5ff","on-error":"#690005","inverse-primary":"#00668a","primary-container":"#38bdf8","on-tertiary-fixed-variant":"#005236","on-tertiary-container":"#004e34","secondary":"#cebdff","on-secondary-fixed-variant":"#4f319c","on-primary":"#00354a","on-secondary-fixed":"#21005e","surface-container-low":"#191c22","surface-container-high":"#272a30","on-surface-variant":"#bdc8d1","outline-variant":"#3e484f","on-tertiary":"#003824","on-secondary":"#381385","secondary-fixed-dim":"#cebdff","on-primary-fixed":"#001e2c","on-tertiary-fixed":"#002113","surface-container":"#1d2026","inverse-surface":"#e1e2eb","tertiary-container":"#30c88f","surface-dim":"#101319","surface-tint":"#7bd0ff","tertiary":"#56e5a9","surface-container-highest":"#32353b","tertiary-fixed-dim":"#4edea3","on-primary-fixed-variant":"#004c69","error":"#ffb4ab","inverse-on-surface":"#2d3037","on-error-container":"#ffdad6","surface":"#101319","surface-variant":"#32353b","outline":"#87929a","surface-bright":"#363940","tertiary-fixed":"#6ffbbe"},"borderRadius":{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},"spacing":{"space-sm":"0.25rem","margin":"0.75rem","space-lg":"0.75rem","gutter":"0.5rem","space-md":"0.5rem","space-xl":"1rem","space-xs":"0.125rem"},"fontFamily":{"body-sm":["Geist"],"shortcut-key":["JetBrains Mono"],"headline-md":["Geist"],"headline-sm":["Geist"],"title-md":["Geist"],"label-md":["JetBrains Mono"],"label-sm":["JetBrains Mono"],"code-output":["JetBrains Mono"],"headline-lg":["Geist"],"body-md":["Geist"]},"fontSize":{"body-sm":["0.8125rem",{"lineHeight":"1.125rem","fontWeight":"400"}],"shortcut-key":["0.6875rem",{"lineHeight":"0.875rem","letterSpacing":"0.02em","fontWeight":"600"}],"headline-md":["1.25rem",{"lineHeight":"1.75rem","letterSpacing":"-0.015em","fontWeight":"600"}],"headline-sm":["1.125rem",{"lineHeight":"1.5rem","letterSpacing":"-0.01em","fontWeight":"500"}],"title-md":["0.9375rem",{"lineHeight":"1.375rem","letterSpacing":"-0.005em","fontWeight":"500"}],"label-md":["0.8125rem",{"lineHeight":"1.125rem","letterSpacing":"-0.01em","fontWeight":"500"}],"label-sm":["0.75rem",{"lineHeight":"1rem","letterSpacing":"0em","fontWeight":"500"}],"code-output":["0.8125rem",{"lineHeight":"1.375rem","fontWeight":"400"}],"headline-lg":["1.5rem",{"lineHeight":"2rem","letterSpacing":"-0.02em","fontWeight":"600"}],"body-md":["0.875rem",{"lineHeight":"1.25rem","fontWeight":"400"}]}}}}</script></head><body class="bg-background font-body-md text-body-md text-on-surface select-none antialiased min-h-screen"><aside class="fixed left-0 top-0 h-screen w-64 bg-surface-container-lowest border-r border-outline-variant/30 z-50 flex flex-col justify-between overflow-hidden"><div class="flex flex-col h-full"><div class="h-14 px-space-md border-b border-outline-variant/30 flex items-center justify-between bg-surface-container-low/50"><div class="flex items-center gap-space-md"><img alt="Project OS Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrCHyueNmwfprgJxyMIOT9CRa_2v54NWgGApbbuV3Srey0kJ5CgQcGIsoB4TOhlQknIpdJCtqd5wUDNjCzvK62opTJink8wLLRekrV3i9vCEi6vOG9VSu5Xa0MR5tYski4U9IVQQo6IdRyNmLnVDC8V3IkzW8SX72S6V6DMq2YZumAcC6bd_GBpa6Rczl9cbMEuZIq2yzrfre724jJXRNNLgmnerWCWn6h2llurXhKtb"/><div class="flex flex-col"><span class="font-headline-sm text-label-md font-semibold text-on-surface tracking-tight leading-none">Project OS</span><span class="font-shortcut-key text-shortcut-key text-on-surface-variant leading-none mt-1 tracking-wider uppercase">v2.8.4 • CORE</span></div></div><div class="flex items-center gap-space-xs"><button class="w-6 h-6 flex items-center justify-center rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"><span class="material-symbols-outlined text-base">keyboard_double_arrow_left</span></button></div></div><div class="flex-1 overflow-y-auto px-space-sm py-space-sm space-y-space-lg"><div class="space-y-space-xs"><div class="px-space-md py-space-xs flex items-center justify-between text-on-surface-variant/70"><span class="font-shortcut-key text-shortcut-key uppercase tracking-wider font-semibold">Workspace</span><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/40">1</span></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-surface-container-high text-primary font-medium border-l border-primary"><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="gateway" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">door_open</span><span>Gateway</span></div><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/50">⌘1</span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="dashboard" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">dashboard</span><span>Dashboard</span></div><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/50">⌘2</span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="projects" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">folder_open</span><span>Projects</span></div><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/50">⌘3</span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="project-workspace" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">view_quilt</span><span>Project Workspace</span></div><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/50">⌘4</span></a></nav></div><div class="space-y-space-xs"><div class="px-space-md py-space-xs flex items-center justify-between text-on-surface-variant/70"><span class="font-shortcut-key text-shortcut-key uppercase tracking-wider font-semibold">Development</span><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/40">2</span></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-surface-container-high text-primary font-medium border-l border-primary"><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="ai-agents" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base text-secondary">smart_toy</span><span>AI Agents</span></div><span class="inline-flex items-center justify-center px-1.5 py-0.5 rounded-DEFAULT bg-secondary-container/40 text-on-secondary-container font-shortcut-key text-shortcut-key">1 BUSY</span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="terminals" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">terminal</span><span>Terminals</span></div><span class="font-shortcut-key text-shortcut-key text-tertiary">4 OPEN</span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="git-diff" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">fork_right</span><span>Git &amp; Diff</span></div><span class="inline-flex items-center gap-0.5 font-shortcut-key text-shortcut-key text-on-surface-variant"><span class="text-tertiary">+14</span><span class="text-error">-3</span></span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="previews-servers" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">language</span><span>Previews &amp; Servers</span></div><span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="discovery" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">radar</span><span>Discovery</span></div><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/50">PORT</span></a></nav></div><div class="space-y-space-xs"><div class="px-space-md py-space-xs flex items-center justify-between text-on-surface-variant/70"><span class="font-shortcut-key text-shortcut-key uppercase tracking-wider font-semibold">Productivity</span><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/40">3</span></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-surface-container-high text-primary font-medium border-l border-primary"><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="tasks" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">check_circle</span><span>Tasks</span></div><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/50">8</span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="notes-specs" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">description</span><span>Notes &amp; Specs</span></div></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="calendar-milestones" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">calendar_month</span><span>Calendar &amp; Milestones</span></div></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="automation-scheduler" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">schedule</span><span>Automation &amp; Scheduler</span></div></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="time-tracking" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">timer</span><span>Time Tracking</span></div><span class="font-shortcut-key text-shortcut-key text-primary">3h 42m</span></a></nav></div><div class="space-y-space-xs"><div class="px-space-md py-space-xs flex items-center justify-between text-on-surface-variant/70"><span class="font-shortcut-key text-shortcut-key uppercase tracking-wider font-semibold">Intelligence &amp; System</span><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/40">4</span></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-surface-container-high text-primary font-medium border-l border-primary"><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="analytics" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">monitoring</span><span>Analytics</span></div></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="system-events-alerts" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">notifications_active</span><span>System Events &amp; Alerts</span></div><span class="w-2 h-2 rounded-full bg-error"></span></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="knowledge-base" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">menu_book</span><span>Knowledge Base</span></div></a><a class="flex items-center justify-between px-space-md py-1.5 rounded-DEFAULT text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-body-sm text-body-sm transition-colors" data-path="settings" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-base">settings</span><span>Settings</span></div></a></nav></div></div><div class="p-space-sm border-t border-outline-variant/30 bg-surface-container-lowest"><div class="p-space-sm rounded-DEFAULT bg-surface-container-low border border-outline-variant/30 flex items-center justify-between"><div class="flex items-center gap-space-sm min-w-0"><div class="relative"><img alt="Profile" class="w-8 h-8 rounded-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCCzEuWdaMk-tQGDewW6zoSLP_4zwjUmW7mRSFqq2LhwJlraUGxPR8X2NMU8DYKDDAMKSG2bn-fEKmbUNpNPzyo-z1plN4xJwwn30NhP3-nX25BHhS67Gj3jUuUG4DHjaB8JpKOqgS015UgN5Q5G3YD3PsFuWFbA_Xg_kKLlW0ZJ0JYvv13lyMDy-rsrGzeGdEXVULF6P_ginw0JjUTraoVr9TfptM8-WBxcnW2S8o"/><span class="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-tertiary ring-1 ring-background"></span></div><div class="flex flex-col min-w-0"><span class="font-label-sm text-label-sm text-on-surface font-medium truncate">root@aurora</span><span class="font-shortcut-key text-shortcut-key text-on-surface-variant/70 uppercase truncate">Dark Pro • 0x8F9</span></div></div><button class="text-on-surface-variant hover:text-on-surface p-1 rounded hover:bg-surface-container-high transition-colors"><span class="material-symbols-outlined text-base">more_vert</span></button></div></div></div></aside><div class="pl-64 flex flex-col min-h-screen bg-background"><header class="fixed top-0 left-64 right-0 h-14 bg-surface-container-lowest/90 backdrop-blur-md border-b border-outline-variant/30 z-40 px-space-md flex items-center justify-between"><div class="flex items-center gap-space-md"><div class="flex items-center bg-surface-container-low border border-outline-variant/40 rounded-DEFAULT px-space-md py-1 gap-space-sm cursor-pointer hover:bg-surface-container transition-colors"><span class="material-symbols-outlined text-base text-primary">account_tree</span><div class="flex flex-col"><div class="flex items-center gap-1.5"><span class="font-label-md text-label-md text-on-surface font-semibold">aurora-engine</span><span class="text-on-surface-variant/50">/</span><span class="font-label-md text-label-md text-on-surface-variant">main</span><span class="material-symbols-outlined text-xs text-on-surface-variant/70">expand_more</span></div><div class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span><span class="font-shortcut-key text-shortcut-key text-on-surface-variant">2 running servers</span><span class="text-outline-variant">•</span><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span><span class="font-shortcut-key text-shortcut-key text-on-surface-variant">1 agent active</span></div></div></div><div class="relative flex items-center"><div class="flex items-center bg-surface-container-lowest border border-outline-variant/40 rounded-DEFAULT px-space-md py-1.5 w-72 md:w-96 text-on-surface-variant focus-within:border-primary-container focus-within:text-on-surface transition-colors"><span class="material-symbols-outlined text-base mr-2 text-on-surface-variant/70">search</span><input class="bg-transparent border-none outline-none font-body-sm text-body-sm text-on-surface placeholder:text-on-surface-variant/50 w-full" placeholder="Search projects, agents, terminals, files..." type="text"/><div class="flex items-center gap-1 ml-2"><kbd class="font-shortcut-key text-shortcut-key px-1.5 py-0.5 rounded-DEFAULT bg-surface-container-high border border-outline-variant/40 text-on-surface-variant">⌘K</kbd></div></div></div></div><div class="flex items-center gap-space-md"><div class="hidden xl:flex items-center gap-space-xs font-shortcut-key text-shortcut-key"><button class="flex items-center gap-1.5 px-2 py-1 rounded-DEFAULT bg-surface-container-low hover:bg-surface-container border border-outline-variant/30 text-on-surface hover:text-primary transition-colors"><span class="material-symbols-outlined text-sm">terminal</span><span>New Terminal</span><kbd class="text-on-surface-variant/60">⌥T</kbd></button><button class="flex items-center gap-1.5 px-2 py-1 rounded-DEFAULT bg-surface-container-low hover:bg-surface-container border border-outline-variant/30 text-on-surface hover:text-secondary transition-colors"><span class="material-symbols-outlined text-sm">smart_toy</span><span>Run Agent</span><kbd class="text-on-surface-variant/60">⌥A</kbd></button><button class="flex items-center gap-1.5 px-2 py-1 rounded-DEFAULT bg-surface-container-low hover:bg-surface-container border border-outline-variant/30 text-on-surface hover:text-tertiary transition-colors"><span class="material-symbols-outlined text-sm">open_in_new</span><span>Preview</span><kbd class="text-on-surface-variant/60">⌥P</kbd></button></div><div class="h-4 w-px bg-outline-variant/40"></div><div class="flex items-center gap-space-md font-shortcut-key text-shortcut-key bg-surface-container-low border border-outline-variant/30 px-space-md py-1 rounded-DEFAULT"><div class="flex items-center gap-1.5"><span class="text-on-surface-variant/60">CPU</span><span class="text-tertiary font-semibold">18%</span></div><div class="w-px h-3 bg-outline-variant/30"></div><div class="flex items-center gap-1.5"><span class="text-on-surface-variant/60">MEM</span><span class="text-on-surface font-semibold">6.4<span class="text-on-surface-variant/50">/32G</span></span></div><div class="w-px h-3 bg-outline-variant/30"></div><div class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span><span class="text-on-surface-variant">v22.4</span></div><div class="w-px h-3 bg-outline-variant/30"></div><div class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-primary-container"></span><span class="text-on-surface-variant">DOCKER</span></div></div><div class="flex items-center gap-space-sm pl-space-xs"><button class="w-7 h-7 flex items-center justify-center rounded-DEFAULT hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"><span class="material-symbols-outlined text-lg">split_scene</span></button><button class="w-7 h-7 flex items-center justify-center rounded-DEFAULT hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"><span class="material-symbols-outlined text-lg">help_outline</span></button></div></div></header><main class="w-full pt-14 pb-8 flex-1 bg-background"><div class="flex flex-col w-full relative select-none">
+<!-- Top Command & Filter Bar -->
+<div class="w-full px-space-xl py-space-md bg-surface-container-lowest/80 backdrop-blur-md sticky top-0 z-30 flex flex-wrap items-center justify-between gap-space-md shadow-sm">
+<div class="flex items-center gap-space-md min-w-0">
+<div class="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
+<span class="hover:text-on-surface transition-colors cursor-pointer">Projects</span>
+<span class="text-outline-variant">/</span>
+<span class="text-primary font-semibold">3D Card Telemetry Showcase</span>
+</div>
+<div class="h-3 w-px bg-surface-container-highest"></div>
+<div class="flex items-center gap-1.5 px-2 py-0.5 rounded-DEFAULT bg-primary-container/10 text-primary font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-primary animate-ping"></span>
+<span>LIVE WORKSPACE DYNAMICS</span>
+</div>
+</div>
+<!-- Filter & Modes Pill Controls -->
+<div class="flex items-center gap-space-sm flex-wrap">
+<div class="flex items-center bg-surface-container-low px-space-md py-1 rounded-DEFAULT text-on-surface-variant focus-within:text-on-surface focus-within:bg-surface-container transition-all">
+<span class="material-symbols-outlined text-base mr-1.5 opacity-70">search</span>
+<input class="bg-transparent border-none outline-none font-body-sm text-body-sm text-on-surface placeholder:text-on-surface-variant/40 w-44 lg:w-64" id="search-input" placeholder="Search projects, stacks, sessions..." type="text"/>
+<kbd class="font-shortcut-key text-shortcut-key px-1 py-0.5 rounded bg-surface-container-high text-on-surface-variant/70 ml-1.5">⌘K</kbd>
+</div>
+<div class="flex items-center bg-surface-container-low rounded-DEFAULT p-0.5">
+<button class="px-2.5 py-1 rounded-DEFAULT font-label-sm text-label-sm bg-surface-container-high text-primary font-medium transition-all flex items-center gap-1" id="view-single-btn">
+<span class="material-symbols-outlined text-sm">view_in_ar</span>
+<span>3D Hover Stage</span>
+</button>
+<button class="px-2.5 py-1 rounded-DEFAULT font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-all flex items-center gap-1" id="view-split-btn">
+<span class="material-symbols-outlined text-sm">compare_arrows</span>
+<span>State Side-by-Side</span>
+</button>
+</div>
+<div class="relative group">
+<button class="flex items-center gap-1.5 px-2.5 py-1 rounded-DEFAULT bg-surface-container-low hover:bg-surface-container text-on-surface font-label-sm text-label-sm transition-colors">
+<span class="material-symbols-outlined text-sm text-on-surface-variant">tune</span>
+<span>Recently Worked</span>
+<span class="material-symbols-outlined text-xs text-on-surface-variant">expand_more</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Perspective Tunnel 3D Arena -->
+<section class="relative w-full min-h-[720px] flex flex-col items-center justify-center overflow-hidden bg-surface-container-lowest px-space-xl py-space-xl">
+<!-- Atmospheric Perspective Room Graphics (Deep Tunnel Illusion) -->
+<div class="absolute inset-0 pointer-events-none overflow-hidden opacity-90">
+<!-- Top Spotlight Glow -->
+<div class="absolute -top-40 left-1/2 -translate-x-1/2 w-[700px] h-[350px] bg-gradient-to-b from-primary/15 via-secondary/10 to-transparent blur-3xl rounded-full"></div>
+<!-- Linear Depth Perspective Tunnel Perspective Lines -->
+<div class="absolute inset-0 opacity-25" style="background-image: radial-gradient(circle at 50% 30%, transparent 20%, #0b0e14 90%), repeating-radial-gradient(circle at 50% 28%, transparent 0, transparent 40px, rgba(142, 213, 255, 0.05) 41px, rgba(142, 213, 255, 0.05) 42px);"></div>
+<!-- Stage Floor Grid with Run-lights -->
+<div class="absolute bottom-0 inset-x-0 h-96 [mask-image:linear-gradient(to_bottom,transparent,black_70%)]" style="perspective: 600px;">
+<div class="w-full h-full [transform:rotateX(68deg)] opacity-40 bg-[linear-gradient(to_right,rgba(206,189,255,0.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(142,213,255,0.08)_1px,transparent_1px)] bg-[size:48px_48px]"></div>
+</div>
+<!-- Glowing floor runner lights (Matching the reference tunnel) -->
+<div class="absolute bottom-12 left-1/2 -translate-x-1/2 w-[680px] h-[3px] bg-gradient-to-r from-transparent via-primary to-transparent opacity-80 shadow-[0_0_24px_6px_rgba(56,189,248,0.4)]"></div>
+<div class="absolute bottom-16 left-1/2 -translate-x-1/2 w-[420px] h-[2px] bg-gradient-to-r from-transparent via-secondary to-transparent opacity-60 blur-sm"></div>
+</div>
+<!-- Mode Badge & Stage Hints -->
+<div class="relative z-10 flex flex-col items-center mb-space-lg text-center max-w-xl">
+<div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container/60 backdrop-blur-md mb-space-sm">
+<span class="material-symbols-outlined text-sm text-secondary animate-spin" style="animation-duration: 6s;">deployed_code</span>
+<span class="font-shortcut-key text-shortcut-key text-on-surface-variant uppercase tracking-widest">Interactive Perspective Stage • Hover or Tilt</span>
+</div>
+<h2 class="font-headline-lg text-headline-lg text-on-surface font-semibold tracking-tight">Frojee AI Project Hub</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-1">
+        Seamlessly transits from <span class="text-primary font-medium">Default Live Preview View</span> to <span class="text-secondary font-medium">Full Agent Telemetry &amp; Controls</span> upon cursor proximity.
+      </p>
+</div>
+<!-- MAIN 3D INTERACTIVE CARD CONTAINER (State A & State B Switcher) -->
+<div class="relative z-20 w-full max-w-[560px] h-[580px] flex items-center justify-center [perspective:1400px]" id="interactive-stage">
+<!-- The Flipping / Morphing 3D Card Shell -->
+<div class="group relative w-full h-full rounded-xl transition-all duration-300 ease-out cursor-pointer [transform-style:preserve-3d] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)]" id="card-3d-tilt">
+<!-- Ambient Neon Border Aura (Pulsing Violet & Cyan) -->
+<div class="absolute -inset-[1.5px] rounded-xl bg-gradient-to-tr from-secondary/80 via-primary-container/70 to-secondary/30 opacity-70 group-hover:opacity-100 blur-[2px] group-hover:blur-[4px] transition-all duration-500"></div>
+<!-- Inner Glass Card Canvas -->
+<div class="relative w-full h-full rounded-xl bg-surface-container-lowest/90 backdrop-blur-xl overflow-hidden p-space-lg flex flex-col justify-between">
+<!-- Gloss Reflection Sweep Top -->
+<div class="absolute top-0 inset-x-0 h-40 bg-gradient-to-b from-white/[0.04] to-transparent pointer-events-none"></div>
+<!-- CARD HEADER (Always Visible with Dynamic Meta) -->
+<div class="relative z-10 flex items-start justify-between gap-space-md">
+<div class="flex items-center gap-3">
+<!-- Cube Icon Box -->
+<div class="w-11 h-11 rounded-lg bg-gradient-to-br from-secondary/25 to-primary-container/20 flex items-center justify-center shadow-inner">
+<span class="material-symbols-outlined text-2xl text-primary" style="font-variation-settings: 'FILL' 1;">view_in_ar</span>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-2">
+<h3 class="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight">Frojee AI</h3>
+<span class="font-shortcut-key text-shortcut-key px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant">v1.4</span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant/80">Local AI Agent Platform</p>
+</div>
+</div>
+<!-- Active Status Micro Pill & Interactive Mode Cue -->
+<div class="flex items-center gap-2">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary font-shortcut-key text-shortcut-key uppercase font-semibold tracking-wider">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+                Active
+              </span>
+<button class="w-7 h-7 rounded-DEFAULT bg-surface-container-high hover:bg-surface-bright flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors" title="Settings &amp; Launch Config">
+<span class="material-symbols-outlined text-sm">more_vert</span>
+</button>
+</div>
+</div>
+<!-- DUAL VIEW LAYER CONTAINER -->
+<div class="relative flex-1 my-space-md flex flex-col justify-center min-h-[360px]">
+<!-- STATE A: DEFAULT PREVIEW BANNER VIEW (Fades out smoothly on Hover) -->
+<div class="state-preview absolute inset-0 flex flex-col rounded-lg overflow-hidden transition-all duration-500 ease-in-out opacity-100 group-hover:opacity-0 group-hover:scale-95 group-hover:pointer-events-none group-hover:blur-sm bg-surface-container-low">
+<!-- Mock Embedded Web View Header -->
+<div class="h-7 px-3 bg-surface-container flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<div class="w-2 h-2 rounded-full bg-error/70"></div>
+<div class="w-2 h-2 rounded-full bg-primary-container/70"></div>
+<div class="w-2 h-2 rounded-full bg-tertiary/70"></div>
+</div>
+<div class="flex items-center gap-1 text-on-surface-variant/50 font-shortcut-key text-shortcut-key">
+<span class="material-symbols-outlined text-xs">lock</span>
+<span>localhost:3000/forge</span>
+</div>
+<span class="material-symbols-outlined text-xs text-on-surface-variant/40">refresh</span>
+</div>
+<!-- Web App Preview Graphic with Hero Mountain Aesthetic (Reference Design Card Left) -->
+<div class="relative flex-1 w-full bg-surface-container-highest overflow-hidden flex flex-col justify-between p-space-lg">
+<!-- Mountain Sunset Cyber Artwork Scrim -->
+<div class="absolute inset-0 bg-cover bg-center opacity-85" data-alt="Futuristic neon synthwave mountain sunset with glowing magenta horizon, dark minimalist geometric digital terrain, cybernetic haze, subtle starfield, ultra high resolution UI render" style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuAZ-_AXj_F1n10c45afsf0b8ahjaKYAEdRQnK_n8v0y5xu9OoTPaxxnDic4fjGPvj4m4cyiiD_aJMfu5SfipfU9KUtTvOFQCnuTfpo3ZgXOG2F78Oprv-982UWnXtGRgGtm7mDrJsEcpOww-xeMj8j4obC5ibGG7C5K--eCmXB9M6Hf4yqMcvwIjAg4SDcnM5wVFsgbPZ1XjU_D-z2HUjoneTvr1QJopTGx6LZvkPw')"></div>
+<div class="absolute inset-0 bg-gradient-to-t from-surface-container-lowest via-surface-container-lowest/60 to-transparent"></div>
+<!-- Preview Inset Nav -->
+<div class="relative z-10 flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm">
+<div class="flex items-center gap-2">
+<span class="font-headline-sm text-title-md font-bold text-on-surface">Frojee</span>
+<span class="opacity-40">|</span>
+<span class="text-xs text-on-surface-variant">Docs</span>
+<span class="text-xs text-on-surface-variant">Agents</span>
+<span class="text-xs text-on-surface-variant">Studio</span>
+</div>
+<span class="px-2 py-0.5 rounded bg-primary-container/20 text-primary text-xs">Beta</span>
+</div>
+<!-- Webpage Hero Typography Preview -->
+<div class="relative z-10 max-w-sm mb-2">
+<h4 class="font-headline-md text-headline-md font-bold text-on-surface leading-tight tracking-tight drop-shadow-md">
+                    Build. Chain. Automate.
+                  </h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-1.5 leading-snug line-clamp-2">
+                    A local-first AI agent platform for real workflows. Inspect prompt memory and graph execution in real-time.
+                  </p>
+<div class="mt-3 flex items-center gap-2">
+<div class="px-3 py-1 rounded bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-semibold flex items-center gap-1 shadow-sm">
+<span>Get Started</span>
+<span class="material-symbols-outlined text-xs">arrow_forward</span>
+</div>
+<span class="font-shortcut-key text-shortcut-key text-on-surface-variant/60">v1.4.2 • stable</span>
+</div>
+</div>
+<!-- Hover To Expand Badge Cue -->
+<div class="relative z-10 self-center py-1 px-3 rounded-full bg-surface-container-lowest/80 backdrop-blur-md flex items-center gap-1.5 text-primary font-label-sm text-label-sm shadow-md animate-bounce">
+<span class="material-symbols-outlined text-sm">visibility</span>
+<span>Hover to reveal agent telemetry</span>
+</div>
+</div>
+</div>
+<!-- STATE B: HOVER DETAILS TELEMETRY VIEW (Fades in smoothly on Hover) -->
+<div class="state-telemetry absolute inset-0 flex flex-col justify-between transition-all duration-500 ease-in-out opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto">
+<!-- Stack Badges Bar -->
+<div class="flex items-center gap-2 mb-space-sm">
+<span class="font-shortcut-key text-shortcut-key text-on-surface-variant uppercase tracking-wider">Tech Stack:</span>
+<div class="flex items-center gap-1.5 flex-wrap">
+<div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-DEFAULT bg-primary-container/15 text-primary font-shortcut-key text-shortcut-key">
+<span class="material-symbols-outlined text-xs">code</span>
+<span>React</span>
+</div>
+<div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-DEFAULT bg-tertiary/15 text-tertiary font-shortcut-key text-shortcut-key">
+<span class="material-symbols-outlined text-xs">javascript</span>
+<span>Node.js</span>
+</div>
+<div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-DEFAULT bg-secondary-container/30 text-on-secondary-container font-shortcut-key text-shortcut-key">
+<span class="material-symbols-outlined text-xs">terminal</span>
+<span>Python</span>
+</div>
+<span class="px-1.5 py-0.5 rounded-DEFAULT bg-surface-container-high text-on-surface-variant font-shortcut-key text-shortcut-key">+2</span>
+</div>
+</div>
+<!-- 2x2 Telemetry Grid (Like right card in Reference Design) -->
+<div class="grid grid-cols-2 gap-space-sm my-space-xs">
+<!-- Cell 1: Last Worked -->
+<div class="p-space-md rounded-DEFAULT bg-surface-container-low flex flex-col justify-between hover:bg-surface-container transition-colors">
+<div class="flex items-center gap-1.5 text-on-surface-variant font-shortcut-key text-shortcut-key uppercase">
+<span class="material-symbols-outlined text-sm text-primary">schedule</span>
+<span>Last Worked</span>
+</div>
+<span class="font-title-md text-title-md text-on-surface font-semibold mt-1">12 minutes ago</span>
+</div>
+<!-- Cell 2: Claude Session -->
+<div class="p-space-md rounded-DEFAULT bg-surface-container-low flex flex-col justify-between hover:bg-surface-container transition-colors">
+<div class="flex items-center gap-1.5 text-on-surface-variant font-shortcut-key text-shortcut-key uppercase">
+<span class="material-symbols-outlined text-sm text-secondary">psychology</span>
+<span>Claude Session</span>
+</div>
+<div class="flex items-center gap-1.5 mt-1">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+<span class="font-title-md text-title-md text-on-surface font-semibold">Available</span>
+</div>
+</div>
+<!-- Cell 3: Git Branch -->
+<div class="p-space-md rounded-DEFAULT bg-surface-container-low flex flex-col justify-between hover:bg-surface-container transition-colors">
+<div class="flex items-center gap-1.5 text-on-surface-variant font-shortcut-key text-shortcut-key uppercase">
+<span class="material-symbols-outlined text-sm text-on-surface-variant">fork_right</span>
+<span>Git Branch</span>
+</div>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-md text-label-md font-semibold text-primary font-mono">main</span>
+<span class="font-shortcut-key text-shortcut-key text-tertiary font-mono">+14</span>
+</div>
+</div>
+<!-- Cell 4: Development Server -->
+<div class="p-space-md rounded-DEFAULT bg-surface-container-low flex flex-col justify-between hover:bg-surface-container transition-colors">
+<div class="flex items-center gap-1.5 text-on-surface-variant font-shortcut-key text-shortcut-key uppercase">
+<span class="material-symbols-outlined text-sm text-error">dns</span>
+<span>Dev Server</span>
+</div>
+<div class="flex items-center gap-1.5 mt-1">
+<span class="w-1.5 h-1.5 rounded-full bg-error"></span>
+<span class="font-title-md text-title-md text-on-surface font-semibold">Stopped</span>
+</div>
+</div>
+</div>
+<!-- Progress Bar Component -->
+<div class="my-space-sm p-space-md rounded-DEFAULT bg-surface-container-low flex flex-col gap-1.5">
+<div class="flex items-center justify-between text-on-surface font-label-sm text-label-sm">
+<div class="flex items-center gap-1 text-on-surface-variant">
+<span class="material-symbols-outlined text-xs text-secondary">flag</span>
+<span>Milestone 04: Local Embeddings Pipeline</span>
+</div>
+<span class="font-shortcut-key text-shortcut-key font-bold text-secondary">72%</span>
+</div>
+<div class="w-full h-2 rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full rounded-full bg-gradient-to-r from-secondary-container via-secondary to-primary-container transition-all duration-700 w-[72%] shadow-[0_0_12px_rgba(206,189,255,0.5)]"></div>
+</div>
+</div>
+<!-- Action Buttons Row (Interactive Workbench Commands) -->
+<div class="flex items-center gap-2 mt-space-xs">
+<!-- Primary Action Button: Run Project -->
+<button class="flex-1 h-9 px-3 rounded-DEFAULT bg-gradient-to-r from-secondary-container via-secondary to-primary text-on-secondary font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 shadow-lg shadow-secondary/20 hover:brightness-110 active:scale-95 transition-all">
+<span class="material-symbols-outlined text-base">play_arrow</span>
+<span>Run Project</span>
+</button>
+<!-- Secondary Button: Resume Session -->
+<button class="h-9 px-3 rounded-DEFAULT bg-surface-container hover:bg-surface-container-high text-on-surface font-label-sm text-label-sm flex items-center justify-center gap-1.5 transition-colors active:scale-95">
+<span class="material-symbols-outlined text-sm text-primary">terminal</span>
+<span>Resume</span>
+</button>
+<!-- Tertiary Button: Open Folder -->
+<button class="h-9 w-9 rounded-DEFAULT bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors active:scale-95" title="Open Project Files">
+<span class="material-symbols-outlined text-base">folder_open</span>
+</button>
+</div>
+</div>
+</div>
+<!-- CARD FOOTER TELEMETRY STRIP -->
+<div class="relative z-10 pt-space-xs flex items-center justify-between text-on-surface-variant/60 font-shortcut-key text-shortcut-key">
+<span class="flex items-center gap-1">
+<span class="w-1 h-1 rounded-full bg-primary-container"></span>
+              ID: 0x9AF4
+            </span>
+<span class="group-hover:text-primary transition-colors flex items-center gap-1">
+<span class="material-symbols-outlined text-xs">touch_app</span>
+<span>Mouse-reactive tilt active</span>
+</span>
+<span>UTF-8 • TS 5.4</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Carousel Indicator Dots (Mirroring the reference image pagination) -->
+<div class="relative z-10 flex items-center gap-2 mt-space-lg">
+<button class="w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_8px_rgba(142,213,255,0.7)] transition-all"></button>
+<button class="w-2 h-2 rounded-full bg-surface-container-highest hover:bg-surface-bright transition-colors"></button>
+<button class="w-2 h-2 rounded-full bg-surface-container-highest hover:bg-surface-bright transition-colors"></button>
+<button class="w-2 h-2 rounded-full bg-surface-container-highest hover:bg-surface-bright transition-colors"></button>
+<button class="w-2 h-2 rounded-full bg-surface-container-highest hover:bg-surface-bright transition-colors"></button>
+</div>
+</section>
+<!-- Side-by-Side Verification & Telemetry Deep Dive Section -->
+<section class="w-full px-space-xl py-space-xl bg-surface-container-low/40">
+<div class="max-w-7xl mx-auto flex flex-col gap-space-lg">
+<!-- Section Title & Telemetry Specs -->
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-space-md">
+<div>
+<div class="flex items-center gap-2 text-primary font-shortcut-key text-shortcut-key uppercase tracking-wider mb-1">
+<span class="material-symbols-outlined text-sm">compare</span>
+<span>Comparative Architecture Specs</span>
+</div>
+<h3 class="font-headline-md text-headline-md text-on-surface font-semibold">Dual-State Layout Breakdown</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant max-w-xl mt-1">
+            Engineered according to the Project OS high-density design reference: state transitions maintain spatial bounding while replacing aesthetic preview banners with high-utility controls.
+          </p>
+</div>
+<div class="flex items-center gap-2">
+<button class="px-3 py-1.5 rounded-DEFAULT bg-surface-container text-on-surface font-label-sm text-label-sm hover:bg-surface-container-high transition-colors" id="toggle-all-preview">
+            Force All Preview State
+          </button>
+<button class="px-3 py-1.5 rounded-DEFAULT bg-primary-container/20 text-primary font-label-sm text-label-sm hover:bg-primary-container/30 transition-colors" id="toggle-all-telemetry">
+            Force All Telemetry State
+          </button>
+</div>
+</div>
+<!-- Comparative Grid -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-space-lg">
+<!-- Column 1: State A Explicit (Default Preview View) -->
+<div class="flex flex-col gap-space-sm p-space-md rounded-xl bg-surface-container-lowest shadow-md">
+<div class="flex items-center justify-between pb-space-xs">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-primary"></span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">State A: Default Preview View</span>
+</div>
+<span class="font-shortcut-key text-shortcut-key px-2 py-0.5 rounded bg-surface-container text-on-surface-variant">RESTING STATE</span>
+</div>
+<!-- Realistic Miniature Card Render -->
+<div class="relative w-full rounded-xl bg-surface-container-low p-space-md flex flex-col gap-3 overflow-hidden shadow-inner">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2.5">
+<div class="w-9 h-9 rounded-lg bg-gradient-to-br from-primary-container/30 to-secondary/30 flex items-center justify-center">
+<span class="material-symbols-outlined text-lg text-primary">view_in_ar</span>
+</div>
+<div>
+<h4 class="font-title-md text-title-md font-semibold text-on-surface">Frojee AI</h4>
+<p class="font-shortcut-key text-shortcut-key text-on-surface-variant">Local AI Agent Platform</p>
+</div>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary font-shortcut-key text-shortcut-key uppercase">Active</span>
+</div>
+<!-- Inset Web Preview Mock -->
+<div class="relative w-full h-44 rounded-lg bg-surface-container-highest overflow-hidden p-space-md flex flex-col justify-between">
+<div class="absolute inset-0 bg-cover bg-center opacity-80" data-alt="Cyberpunk mountain landscape glowing dawn with neon magenta horizon line and purple dark sky, digital aesthetic for developer dashboard" style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuAUY5gDsC4GhU_Fou5BBClMzO1brJQuwroNipHok8RkoleU6GzuvcHyfkVm5r-boYF1kyBh22wn5osSYBSR7QJto6vqJ5NLOmlcp1Do8wR4QDopDn_QMEu-j0x6E8rquUo4dqW15tbDCje9sla-igQNhh3Mw0X3YJb0WMLZCwT2GfaxotG5tpcL5X-FRy0Cvud64a8eISpUaiMPlxBhyYy1yaR3t2D7wczCRJjTWco')"></div>
+<div class="absolute inset-0 bg-gradient-to-t from-surface-container-lowest via-surface-container-lowest/50 to-transparent"></div>
+<div class="relative z-10 flex items-center justify-between text-on-surface-variant text-xs font-shortcut-key">
+<span class="text-on-surface font-bold">Frojee AI</span>
+<span>localhost:3000</span>
+</div>
+<div class="relative z-10">
+<p class="font-headline-sm text-title-md font-bold text-on-surface">Build. Chain. Automate.</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant line-clamp-1 mt-0.5">A local-first AI agent platform for real workflows.</p>
+<div class="mt-2 inline-flex items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-container font-label-sm text-label-sm">
+                  Get Started →
+                </div>
+</div>
+</div>
+<div class="flex items-center justify-between text-on-surface-variant/60 font-shortcut-key text-shortcut-key pt-1">
+<span>Quick glance mode</span>
+<span class="text-primary font-medium">Shows running site UI</span>
+</div>
+</div>
+<!-- Feature Breakdown List -->
+<ul class="space-y-1.5 text-on-surface-variant font-body-sm text-body-sm p-space-xs">
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-primary">check_circle</span>
+<span>Zero distraction viewport highlighting the visual identity &amp; live app banner</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-primary">check_circle</span>
+<span>Lightweight render with ambient neon glass edge glow</span>
+</li>
+</ul>
+</div>
+<!-- Column 2: State B Explicit (Hover Telemetry View) -->
+<div class="flex flex-col gap-space-sm p-space-md rounded-xl bg-surface-container-lowest shadow-md">
+<div class="flex items-center justify-between pb-space-xs">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">State B: Hover Telemetry View</span>
+</div>
+<span class="font-shortcut-key text-shortcut-key px-2 py-0.5 rounded bg-secondary-container/30 text-on-secondary-container">INSPECTOR ACTIVE</span>
+</div>
+<!-- Realistic Miniature Card Render -->
+<div class="relative w-full rounded-xl bg-surface-container-low p-space-md flex flex-col gap-3 overflow-hidden shadow-inner">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2.5">
+<div class="w-9 h-9 rounded-lg bg-gradient-to-br from-secondary/30 to-primary/30 flex items-center justify-center">
+<span class="material-symbols-outlined text-lg text-secondary">view_in_ar</span>
+</div>
+<div>
+<h4 class="font-title-md text-title-md font-semibold text-on-surface">Frojee AI</h4>
+<p class="font-shortcut-key text-shortcut-key text-on-surface-variant">Local AI Agent Platform</p>
+</div>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary font-shortcut-key text-shortcut-key uppercase">Active</span>
+</div>
+<!-- Telemetry Mini Grid -->
+<div class="grid grid-cols-2 gap-2 my-1">
+<div class="p-2 rounded bg-surface-container flex flex-col">
+<span class="font-shortcut-key text-shortcut-key text-on-surface-variant">LAST WORKED</span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">12m ago</span>
+</div>
+<div class="p-2 rounded bg-surface-container flex flex-col">
+<span class="font-shortcut-key text-shortcut-key text-on-surface-variant">CLAUDE SESSION</span>
+<span class="font-label-md text-label-md font-semibold text-tertiary">Available</span>
+</div>
+<div class="p-2 rounded bg-surface-container flex flex-col">
+<span class="font-shortcut-key text-shortcut-key text-on-surface-variant">GIT BRANCH</span>
+<span class="font-label-md text-label-md font-semibold text-primary">main (+14)</span>
+</div>
+<div class="p-2 rounded bg-surface-container flex flex-col">
+<span class="font-shortcut-key text-shortcut-key text-on-surface-variant">DEV SERVER</span>
+<span class="font-label-md text-label-md font-semibold text-error">Stopped</span>
+</div>
+</div>
+<!-- Progress & Actions -->
+<div class="flex flex-col gap-1">
+<div class="flex justify-between font-shortcut-key text-shortcut-key">
+<span class="text-on-surface-variant">Milestone Progress</span>
+<span class="text-secondary font-bold">72%</span>
+</div>
+<div class="w-full h-1.5 rounded-full bg-surface-container-highest">
+<div class="w-[72%] h-full rounded-full bg-secondary"></div>
+</div>
+</div>
+<div class="flex items-center gap-2 pt-1">
+<div class="flex-1 py-1.5 rounded bg-secondary-container text-on-secondary-container text-center font-label-sm text-label-sm font-semibold">
+                ▶ Run Project
+              </div>
+<div class="px-2.5 py-1.5 rounded bg-surface-container text-on-surface font-label-sm text-label-sm">
+                &gt;_ Resume
+              </div>
+</div>
+</div>
+<!-- Feature Breakdown List -->
+<ul class="space-y-1.5 text-on-surface-variant font-body-sm text-body-sm p-space-xs">
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-secondary">check_circle</span>
+<span>Direct execution triggers: Launch agent runner, resume terminal, or inspect git delta</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-xs text-secondary">check_circle</span>
+<span>Precision telemetry with zero context switching required</span>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+<!-- Reference Design Blueprint Inspection Bar -->
+<section class="w-full px-space-xl py-space-md bg-surface-container-lowest flex flex-wrap items-center justify-between gap-space-md text-on-surface-variant font-shortcut-key text-shortcut-key">
+<div class="flex items-center gap-3">
+<span class="material-symbols-outlined text-base text-primary">architecture</span>
+<span>REFERENCE SCHEMATIC: AdobeExpressPhotos_195d0df1699046429c2b8bf9e4fae2ef</span>
+<span class="text-outline-variant">•</span>
+<span>GLOW ACCENTS: RGB(56, 189, 248) &amp; RGB(206, 189, 255)</span>
+</div>
+<div class="flex items-center gap-4">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+<span>SPRING PHYSICS: DAMPING 0.85</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span>HARDWARE ACCELERATED 3D</span>
+</div>
+</div>
+</section>
+</div>
+<script>
+  (function initCardShowcase() {
+    const card = document.getElementById('card-3d-tilt');
+    const stage = document.getElementById('interactive-stage');
+    const viewSingleBtn = document.getElementById('view-single-btn');
+    const viewSplitBtn = document.getElementById('view-split-btn');
+    const togglePreviewBtn = document.getElementById('toggle-all-preview');
+    const toggleTelemetryBtn = document.getElementById('toggle-all-telemetry');
+
+    if (!card || !stage) return;
+
+    let bounds;
+    let isHovered = false;
+
+    function updateBounds() {
+      bounds = card.getBoundingClientRect();
+    }
+
+    // Dynamic 3D tilt tracking with spring damping
+    function handleMouseMove(e) {
+      if (!bounds) updateBounds();
+      const mouseX = e.clientX - bounds.left;
+      const mouseY = e.clientY - bounds.top;
+
+      const centerX = bounds.width / 2;
+      const centerY = bounds.height / 2;
+
+      // Sensitivity angles
+      const rotateX = ((mouseY - centerY) / centerY) * -12;
+      const rotateY = ((mouseX - centerX) / centerX) * 14;
+
+      card.style.transform = `perspective(1000px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) scale3d(1.02, 1.02, 1.02)`;
+    }
+
+    function handleMouseEnter() {
+      isHovered = true;
+      updateBounds();
+    }
+
+    function handleMouseLeave() {
+      isHovered = false;
+      card.style.transform = 'perspective(1000px) rotateX(0deg) rotateY(0deg) scale3d(1, 1, 1)';
+    }
+
+    window.addEventListener('resize', updateBounds);
+    stage.addEventListener('mousemove', handleMouseMove);
+    stage.addEventListener('mouseenter', handleMouseEnter);
+    stage.addEventListener('mouseleave', handleMouseLeave);
+
+    // Interactive button controls for preview toggle
+    if (togglePreviewBtn && toggleTelemetryBtn) {
+      togglePreviewBtn.addEventListener('click', () => {
+        card.classList.remove('group');
+        card.querySelector('.state-preview').style.opacity = '1';
+        card.querySelector('.state-preview').style.pointerEvents = 'auto';
+        card.querySelector('.state-telemetry').style.opacity = '0';
+        card.querySelector('.state-telemetry').style.pointerEvents = 'none';
+      });
+
+      toggleTelemetryBtn.addEventListener('click', () => {
+        card.classList.remove('group');
+        card.querySelector('.state-preview').style.opacity = '0';
+        card.querySelector('.state-preview').style.pointerEvents = 'none';
+        card.querySelector('.state-telemetry').style.opacity = '1';
+        card.querySelector('.state-telemetry').style.pointerEvents = 'auto';
+      });
+    }
+
+    // View switch buttons
+    if (viewSingleBtn && viewSplitBtn) {
+      viewSingleBtn.addEventListener('click', () => {
+        viewSingleBtn.className = 'px-2.5 py-1 rounded-DEFAULT font-label-sm text-label-sm bg-surface-container-high text-primary font-medium transition-all flex items-center gap-1';
+        viewSplitBtn.className = 'px-2.5 py-1 rounded-DEFAULT font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-all flex items-center gap-1';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+
+      viewSplitBtn.addEventListener('click', () => {
+        viewSplitBtn.className = 'px-2.5 py-1 rounded-DEFAULT font-label-sm text-label-sm bg-surface-container-high text-primary font-medium transition-all flex items-center gap-1';
+        viewSingleBtn.className = 'px-2.5 py-1 rounded-DEFAULT font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-all flex items-center gap-1';
+        const target = document.querySelector('section.bg-surface-container-low\\/40');
+        if (target) target.scrollIntoView({ behavior: 'smooth' });
+      });
+    }
+  })();
+</script></main><footer class="fixed bottom-0 left-64 right-0 h-7 bg-surface-container-lowest border-t border-outline-variant/30 z-40 px-space-md flex items-center justify-between font-shortcut-key text-shortcut-key select-none"><div class="flex items-center gap-space-lg"><div class="flex items-center gap-1.5 text-on-surface-variant hover:text-on-surface cursor-pointer"><span class="material-symbols-outlined text-xs text-primary">fork_right</span><span class="text-on-surface">main</span><span class="text-tertiary">+14</span><span class="text-error">-3</span></div><div class="w-px h-3 bg-outline-variant/30"></div><div class="flex items-center gap-space-md"><div class="flex items-center gap-1 text-on-surface-variant/80"><span class="w-1.5 h-1.5 rounded-full bg-outline"></span><span>Claude Daemon: <span class="text-on-surface">idle</span></span></div><div class="flex items-center gap-1 text-on-surface-variant/80"><span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span><span>Postgres: <span class="text-tertiary">:5432</span></span></div><div class="flex items-center gap-1 text-on-surface-variant/80"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span><span>Next.js: <span class="text-tertiary">:3000</span></span></div><div class="flex items-center gap-1 text-on-surface-variant/80"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span><span>Vite: <span class="text-tertiary">:5173</span></span></div></div></div><div class="flex items-center gap-space-lg text-on-surface-variant/70"><div class="flex items-center gap-1.5"><span>UTF-8</span><span class="text-outline-variant">•</span><span>LF</span><span class="text-outline-variant">•</span><span>TypeScript 5.4</span></div><div class="w-px h-3 bg-outline-variant/30"></div><div class="flex items-center gap-1 text-tertiary"><span class="material-symbols-outlined text-xs">check_circle</span><span>SYNCHRONIZED</span></div></div></footer></div></body></html>
