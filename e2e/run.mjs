@@ -50,7 +50,7 @@ const openProject = async name => {
   await page.getByLabel("Find a project").fill(name);
   await page.locator(".depth-results button", { hasText: name }).first().click();
   await page.waitForTimeout(1400);
-  await page.getByRole("button", { name: `Open ${name}`, exact: true }).click(); // a real pointer click: the card must be hit-testable in 3D
+  await page.getByRole("button", { name: `Open ${name}`, exact: true }).click(); // the HUD button flies the camera into the focused card
   await page.locator(".workspace-bar").waitFor();
 };
 const settingsSection = async name => { await nav("Settings"); await page.locator(".settings-nav").getByRole("button", { name, exact: true }).click(); };
@@ -277,8 +277,8 @@ await step("16. Gateway: 3D entrance, keyboard travel, back to sidebar", async (
   await nav("Projects");
   await page.keyboard.press("Control+g");
   await expectText("Where are we going?");
-  await page.locator(".portal").first().waitFor({ state: "visible" }); await page.waitForTimeout(1200); // let the portals settle
-  if (!(await page.locator(".portal").first().isVisible())) throw new Error("portals not rendered");
+  await page.locator(".gateway canvas").waitFor({ state: "visible" }); await page.waitForTimeout(1800); // WebGL rotunda: let the arrival settle
+  await page.locator(".gw-chip.active", { hasText: "Projects" }).waitFor();
   await page.screenshot({ path: path.join(shots, "16-gateway.png") });
   await page.keyboard.press("ArrowRight"); await page.keyboard.press("Enter");
   await page.locator(".gateway").waitFor({ state: "detached" });
@@ -317,8 +317,9 @@ await step("18. Integrated terminal: PTY output, survives page change, stop", as
 await step("19. Git: stage, diff, commit from the app", async () => {
   fs.writeFileSync(path.join(repo, "notes.txt"), "hello from e2e\n");
   await nav("Git Tracker");
-  await page.locator(".gate-label", { hasText: "Demo App" }).waitFor();
-  await page.waitForTimeout(800);
+  await page.locator(".scene3d canvas").waitFor(); // WebGL gates; the HUD names the focused repository
+  await page.locator(".scene-focus", { hasText: "Demo App" }).waitFor();
+  await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(shots, "19-gates.png") });
   await page.getByLabel("Find a repository").fill("Demo");
   await page.locator(".depth-results button", { hasText: "Demo App" }).first().click();
@@ -491,17 +492,17 @@ await step("25. Restart: everything persists", async () => {
   await quit();
   await launch();
   await nav("Projects");
-  // Depth view: ordered by recorded activity (Demo App has commits, sessions, terminals), keyboard travel, honest counter.
-  await page.locator('.depth-card[aria-label="Open Demo App"]').waitFor({ state: "attached" });
-  await page.locator('.depth-card[aria-label="Open other-lib"]').waitFor({ state: "attached" });
-  const order = await page.locator(".depth-card").evaluateAll(els => els.map(e => e.getAttribute("aria-label")));
-  if (order[0] !== "Open Demo App") throw new Error(`unexpected order: ${order.join(", ")}`);
-  await page.locator(".depth-hint", { hasText: "1 / 2" }).waitFor();
-  await page.locator(".depth-card").first().hover(); await page.waitForTimeout(500);
+  // Depth view (WebGL): ordered by recorded activity (Demo App has commits, sessions, terminals), keyboard travel, honest counter.
+  await page.locator(".scene3d canvas").waitFor();
+  const order = await page.locator(".depth-rail button").evaluateAll(els => els.map(e => e.getAttribute("aria-label")));
+  if (order.join("|") !== "Go to Demo App|Go to other-lib") throw new Error(`unexpected order: ${order.join(", ")}`);
+  await page.locator(".scene-focus", { hasText: "01 / 02" }).waitFor();
+  const box = await page.locator(".scene3d canvas").boundingBox();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5); await page.waitForTimeout(900); // hover reveals details on the card
   await page.screenshot({ path: path.join(shots, "25-depth-hover.png") });
   await page.locator(".depth-stage").focus(); await page.keyboard.press("ArrowUp");
-  await page.locator(".depth-hint", { hasText: "2 / 2" }).waitFor();
-  await page.waitForTimeout(900);
+  await page.locator(".scene-focus", { hasText: "02 / 02" }).waitFor();
+  await page.waitForTimeout(1200);
   await page.screenshot({ path: path.join(shots, "25-depth.png") });
   await openProject("Demo App");
   if (!(await page.getByRole("button", { name: "Capture preview" }).count())) throw new Error("workspace actions missing");

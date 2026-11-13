@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, CalendarClock, CheckSquare, ChevronLeft, ChevronRight, Flag, GitCommit, Lock, Plus, SquareTerminal } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { HistoryItem } from "../types";
 import { bucketByDay, clock12, dayKind, dayOfTs, hhmm12, isoOf, localDayRange, localMonthRange, monthCells } from "../calendarDays";
 import { todayISO } from "../lib";
 import { useMotionLevel } from "../motion";
+import { hasWebGL } from "../scene/palette";
 import type { CalItem } from "./CalendarView";
 
 const WARP_MS = 950, SWAP_MS = 850, RETURN_FADE_MS = 300, RETURN_MS = 850;
+const WarpScene = lazy(() => import("./scenes/WarpScene"));
 const KIND: Record<string, { label: string; icon: React.ReactNode }> = {
   claude: { label: "Claude session", icon: <Bot size={14} /> }, commit: { label: "Commit", icon: <GitCommit size={14} /> }, prompt: { label: "Scheduled prompt", icon: <CalendarClock size={14} /> },
   terminal: { label: "Terminal", icon: <SquareTerminal size={14} /> }, task: { label: "Task completed", icon: <CheckSquare size={14} /> }, project: { label: "Project event", icon: <Flag size={14} /> },
@@ -62,7 +64,7 @@ export function TimeTravel({ planned, onAddEvent, onError }: { planned: CalItem[
     <div className={`tt tt-phase-${phase}`} style={{ ["--warp-ms" as string]: `${WARP_MS}ms`, ["--return-ms" as string]: `${RETURN_MS}ms` }}>
       {!showDay && <MonthGrid month={month} today={today} buckets={buckets} plannedByDay={plannedByDay} origin={origin} onOpen={open}
         onPrev={() => setMonth(m => shiftMonth(m, -1))} onNext={() => setMonth(m => shiftMonth(m, 1))} onToday={() => setMonth(today.slice(0, 8) + "01")} />}
-      {phase === "warping" && day && <div className="tt-tunnel" aria-hidden="true"><span>{longDay(day)}</span></div>}
+      {phase === "warping" && day && <div className="tt-tunnel" aria-hidden="true">{hasWebGL() && <Suspense fallback={null}><WarpScene /></Suspense>}<span>{longDay(day)}</span></div>}
       {showDay && <DayView day={day} today={today} history={history} planned={planned.filter(p => p.day === day)} onBack={back} onAddEvent={onAddEvent} />}
     </div>
   );

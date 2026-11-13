@@ -11,6 +11,7 @@ import type { Prefs } from "./components/Settings";
 import { GitPage, GitPanel } from "./components/GitPage";
 import { ProjectPreviews } from "./components/PreviewsPage";
 import { Gateway, type Portal } from "./components/Gateway";
+import { hasWebGL } from "./scene/palette";
 import { CommandPalette, type PaletteActions } from "./components/CommandPalette";
 import { NotificationCenter, TimerPill, useNotifications } from "./components/ShellExtras";
 import { TerminalDock, useTerminals } from "./components/TerminalDock";
@@ -243,7 +244,7 @@ function Shell() {
       </main>
       {modal && <ProjectModal initial={modal.project} workspaces={workspaces} domains={domains} defaultWorkspaceId={activeWs || null} onClose={() => setModal(null)} onSave={save} />}
       {palette && <CommandPalette pages={NAV} projects={scoped} contextProjectId={project?.id ?? null} actions={actions} onClose={() => setPalette(false)} />}
-      {gateway && <Gateway portals={PORTALS} initial={page} flat={document.documentElement.dataset.motion !== "full"}
+      {gateway && <Gateway portals={PORTALS} initial={page} flat={document.documentElement.dataset.motion !== "full"} webgl={hasWebGL()}
         onEnter={id => { go(id); setGateway(false); setEntered(n => n + 1); }}
         onSidebar={() => { setGateway(false); if (prefs?.["ui.nav_mode"] === "gateway") void setPref("ui.nav_mode", "sidebar").then(() => setNotice("Sidebar navigation remembered. Reopen the gateway any time with Ctrl+G.")).catch(e => setError(errorMessage(e))); }} />}
       {loading && <div className="loading"><span /> Loading workspace…</div>}

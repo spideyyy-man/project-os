@@ -1,12 +1,14 @@
 /* Project OS v2 design system. Every colour used anywhere comes from these tokens; themes only redefine tokens. */
 :root{
-  /* Graphite + copper. Neutral warm surfaces carry the UI; copper is the single accent; colour otherwise means state. */
-  --bg:#0e0f11;--surface-0:#121316;--surface-1:#16181b;--surface-2:#1b1d21;--surface-3:#23262b;--border:#272a30;--border-strong:#353940;
-  --text-1:#eceae6;--text-2:#bdb9b2;--text-3:#8f8b85;--text-4:#67645f;--on-accent:#1b0f07;
-  --accent:#d9824a;--accent-strong:#e8935c;--accent-text:#f0b48c;--accent-bg:#2c2019;--accent-2:#7f97b8;--accent-3:#c4ad84;
-  --ok:#62c08f;--ok-bg:#14271d;--warn:#d8b44c;--warn-bg:#2b2515;--bad:#ec7a72;--bad-strong:#d9473f;--bad-bg:#311a19;
-  --info:#82a6d8;--info-bg:#18212d;--risk:#e39563;--risk-bg:#33221a;--job:#98aec2;--job-bg:#1b232b;
-  --shadow-soft:rgba(0,0,0,.34);--shadow-strong:rgba(0,0,0,.6);
+  /* Midnight Ember. Cool blue-black surfaces carry the UI; ember is the single UI accent; colour otherwise means state.
+     The cool rim colour lights 3D scenes only (warm key + cool rim), it is never a UI accent. */
+  --bg:#07090d;--surface-0:#0a0d12;--surface-1:#0f1319;--surface-2:#141921;--surface-3:#1b212b;--border:#1d2430;--border-strong:#2a3342;
+  --text-1:#eef1f6;--text-2:#b9c1cd;--text-3:#8790a0;--text-4:#5a6373;--on-accent:#1a0b02;
+  --accent:#ff8a3d;--accent-strong:#ffa05e;--accent-text:#ffbf8f;--accent-bg:#2a1809;--accent-2:#7d9cff;--accent-3:#e6c27a;
+  --ok:#4fd18b;--ok-bg:#0f2a1d;--warn:#f2c14e;--warn-bg:#2b2410;--bad:#ff6b6b;--bad-strong:#f04848;--bad-bg:#331417;
+  --info:#7d9cff;--info-bg:#141c33;--risk:#ff9b5c;--risk-bg:#33200f;--job:#9fb3d9;--job-bg:#161e2e;
+  --shadow-soft:rgba(0,0,0,.4);--shadow-strong:rgba(0,0,0,.66);
+  --scene-bg:#04060a;--scene-fog:#060912;--scene-key:#ff8a3d;--scene-rim:#5c7cff;--scene-floor:#090c13;--scene-glow:.9;
   --glass:color-mix(in srgb,var(--surface-1) 82%,transparent);--glass-border:color-mix(in srgb,var(--text-1) 7%,transparent);
   --grad-accent:linear-gradient(135deg,var(--accent-strong),var(--accent));
   --mono:"Cascadia Code","Cascadia Mono",ui-monospace,Consolas,monospace;
@@ -24,12 +26,13 @@
   color-scheme:dark;
 }
 :root[data-theme=light]{
-  --bg:#f3f1ec;--surface-0:#ffffff;--surface-1:#ffffff;--surface-2:#f8f6f2;--surface-3:#eeebe5;--border:#e3dfd7;--border-strong:#cdc8be;
-  --text-1:#1a1917;--text-2:#46433e;--text-3:#6a665f;--text-4:#958f86;--on-accent:#fff;
-  --accent:#b65f2c;--accent-strong:#a2521f;--accent-text:#8f461a;--accent-bg:#f6e6da;--accent-2:#4d6a91;--accent-3:#8c7442;
-  --ok:#1f7a4f;--ok-bg:#dff1e6;--warn:#866700;--warn-bg:#f6edd0;--bad:#b3261e;--bad-strong:#c9372c;--bad-bg:#fbe4e1;
-  --info:#2c5e9c;--info-bg:#e3ebf6;--risk:#a4501d;--risk-bg:#f9e6d8;--job:#4f6478;--job-bg:#e6ebf0;
-  --shadow-soft:rgba(40,32,20,.08);--shadow-strong:rgba(40,32,20,.18);
+  --bg:#f3f5f9;--surface-0:#ffffff;--surface-1:#ffffff;--surface-2:#f7f8fb;--surface-3:#eceff5;--border:#dfe3ec;--border-strong:#c6ccd8;
+  --text-1:#10141b;--text-2:#3b4352;--text-3:#5f6878;--text-4:#8e96a5;--on-accent:#fff;
+  --accent:#e0630f;--accent-strong:#c9560a;--accent-text:#a4470a;--accent-bg:#fdeadb;--accent-2:#3d5fd6;--accent-3:#8c6a1f;
+  --ok:#1a7f4e;--ok-bg:#dcf3e6;--warn:#8a6500;--warn-bg:#f8eecd;--bad:#c22a2a;--bad-strong:#d63333;--bad-bg:#fde3e3;
+  --info:#3d5fd6;--info-bg:#e4eaff;--risk:#b4520f;--risk-bg:#fbe7d6;--job:#4a5f80;--job-bg:#e6ecf5;
+  --shadow-soft:rgba(16,24,40,.08);--shadow-strong:rgba(16,24,40,.18);
+  --scene-bg:#e8ecf3;--scene-fog:#e8ecf3;--scene-key:#ff7a1f;--scene-rim:#5c7cff;--scene-floor:#dde2eb;--scene-glow:.35;
   --glass:color-mix(in srgb,var(--surface-1) 88%,transparent);--glass-border:color-mix(in srgb,var(--text-1) 9%,transparent);
   color-scheme:light;
 }
@@ -516,11 +519,11 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .mini-date input{font:var(--fs-sm) var(--mono);background:var(--surface-2);color:var(--text-1);border:1px solid var(--border-strong);border-radius:var(--r-sm);padding:5px 8px}
 .desk-clock-wrap{display:grid;justify-items:center;padding:6px 0 4px;perspective:800px}
 .desk-clock{--rx:0deg;--ry:0deg;display:grid;justify-items:center;gap:6px;padding:18px 34px 14px;border-radius:14px;
-  background:linear-gradient(180deg,#26282c,#17181b);border:1px solid #3a3d43;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 18px 30px rgba(0,0,0,.45);
+  background:linear-gradient(180deg,#1f242d,#11151b);border:1px solid #333c4a;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 18px 30px rgba(0,0,0,.45);
   transform:rotateX(calc(6deg + var(--rx))) rotateY(var(--ry));transition:transform var(--dur) var(--ease-out)}
-.desk-clock-face{display:flex;align-items:baseline;gap:10px;padding:8px 16px;border-radius:8px;background:#0c0d0f;box-shadow:inset 0 2px 8px rgba(0,0,0,.6)}
-.desk-clock-face b{font-size:46px;font-weight:600;letter-spacing:2px;color:#f0b48c;text-shadow:0 0 14px rgba(217,130,74,.35)}
-.desk-clock-face i{font:700 15px var(--display);font-style:normal;color:#d9824a}
+.desk-clock-face{display:flex;align-items:baseline;gap:10px;padding:8px 16px;border-radius:8px;background:#05070a;box-shadow:inset 0 2px 8px rgba(0,0,0,.6)}
+.desk-clock-face b{font-size:46px;font-weight:600;letter-spacing:2px;color:#ffc597;text-shadow:0 0 18px rgba(255,138,61,.55),0 0 2px rgba(255,190,140,.8)}
+.desk-clock-face i{font:700 15px var(--display);font-style:normal;color:#ff8a3d}
 .desk-clock small{font-size:var(--fs-xs);color:#9a958d;letter-spacing:.4px}
 .desk-shelf{width:min(420px,80%);height:12px;margin-top:-2px;border-radius:3px;background:linear-gradient(180deg,var(--surface-3),var(--surface-1));box-shadow:0 10px 18px var(--shadow-strong)}
 .paper{display:grid;gap:10px;padding:18px 20px;border-radius:var(--r-md);border:1px solid var(--border);
@@ -615,7 +618,7 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .tt-phase-warping .tt-month{animation:tt-warp var(--warp-ms) var(--ease-out) forwards;pointer-events:none}
 .tt-phase-returning .tt-month{animation:tt-return var(--return-ms) var(--ease-out);pointer-events:none}
 .tt-tunnel{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:5;
-  background:repeating-radial-gradient(circle at 50% 50%,transparent 0 34px,color-mix(in srgb,var(--accent) 16%,transparent) 34px 35px),radial-gradient(circle,color-mix(in srgb,var(--bg) 20%,transparent),var(--bg) 75%);
+  background:radial-gradient(circle,color-mix(in srgb,var(--scene-bg) 35%,transparent),var(--scene-bg) 78%);
   animation:tt-tunnel var(--warp-ms) var(--ease-out) forwards}
 .tt-tunnel span{font:700 var(--fs-2xl) var(--display);color:var(--text-1);letter-spacing:-.5px;text-shadow:0 0 30px color-mix(in srgb,var(--accent) 60%,transparent)}
 .tt-day{animation:tt-day-in 420ms var(--ease-out)}
@@ -706,3 +709,61 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .diag-row strong{font-weight:600}
 .diag-row>span:nth-child(3){color:var(--text-2);overflow-wrap:anywhere}
 .diag-row .dot{align-self:center}
+
+/* ---------- v4 immersive scenes (WebGL, full-bleed) ---------- */
+/* A scene page fills the whole content area edge to edge; the page wrapper gives up its padding and animation. */
+.main-scroll:has(>div>.scene-page){overflow:hidden}
+.main-scroll>div:has(>.scene-page){padding:0!important;max-width:none!important;animation:none!important;height:100%}
+.scene-page{position:absolute;inset:0;overflow:hidden;outline:none;background:var(--scene-bg);isolation:isolate}
+.scene-page.depth-stage{margin:0;perspective:none;min-height:0}
+.scene-page:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
+.scene-fill,.scene3d{position:absolute;inset:0}
+.scene3d canvas{display:block;width:100%!important;height:100%!important}
+.scene-loading{background:radial-gradient(60% 50% at 50% 55%,color-mix(in srgb,var(--scene-key) 10%,transparent),transparent 70%),var(--scene-bg);animation:fade var(--dur-slow) var(--ease)}
+.scene-hud-top{position:absolute;left:0;right:0;top:0;z-index:20;padding:22px 34px 46px;pointer-events:none;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--scene-bg) 92%,transparent),color-mix(in srgb,var(--scene-bg) 55%,transparent) 60%,transparent)}
+.scene-hud-top>*{pointer-events:auto}
+.scene-hud-top .depth-head{margin:0}
+.scene-hud-top h1{text-shadow:0 2px 24px rgba(0,0,0,.5)}
+.scene-hud-bottom{position:absolute;left:0;right:0;bottom:0;z-index:20;display:flex;align-items:center;gap:18px;padding:40px 34px 22px;pointer-events:none;
+  background:linear-gradient(0deg,color-mix(in srgb,var(--scene-bg) 88%,transparent),transparent)}
+.scene-hud-bottom>*{pointer-events:auto}
+.scene-hud-bottom .depth-hint{position:static;flex:1;text-align:center;pointer-events:none}
+.scene-focus{display:grid;grid-template-columns:auto 1fr;column-gap:12px;align-items:baseline;min-width:0}
+.scene-focus .mono{grid-row:span 2;font-size:var(--fs-lg);color:var(--accent-text);letter-spacing:1px}
+.scene-focus strong{font:700 var(--fs-xl) var(--display);color:var(--text-1);letter-spacing:-.4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scene-focus small{color:var(--text-3);font-size:var(--fs-sm)}
+.scene-hud-bottom .primary-btn{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 60%,transparent),0 10px 34px color-mix(in srgb,var(--accent) 38%,transparent)}
+.scene-page .depth-rail{z-index:21}
+.scene-page .depth-rail button{background:color-mix(in srgb,var(--text-1) 18%,transparent);border-color:transparent}
+.scene-page .depth-rail button.active{background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.scene-page .search-box{background:color-mix(in srgb,var(--surface-1) 70%,transparent);backdrop-filter:blur(12px)}
+.scene-page .secondary-btn{background:color-mix(in srgb,var(--surface-2) 62%,transparent);backdrop-filter:blur(12px)}
+@media (max-width:900px){.scene-hud-top{padding:16px 18px 30px}.scene-hud-bottom{padding:28px 18px 16px}.scene-hud-bottom .depth-hint{display:none}}
+/* Fly-in hand-over: the scene dissolves into the background as the camera reaches the card. */
+@keyframes scene-out{0%,40%{opacity:0}100%{opacity:1}}
+.scene-flash{position:absolute;inset:0;z-index:30;pointer-events:none;background:radial-gradient(circle at 50% 50%,color-mix(in srgb,var(--scene-key) 14%,var(--scene-bg)),var(--scene-bg) 70%);animation:scene-out .8s cubic-bezier(.65,0,.35,1) forwards}
+/* Analytics scene HUD: the four destinations as a compact row of real buttons over the 3D space. */
+.scene-page.an-stage{height:auto;border:0;border-radius:0;perspective:none}
+.scene-grab{cursor:grab}.scene-grab:active{cursor:grabbing}
+.an-hud-head{grid-template-columns:auto 1fr auto}.an-hud-head .hint{justify-self:center;color:var(--text-3)}
+.an-hud{justify-content:center;gap:10px;flex-wrap:wrap}
+.an-hud .an-node{position:static;transform:none!important;margin:0;width:auto;display:flex;align-items:center;gap:10px;justify-items:start;text-align:left;padding:8px 14px 8px 8px;
+  background:color-mix(in srgb,var(--surface-1) 66%,transparent);backdrop-filter:blur(12px);border:1px solid var(--glass-border);border-radius:var(--r-lg);color:var(--text-1);box-shadow:none}
+.an-hud .an-node>span:last-child{display:grid;gap:1px}
+.an-hud .an-icon{width:34px;height:34px;border-radius:10px}
+.an-hud .an-node.focus{border-color:color-mix(in srgb,var(--accent) 65%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent),0 8px 30px color-mix(in srgb,var(--accent) 22%,transparent)}
+@media (max-width:1100px){.an-hud .an-node small{display:none}.an-hud-head .hint{display:none}}
+/* WebGL gateway: the rotunda fills the screen; heading, destination chips and actions float over it. */
+.gateway-3d{background:var(--scene-bg)}
+.gateway-3d .gateway-head{position:absolute;left:0;right:0;top:0;z-index:5;padding-top:44px;pointer-events:none;background:linear-gradient(180deg,color-mix(in srgb,var(--scene-bg) 80%,transparent),transparent)}
+.gateway-3d .gateway-head h1{text-shadow:0 4px 30px rgba(0,0,0,.6)}
+.gw-chips{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);z-index:5;display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:min(980px,92vw)}
+.gw-chip{display:flex;align-items:center;gap:7px;padding:8px 13px;border-radius:999px;border:1px solid var(--glass-border);background:color-mix(in srgb,var(--surface-1) 60%,transparent);backdrop-filter:blur(12px);color:var(--text-2);font-size:var(--fs-sm);transition:all var(--dur-fast)}
+.gw-chip svg{width:15px;height:15px}
+.gw-chip:hover{color:var(--text-1);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.gw-chip.active{color:var(--accent-text);border-color:color-mix(in srgb,var(--accent) 70%,transparent);box-shadow:0 0 24px color-mix(in srgb,var(--accent) 30%,transparent);background:color-mix(in srgb,var(--accent-bg) 70%,transparent)}
+.gateway-3d .gateway-foot{position:absolute;left:0;right:0;bottom:32px;z-index:5}
+.gateway-3d .gateway-head{padding-top:30px}
+.gw-hint{position:absolute;left:0;right:0;bottom:198px;z-index:5;text-align:center;margin:0;font-size:var(--fs-sm);color:var(--text-3);pointer-events:none}
+.tt-tunnel .scene-fill{z-index:0}.tt-tunnel span{position:relative;z-index:1}
