@@ -120,7 +120,12 @@ function Shell() {
     }).catch(e => { setPrefs({}); setError(errorMessage(e)); });
     void initTerminals().catch(e => setError(errorMessage(e)));
     const un = listen<string>("navigate", ({ payload }) => { const d = resolveDestination(payload); if (d) { setPage(d.page); setSettingsSection(d.section); setSelected(null); setGateway(false); } });
-    return () => { void un.then(f => f()); };
+    // The session watcher found new transcripts and may have registered projects for them.
+    const unSessions = listen<{ updated: number; created: string[] }>("sessions-changed", ({ payload }) => {
+      void refresh();
+      if (payload.created.length) setNotice(`New project${payload.created.length > 1 ? "s" : ""} from Claude Code: ${payload.created.join(", ")}`);
+    });
+    return () => { void un.then(f => f()); void unSessions.then(f => f()); };
   }, [refresh]);
   useAppearance(prefs ?? {});
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(""), 4000); return () => clearTimeout(t); }, [notice]);

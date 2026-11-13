@@ -8,6 +8,9 @@ pub const DEFAULT_EXCLUDES: &str =
     "node_modules,target,dist,build,out,.next,.venv,venv,__pycache__,vendor,coverage,.cache,.git";
 const MAX_DEPTH: usize = 5;
 const MAX_RESULTS: usize = 250;
+/// A deep scan follows folder trees much further down (whole drives, nested workspaces).
+const DEEP_DEPTH: usize = 12;
+const DEEP_RESULTS: usize = 2000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,8 +69,9 @@ pub fn read_git_remote(root: &Path) -> Option<String> {
     None
 }
 
-fn walk(dir: &Path, depth: usize, excludes: &HashSet<String>, out: &mut Vec<Candidate>) {
-    if depth > MAX_DEPTH || out.len() >= MAX_RESULTS { return; }
+fn walk(dir: &Path, depth: usize, deep: bool, excludes: &HashSet<String>, out: &mut Vec<Candidate>) {
+    let (max_depth, max_results) = if deep { (DEEP_DEPTH, DEEP_RESULTS) } else { (MAX_DEPTH, MAX_RESULTS) };
+    if depth > max_depth || out.len() >= max_results { return; }
     if let Some((markers, language)) = marker_info(dir) {
         let last_modified = fs::metadata(dir).ok().and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
@@ -86,14 +90,17 @@ fn walk(dir: &Path, depth: usize, excludes: &HashSet<String>, out: &mut Vec<Cand
         if !ft.is_dir() { continue; }
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') || excludes.contains(&name.to_lowercase()) { continue; }
-        walk(&entry.path(), depth + 1, excludes, out);
+        walk(&entry.path(), depth + 1, deep, excludes, out);
     }
 }
 
 /// Pure filesystem walk; does not touch the database.
-pub fn discover(root: &Path, excludes: &HashSet<String>) -> Vec<Candidate> {
+#[cfg(test)]
+fn discover(root: &Path, excludes: &HashSet<String>) -> Vec<Candidate> { discover_with(root, excludes, false) }
+
+pub fn discover_with(root: &Path, excludes: &HashSet<String>, deep: bool) -> Vec<Candidate> {
     let mut out = Vec::new();
-    walk(root, 0, excludes, &mut out);
+    walk(root, 0, deep, excludes, &mut out);
     out.sort_by_key(|c| c.name.to_lowercase());
     out
 }
@@ -128,13 +135,35 @@ pub fn remove_root(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub fn scan_root(conn: &Connection, root_id: i64) -> Result<Vec<Candidate>, String> {
+pub fn scan_root(conn: &Connection, root_id: i64) -> Result<Vec<Candidate>, String> { scan_root_with(conn, root_id, false) }
+
+/// Scans every approved root (deep or normal); a folder reached from two nested roots is listed once.
+pub fn scan_all(conn: &Connection, deep: bool) -> Result<Vec<Candidate>, String> {
+    let roots = list_roots(conn).map_err(|e| e.to_string())?;
+    if roots.is_empty() { return Err("Approve at least one folder to scan first".into()); }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for r in roots {
+        if !Path::new(&r.path).is_dir() { continue; } // a removed drive or folder is skipped, not fatal
+        for c in scan_root_with(conn, r.id, deep)? { if seen.insert(normalize_path(&c.path)) { out.push(c); } }
+    }
+    out.sort_by_key(|c| c.name.to_lowercase());
+    Ok(out)
+}
+
+/// The project folder for `start`: the nearest folder at or above it with project markers (.git, package.json, …).
+/// Read-only; walks parents only, so nothing below `start` is touched.
+pub fn project_root_for(start: &Path) -> Option<(std::path::PathBuf, String)> {
+    start.ancestors().find_map(|d| marker_info(d).map(|(_, lang)| (d.to_path_buf(), lang)))
+}
+
+fn scan_root_with(conn: &Connection, root_id: i64, deep: bool) -> Result<Vec<Candidate>, String> {
     let root: String = conn.query_row("SELECT path FROM scan_roots WHERE id=?1", [root_id], |r| r.get(0))
         .optional().map_err(|e| e.to_string())?.ok_or("Scan root is not approved")?;
     let root_path = Path::new(&root);
     if !root_path.is_dir() { return Err("Approved scan root no longer exists".into()); }
     let ex = excludes(conn).map_err(|e| e.to_string())?;
-    let mut found = discover(root_path, &ex);
+    let mut found = discover_with(root_path, &ex, deep);
 
     let q = |sql: &str| -> rusqlite::Result<HashSet<String>> {
         conn.prepare(sql)?.query_map([], |r| r.get::<_, String>(0))?.collect()
@@ -180,6 +209,27 @@ mod tests {
         let p = std::env::temp_dir().join(format!("projos-{name}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn deep_scan_reaches_further_and_scan_all_lists_each_folder_once() {
+        let root = tmp("deep");
+        let deep = root.join("a").join("b").join("c").join("d").join("e").join("f").join("g").join("app"); // 8 levels down
+        fs::create_dir_all(&deep).unwrap(); fs::write(deep.join("package.json"), "{}").unwrap();
+        let shallow = root.join("near"); fs::create_dir_all(&shallow).unwrap(); fs::write(shallow.join("Cargo.toml"), "").unwrap();
+        let ex = HashSet::new();
+        assert_eq!(discover_with(&root, &ex, false).iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["near"]);
+        assert_eq!(discover_with(&root, &ex, true).len(), 2);
+        let c = memory();
+        assert!(scan_all(&c, true).is_err(), "nothing approved yet");
+        add_root(&c, &root.to_string_lossy()).unwrap();
+        add_root(&c, &root.join("a").to_string_lossy()).unwrap(); // nested approved root reaches `app` again
+        let all = scan_all(&c, true).unwrap();
+        assert_eq!(all.len(), 2, "a folder reached from two roots is listed once");
+        // the project folder for a path is the nearest marked folder above it
+        let sub = deep.join("src").join("x"); fs::create_dir_all(&sub).unwrap();
+        assert_eq!(project_root_for(&sub).map(|(p, l)| (p, l)), Some((deep.clone(), "JavaScript / TypeScript".to_string())));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

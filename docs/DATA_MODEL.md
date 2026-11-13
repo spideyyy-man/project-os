@@ -26,7 +26,7 @@ Migrations live in `src-tauri/src/db.rs` (`PRAGMA user_version`, one transaction
 - Progress: automatic = task% × task weight + milestone% × (1 − task weight); a side with no measurable work is dropped; neither → unknown. The manual override changes only the displayed value; both are stored daily in `progress_history`.
 - A run configuration runs only while `approved_hash` equals its current fingerprint; any change to what runs revokes approval. `approved_hash` is `<fingerprint>\n<package.json scripts at approval>`; if the scripts in the working folder differ at start (e.g. after a pull), approval is cleared and the user must approve again. Approvals stored before this format have no scripts part, so for npm projects they are revoked on the first run.
 - Completing a recurring personal task creates the next occurrence; recurring events are expanded at read time (no copies stored).
-- Settings keys are whitelisted; `automation.permission` and `health.weights` are validated, and automation setting changes are audited.
+- Settings keys are whitelisted (v4 adds `claude.auto_projects` = on/off; `claude.auto_projects_since` is written by the backend only); `automation.permission` and `health.weights` are validated, and automation setting changes are audited.
 
 ## Not modelled (deliberately)
 `ProjectGroup`/`ProjectRelationship` (tags cover this), `ArchitectureRecord` (a knowledge kind), `RecurrenceRule` (job schedule columns), `PermissionPolicy` table (a single setting), `AgentAssignment` table (`tasks.assignee` + `scheduled_jobs.task_id`).

@@ -33,9 +33,10 @@ SQLite (WAL, busy timeout) at %APPDATA%\dev.spideyy.projectos\project-os.sqlite
 ## Integrations: what they do and don't do
 | Integration | Mechanism | Never |
 |---|---|---|
-| Discovery | walks approved roots (depth ≤5, ≤250 results, configurable exclusions) | follows symlinks, scans outside approved roots, writes to repos |
+| Discovery | walks approved roots (depth ≤5, ≤250 results; deep scan ≤12 levels, ≤2000), one root or all at once (a folder reached from nested roots is listed once), configurable exclusions; "Add all new" registers candidates one by one and reports each failure | follows symlinks, scans outside approved roots, writes to repos |
 | Git | `git -C <registered folder> log/status/for-each-ref` | fetch, checkout, commit, or run on a caller-supplied path |
-| Claude sessions | streams `<config>/projects/*/*.jsonl`, keeps id, cwd, timestamps, prompt count, first prompt (≤200 chars) | sends data anywhere, stores transcript bodies |
+| Claude sessions | streams `<config>/projects/*/*.jsonl`, keeps id, cwd, timestamps, prompt count, first prompt (≤200 chars); a background watcher (own DB connection) repeats this every 20 s, skipping unchanged files by mtime, and emits `sessions-changed` | sends data anywhere, stores transcript bodies |
+| Automatic projects | a session that started after the feature was switched on, in a folder no project covers, registers the nearest marked folder above its cwd (`.git`, `package.json`, …; else the cwd) and links the session; ≤5 per pass; setting `claude.auto_projects` (on by default; switching on resets `claude.auto_projects_since`) | registers drive roots, the home folder, the Claude config folder, Windows/Program Files/ProgramData/TEMP/LocalAppData folders, folders that contain tracked projects, ignored candidates, or sessions from history; touches the folder itself |
 | Launch/resume | `cmd /C start "Claude Code" /D "<folder>" cmd /K claude [--resume <uuid>]`; unsafe paths refused | types a prompt into the session (prompts are copied to the clipboard) |
 | Jobs | `claude -p <prompt> --permission-mode plan|acceptEdits` with prompt as one argv entry, in the project folder | `bypassPermissions`, shell interpolation |
 | Scheduling | Windows Task Scheduler XML → `project-os.exe --run-job <id>` (headless, same DB) with `StartWhenAvailable` | browser/JS timers |

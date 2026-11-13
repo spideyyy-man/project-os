@@ -314,10 +314,13 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
         "ui.nav_mode", "ui.close_to_tray", "ui.motion", "ui.layout", "notify.muted", "notify.toasts", "notify.quiet", "progress.task_weight",
         "terminal.default_shell", "terminal.custom_shell", "terminal.font_size", "terminal.external", "ide.preferred", "tracking.idle_minutes", "git.confirm_push",
         // v3
-        "preview.auto_minutes", "preview.apps", "ui.sidebar", "env.video_player"];
+        "preview.auto_minutes", "preview.apps", "ui.sidebar", "env.video_player",
+        // v4
+        "claude.auto_projects"];
     if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
     if value.len() > 2000 { return Err("Setting value too long".into()); }
     if key == "automation.permission" { one_of("automation policy", value, crate::automation::POLICIES)?; }
+    if key == "claude.auto_projects" { one_of("automatic projects", value, &["on", "off"])?; }
     if key == "ui.motion" && !value.is_empty() { one_of("motion level", value, &["full", "subtle", "reduced"])?; }
     if key == "health.weights" && !value.trim().is_empty() && serde_json::from_str::<std::collections::HashMap<String, f64>>(value).is_err() { return Err(r#"Health weights must be JSON like {"delivery":0.4,"engineering":0.3,"execution":0.3}"#.into()); }
     let num = |lo: f64, hi: f64, label: &str| -> R<()> {
@@ -336,6 +339,10 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
     }
     conn.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).map_err(e)?;
     if key.starts_with("automation.") { crate::automation::audit(conn, "user", "setting.change", key, value)?; }
+    // Switching automatic projects on starts from now: sessions from while it was off stay untouched.
+    if key == "claude.auto_projects" && value == "on" {
+        conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('claude.auto_projects_since',?1)", [now().to_string()]).map_err(e)?;
+    }
     Ok(())
 }
 
