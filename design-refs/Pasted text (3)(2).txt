@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1.0" name="viewport"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+    }
+  </style>
+</head>
+<body>
+<!-- STITCH_THREEJS_START:ANIMATION_22 class="fixed inset-0 w-full h-full bg-transparent" -->
+<div class="fixed inset-0 w-full h-full bg-transparent" style="display:block;">
+<script src="https://ajax.googleapis.com/ajax/libs/threejs/r125/three.min.js"></script>
+<div id="threejs-container-ANIMATION_22" style="width:100%;height:100%"></div>
+<script>
+(function() {
+  const container = document.getElementById('threejs-container-ANIMATION_22');
+  const devicePixelRatio = window.devicePixelRatio || 1;
+  (function() {
+  const container = document.getElementById('threejs-container-ANIMATION_19') || document.body;
+  const width = container.clientWidth || window.innerWidth;
+  const height = container.clientHeight || window.innerHeight;
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x0b0e14, 0.028);
+
+  const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
+  // Position camera slightly elevated, looking slightly inward towards the ring
+  camera.position.set(0, 1.2, 13.5);
+
+  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+  renderer.setSize(width, height);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  container.appendChild(renderer.domElement);
+
+  // Lighting
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+  scene.add(ambientLight);
+
+  const dirLight = new THREE.DirectionalLight(0x38bdf8, 2.5);
+  dirLight.position.set(0, 15, 10);
+  scene.add(dirLight);
+
+  const cyanPoint = new THREE.PointLight(0x38bdf8, 4.0, 45);
+  cyanPoint.position.set(-6, 2, 8);
+  scene.add(cyanPoint);
+
+  const emeraldPoint = new THREE.PointLight(0x10b981, 3.5, 45);
+  emeraldPoint.position.set(6, -1, 8);
+  scene.add(emeraldPoint);
+
+  // Floor grid for depth and spatial context
+  const grid = new THREE.GridHelper(50, 40, 0x1e293b, 0x0b1320);
+  grid.position.y = -3.2;
+  scene.add(grid);
+
+  // Circular Gateway Track Ring on the floor
+  const ringRadius = 9.5;
+  const trackGeo = new THREE.RingGeometry(ringRadius - 0.08, ringRadius + 0.08, 96);
+  const trackMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.35 });
+  const trackMesh = new THREE.Mesh(trackGeo, trackMat);
+  trackMesh.rotation.x = -Math.PI / 2;
+  trackMesh.position.y = -3.15;
+  scene.add(trackMesh);
+
+  // Repositories Data mapped onto the circular carousel
+  const repoGates = [
+    { id: 'aurora-engine', name: 'aurora-engine', branch: 'main', color: 0x38bdf8, commits: 142, status: 'Active Dev', stack: 'Next.js 15 • Go Daemon' },
+    { id: 'hyper-cache-kv', name: 'hyper-cache-kv', branch: 'main', color: 0x10b981, commits: 98, status: 'Tests Passing', stack: 'Rust Tokio • RESP3' },
+    { id: 'stitch-extension', name: 'stitch-extension', branch: 'main', color: 0xa855f7, commits: 76, status: 'In Review', stack: 'React 19 • WebExt' },
+    { id: 'lib-vector-search', name: 'lib-vector-search', branch: 'main', color: 0x06b6d4, commits: 64, status: 'Shipped v1.4', stack: 'pgvector • SIMD' },
+    { id: 'auth-broker-prod', name: 'auth-broker-prod', branch: 'main', color: 0xf59e0b, commits: 88, status: 'Standby', stack: 'OAuth2 • ZeroTrust' },
+    { id: 'daemon-mesh-v2', name: 'daemon-mesh-v2', branch: 'main', color: 0xec4899, commits: 53, status: 'Active Dev', stack: 'eBPF • Kernel IPC' },
+    { id: 'ast-compiler-core', name: 'ast-compiler-core', branch: 'main', color: 0x34d399, commits: 119, status: 'Stable v2.8', stack: 'LLVM JIT • SIMD' }
+  ];
+
+  const totalGates = repoGates.length;
+  const gateMeshes = [];
+
+  function createGateLabelTexture(repo) {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 140;
+    const ctx = c.getContext('2d');
+
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 512, 140);
+
+    ctx.lineWidth = 4;
+    const hexColor = '#' + repo.color.toString(16).padStart(6, '0');
+    ctx.strokeStyle = hexColor;
+    ctx.strokeRect(4, 4, 504, 132);
+
+    ctx.fillStyle = hexColor;
+    ctx.beginPath();
+    ctx.arc(28, 38, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = 'bold 24px monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('REPO GATE', 48, 44);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = hexColor;
+    ctx.fillText(`${repo.commits} COMMITS`, 480, 44);
+    ctx.textAlign = 'left';
+
+    ctx.font = 'bold 36px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(repo.name, 28, 98);
+
+    ctx.font = '20px monospace';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(`⎇ ${repo.branch} • ${repo.stack}`, 28, 126);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.minFilter = THREE.LinearFilter;
+    return tex;
+  }
+
+  // Create Gateway Arch Meshes
+  repoGates.forEach((repo, idx) => {
+    const group = new THREE.Group();
+
+    // Outer Gate Arch Pillars
+    const pillarGeo = new THREE.BoxGeometry(0.35, 4.2, 0.4);
+    const archMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.3,
+      metalness: 0.7
+    });
+
+    const leftPillar = new THREE.Mesh(pillarGeo, archMat);
+    leftPillar.position.set(-1.8, 0, 0);
+    group.add(leftPillar);
+
+    const rightPillar = new THREE.Mesh(pillarGeo, archMat);
+    rightPillar.position.set(1.8, 0, 0);
+    group.add(rightPillar);
+
+    const topLintelGeo = new THREE.BoxGeometry(4.0, 0.45, 0.4);
+    const topLintel = new THREE.Mesh(topLintelGeo, archMat);
+    topLintel.position.set(0, 2.1, 0);
+    group.add(topLintel);
+
+    // Glowing Cyber Light Rings inside portal
+    const ringTorusGeo = new THREE.TorusGeometry(1.5, 0.05, 12, 48);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: repo.color,
+      transparent: true,
+      opacity: 0.85
+    });
+    const ringMesh = new THREE.Mesh(ringTorusGeo, ringMat);
+    ringMesh.position.set(0, 0.2, 0);
+    group.add(ringMesh);
+
+    // Concentric wireframe hex portal
+    const hexTorusGeo = new THREE.TorusGeometry(1.2, 0.03, 6, 6);
+    const hexMat = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.5 });
+    const hexMesh = new THREE.Mesh(hexTorusGeo, hexMat);
+    hexMesh.position.set(0, 0.2, 0);
+    group.add(hexMesh);
+
+    // Floating Git Commit Core / Branch Node inside Gate
+    const nodeGeo = new THREE.OctahedronGeometry(0.4, 0);
+    const nodeMat = new THREE.MeshStandardMaterial({
+      color: repo.color,
+      emissive: repo.color,
+      emissiveIntensity: 0.6,
+      roughness: 0.2
+    });
+    const nodeMesh = new THREE.Mesh(nodeGeo, nodeMat);
+    nodeMesh.position.set(0, 0.2, 0);
+    group.add(nodeMesh);
+
+    // Header Title Billboard above the gate
+    const labelGeo = new THREE.PlaneGeometry(3.6, 1.0);
+    const labelMat = new THREE.MeshBasicMaterial({
+      map: createGateLabelTexture(repo),
+      transparent: true
+    });
+    const labelMesh = new THREE.Mesh(labelGeo, labelMat);
+    labelMesh.position.set(0, 2.9, 0.05);
+    group.add(labelMesh);
+
+    // Threshold Floor Glow
+    const floorGlowGeo = new THREE.PlaneGeometry(3.6, 1.4);
+    const floorGlowMat = new THREE.MeshBasicMaterial({
+      color: repo.color,
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.DoubleSide
+    });
+    const floorGlow = new THREE.Mesh(floorGlowGeo, floorGlowMat);
+    floorGlow.rotation.x = -Math.PI / 2;
+    floorGlow.position.set(0, -2.1, 0);
+    group.add(floorGlow);
+
+    scene.add(group);
+    gateMeshes.push({ group, nodeMesh, ringMesh, hexMesh, repo, index: idx });
+  });
+
+  // Ambient Particles
+  const pCount = 400;
+  const pGeo = new THREE.BufferGeometry();
+  const pPos = new Float32Array(pCount * 3);
+  for (let i = 0; i < pCount; i++) {
+    pPos[i * 3] = (Math.random() - 0.5) * 32;
+    pPos[i * 3 + 1] = Math.random() * 10 - 2;
+    pPos[i * 3 + 2] = (Math.random() - 0.5) * 28;
+  }
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const pMat = new THREE.PointsMaterial({
+    color: 0x38bdf8,
+    size: 0.05,
+    transparent: true,
+    opacity: 0.65
+  });
+  const particles = new THREE.Points(pGeo, pMat);
+  scene.add(particles);
+
+  // Carousel & Scroll Rotation Physics
+  // Center of circular loop is at (0, 0, 0).
+  // Gates are positioned around radius ringRadius.
+  let targetRotation = 0;
+  let currentRotation = 0;
+  let scrollVelocity = 0;
+  let isDragging = false;
+  let previousMouseX = 0;
+
+  // Wheel listener: Scrolling down turns right-to-left, scrolling up turns left-to-right (or vice-versa)
+  function handleWheel(e) {
+    e.preventDefault();
+    // deltaY positive (scroll down) -> turn carousel to bring next gate into view
+    // deltaX (horizontal trackpad scroll) supported too!
+    const delta = e.deltaX !== 0 ? e.deltaX : e.deltaY;
+    targetRotation -= delta * 0.0035;
+    scrollVelocity = -delta * 0.0004;
+
+    // Update spatial coordinate HUD if available
+    if (window.updateOrbitReadout) {
+      window.updateOrbitReadout(targetRotation);
+    }
+  }
+
+  window.addEventListener('wheel', handleWheel, { passive: false });
+
+  // Mouse drag to rotate carousel
+  window.addEventListener('mousedown', (e) => {
+    // Only drag if not clicking on UI buttons
+    if (e.target.closest('button') || e.target.closest('input') || e.target.closest('select')) return;
+    isDragging = true;
+    previousMouseX = e.clientX;
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (isDragging) {
+      const deltaX = e.clientX - previousMouseX;
+      targetRotation += deltaX * 0.005;
+      scrollVelocity = deltaX * 0.001;
+      previousMouseX = e.clientX;
+      if (window.updateOrbitReadout) {
+        window.updateOrbitReadout(targetRotation);
+      }
+    }
+  });
+
+  window.addEventListener('mouseup', () => { isDragging = false; });
+
+  // Touch drag support
+  let touchStartX = 0;
+  window.addEventListener('touchstart', (e) => {
+    if (e.touches.length > 0) touchStartX = e.touches[0].clientX;
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (e.touches.length > 0) {
+      const deltaX = e.touches[0].clientX - touchStartX;
+      targetRotation += deltaX * 0.005;
+      touchStartX = e.touches[0].clientX;
+    }
+  }, { passive: true });
+
+  // Keyboard navigation for looping left/right
+  window.addEventListener('keydown', (e) => {
+    const angleStep = (Math.PI * 2) / totalGates;
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+      targetRotation -= angleStep;
+    } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      targetRotation += angleStep;
+    }
+  });
+
+  // Expose methods for UI controls
+  window.rotateCarouselLeft = function() {
+    targetRotation += (Math.PI * 2) / totalGates;
+  };
+  window.rotateCarouselRight = function() {
+    targetRotation -= (Math.PI * 2) / totalGates;
+  };
+  window.warpCameraToGate = function(gateId) {
+    const foundIdx = gateMeshes.findIndex(g => g.repo.id === gateId);
+    if (foundIdx !== -1) {
+      // Rotate the carousel so this gate aligns right in front of the camera (z = ringRadius)
+      // Angle for gate idx is: idx * (2pi / totalGates)
+      // We want: (idx * step + targetRotation) = 0 (or front)
+      const step = (Math.PI * 2) / totalGates;
+      const targetAngle = -foundIdx * step;
+      // Find closest rotational equivalent
+      const diff = (targetAngle - targetRotation) % (Math.PI * 2);
+      targetRotation += (diff > Math.PI ? diff - Math.PI * 2 : (diff < -Math.PI ? diff + Math.PI * 2 : diff));
+    }
+  };
+
+  window.resetCameraGate = function() {
+    targetRotation = 0;
+  };
+
+  function onResize() {
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+  }
+  window.addEventListener('resize', onResize);
+
+  // Animation Loop
+  const clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const time = clock.getElapsedTime();
+
+    // Inertia & smooth dampening to targetRotation
+    currentRotation += (targetRotation - currentRotation) * 0.08;
+    currentRotation += scrollVelocity;
+    scrollVelocity *= 0.92;
+
+    // Position each gate along the circular loop
+    const angleStep = (Math.PI * 2) / totalGates;
+
+    gateMeshes.forEach((item, i) => {
+      const angle = i * angleStep + currentRotation;
+      
+      // Ring coordinates centered at (0, 0, 0)
+      // Position around circle on X and Z
+      const x = Math.sin(angle) * ringRadius;
+      const z = Math.cos(angle) * ringRadius;
+      
+      item.group.position.set(x, 0.4, z);
+
+      // Tangent/Facing orientation: gate faces toward center (or camera), slightly tilted
+      item.group.rotation.y = angle;
+
+      // Distance to camera for depth-fade / subtle scale effect
+      // Gates near the front (closest to camera at z=13.5, where z is positive) are fully highlighted
+      const distToFront = z / ringRadius; // -1 to 1 (1 is closest to camera)
+      const scale = 0.85 + 0.25 * ((distToFront + 1) / 2);
+      item.group.scale.set(scale, scale, scale);
+
+      // Animate inner portal elements
+      item.nodeMesh.rotation.y = time * 1.5 + i;
+      item.nodeMesh.rotation.x = time * 0.8 + i;
+      item.nodeMesh.position.y = 0.2 + Math.sin(time * 2.2 + i) * 0.08;
+
+      item.ringMesh.rotation.z = time * 0.6 * (i % 2 === 0 ? 1 : -1);
+      item.hexMesh.rotation.z = -time * 0.9;
+    });
+
+    // Particle rotation
+    particles.rotation.y = currentRotation * 0.3 + time * 0.015;
+
+    renderer.render(scene, camera);
+  }
+
+  animate();
+})();
+
+})();
+</script>
+</div>
+<!-- STITCH_THREEJS_END:ANIMATION_22 -->
+</body>
+</html>

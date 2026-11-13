@@ -3,7 +3,7 @@ import type {
   Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanRoot,
   SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult, Knowledge, KnowledgeInput, Revision, Decision, DecisionInput, Debt, Health, Insight, Job, JobInput, Execution, Approval, AuditEntry, Block, Conflict, Reminder,
   TermInfo, RepoStatus, OpResult, Branch, LogEntry, RunConfig, RunConfigInput, Tool, Agent, Note, NoteInput, PersonalTask, CalEvent, EventInput,
-  AppNotification, Timer, Analytics, Priority, Recurrence,
+  AppNotification, Timer, Analytics, Priority, Recurrence, Capture, CaptureHints,
 } from "./types";
 
 export const desktopAvailable = isTauri();
@@ -161,6 +161,10 @@ export const api = {
   approveRunConfig: (id: string) => call<RunConfig>("approve_run_config", { id }),
   suggestRunConfigs: (projectId: string) => call<RunConfigInput[]>("suggest_run_configs", { projectId }),
   previewHealth: (url: string) => call<number>("preview_health", { url }),
+  capturePreview: (projectId: string, hints?: CaptureHints) => call<Capture>("capture_preview", { projectId, hints: hints ?? null }),
+  listPreviews: (projectId: string) => call<Capture[]>("list_previews", { projectId }),
+  latestPreviews: () => call<Capture[]>("latest_previews"),
+  previewImage: (id: string, thumb: boolean) => call<string>("preview_image", { id, thumb }),
   portInUse: (port: number) => call<boolean>("port_in_use", { port }),
   detectTools: () => call<Tool[]>("detect_tools"),
   openWith: (projectId: string, toolId: string) => call<void>("open_with", { projectId, toolId }),

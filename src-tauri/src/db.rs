@@ -276,7 +276,19 @@ CREATE INDEX idx_git_time ON git_events(committed_at);
 CREATE INDEX idx_tasks_completed ON tasks(completed_at);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
+/// v3 preview capture: one row per attempt. Failed attempts keep their reason and never replace the latest valid capture.
+const V9: &str = "
+CREATE TABLE preview_captures (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, captured_at INTEGER NOT NULL,
+  project_type TEXT NOT NULL DEFAULT '', capture_type TEXT NOT NULL, source_application TEXT NOT NULL DEFAULT '',
+  source_description TEXT NOT NULL DEFAULT '', file_path TEXT, thumbnail_path TEXT,
+  is_valid INTEGER NOT NULL CHECK(is_valid IN (0,1)), error TEXT, trigger TEXT NOT NULL DEFAULT 'manual',
+  CHECK(is_valid = 0 OR (file_path IS NOT NULL AND thumbnail_path IS NOT NULL))
+);
+CREATE INDEX idx_preview_project ON preview_captures(project_id, is_valid, captured_at DESC);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;

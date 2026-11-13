@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1.0" name="viewport"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+    }
+  </style>
+</head>
+<body>
+<!-- STITCH_THREEJS_START:ANIMATION_40 class="fixed inset-0 w-full h-full bg-transparent" -->
+<div class="fixed inset-0 w-full h-full bg-transparent" style="display:block;">
+<script src="https://ajax.googleapis.com/ajax/libs/threejs/r125/three.min.js"></script>
+<div id="threejs-container-ANIMATION_40" style="width:100%;height:100%"></div>
+<script>
+(function() {
+  const container = document.getElementById('threejs-container-ANIMATION_40');
+  const devicePixelRatio = window.devicePixelRatio || 1;
+  const width = container.clientWidth || window.innerWidth;
+const height = container.clientHeight || window.innerHeight;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x060910, 0.035);
+
+// The user is positioned right in the CENTER of the circular carousel
+// Camera at (0, 0, 0), looking out 360 degrees into the circular gate perimeter
+const camera = new THREE.PerspectiveCamera(65, width / height, 0.1, 1000);
+camera.position.set(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+renderer.setSize(width, height);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+container.appendChild(renderer.domElement);
+
+// Lighting from center and ambient
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+scene.add(ambientLight);
+
+// Central pulsating vantage light (representing the user core)
+const centerBeacon = new THREE.PointLight(0x38bdf8, 4, 35);
+centerBeacon.position.set(0, 0, 0);
+scene.add(centerBeacon);
+
+const cyanLight = new THREE.PointLight(0x06b6d4, 3, 40);
+cyanLight.position.set(0, 4, 0);
+scene.add(cyanLight);
+
+const purpleLight = new THREE.PointLight(0xa855f7, 2.5, 40);
+purpleLight.position.set(0, -3, 0);
+scene.add(purpleLight);
+
+// Floor & Ceiling Tech Rings & Grids around the user
+const radius = 10.5;
+
+// Floor grid ring
+const floorGrid = new THREE.GridHelper(40, 30, 0x1e293b, 0x0f172a);
+floorGrid.position.y = -3.2;
+scene.add(floorGrid);
+
+// Center platform disc user stands on
+const platformGeo = new THREE.CylinderGeometry(2.4, 2.8, 0.3, 36);
+const platformMat = new THREE.MeshStandardMaterial({
+  color: 0x111827,
+  roughness: 0.3,
+  metalness: 0.8
+});
+const platformMesh = new THREE.Mesh(platformGeo, platformMat);
+platformMesh.position.y = -2.2;
+scene.add(platformMesh);
+
+// Glowing pedestal edge ring
+const pedestalRingGeo = new THREE.RingGeometry(2.35, 2.5, 36);
+const pedestalRingMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
+const pedestalRing = new THREE.Mesh(pedestalRingGeo, pedestalRingMat);
+pedestalRing.rotation.x = -Math.PI / 2;
+pedestalRing.position.y = -2.04;
+scene.add(pedestalRing);
+
+// Outer Circular Perimeter Rail & Floor Orbit Tracks
+const trackInnerGeo = new THREE.RingGeometry(radius - 0.12, radius + 0.12, 96);
+const trackInnerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.4 });
+const trackInner = new THREE.Mesh(trackInnerGeo, trackInnerMat);
+trackInner.rotation.x = -Math.PI / 2;
+trackInner.position.y = -3.15;
+scene.add(trackInner);
+
+// Overhead HUD Holographic Compass Ring
+const ceilingRingGeo = new THREE.RingGeometry(radius - 0.2, radius + 0.2, 96);
+const ceilingRingMat = new THREE.MeshBasicMaterial({ color: 0x818cf8, side: THREE.DoubleSide, transparent: true, opacity: 0.25 });
+const ceilingRing = new THREE.Mesh(ceilingRingGeo, ceilingRingMat);
+ceilingRing.rotation.x = Math.PI / 2;
+ceilingRing.position.y = 4.2;
+scene.add(ceilingRing);
+
+// Data for Repositories / Project Gates surrounding the user in 360 degrees
+const gatesData = [
+  { id: 'aurora-engine', name: 'aurora-engine', color: 0x38bdf8, branch: 'main', commits: '142', stack: 'Next.js 15 • Go Daemon', badge: 'Active Dev', desc: 'Core reactive spatial AST runtime engine' },
+  { id: 'hyper-cache-kv', name: 'hyper-cache-kv', color: 0x10b981, branch: 'main', commits: '98', stack: 'Rust Tokio • RESP3', badge: 'Tests Passing', desc: 'In-memory zero-latency cache daemon' },
+  { id: 'stitch-extension', name: 'stitch-extension', color: 0xa855f7, branch: 'main', commits: '76', stack: 'React 19 • WebExt', badge: 'In Review', desc: 'AI assistant canvas context injector' },
+  { id: 'lib-vector-search', name: 'lib-vector-search', color: 0x06b6d4, branch: 'main', commits: '64', stack: 'pgvector • SIMD', badge: 'Shipped v1.4', desc: 'High-dimensional embeddings indexer' },
+  { id: 'auth-broker-prod', name: 'auth-broker-prod', color: 0xf59e0b, branch: 'main', commits: '88', stack: 'OAuth2 • ZeroTrust', badge: 'Standby', desc: 'Hardware enclave auth authority' },
+  { id: 'daemon-mesh-v2', name: 'daemon-mesh-v2', color: 0xec4899, branch: 'main', commits: '53', stack: 'eBPF • Kernel IPC', badge: 'Active Dev', desc: 'High-throughput cluster interconnect' },
+  { id: 'ast-compiler-core', name: 'ast-compiler-core', color: 0x34d399, branch: 'main', commits: '119', stack: 'LLVM JIT • SIMD', badge: 'Stable v2.8', desc: 'Realtime syntax tree mutation pipeline' },
+  { id: 'quantum-indexer', name: 'quantum-indexer', color: 0x6366f1, branch: 'main', commits: '41', stack: 'Wasm • SIMD', badge: 'Experimental', desc: 'Local sub-millisecond full-text graph' }
+];
+
+const totalGates = gatesData.length;
+const gateMeshes = [];
+
+// Helper to create holographic UI billboard texture
+function createHoloCardTexture(item) {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = 360;
+  const ctx = c.getContext('2d');
+
+  // Semi-transparent deep card backdrop
+  ctx.fillStyle = 'rgba(11, 14, 20, 0.92)';
+  ctx.fillRect(0, 0, 640, 360);
+
+  // Border with neon accent
+  const hex = '#' + item.color.toString(16).padStart(6, '0');
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = hex;
+  ctx.strokeRect(6, 6, 628, 348);
+
+  // Corner tech ticks
+  ctx.fillStyle = hex;
+  ctx.fillRect(6, 6, 28, 6);
+  ctx.fillRect(6, 6, 6, 28);
+  ctx.fillRect(606, 6, 28, 6);
+  ctx.fillRect(628, 6, 6, 28);
+  ctx.fillRect(6, 348, 28, 6);
+  ctx.fillRect(6, 326, 6, 28);
+  ctx.fillRect(606, 348, 28, 6);
+  ctx.fillRect(628, 326, 6, 28);
+
+  // Status Pill
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.roundRect ? ctx.roundRect(40, 36, 160, 38, 8) : ctx.fillRect(40, 36, 160, 38);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(60, 55, 6, 0, Math.PI * 2);
+  ctx.fillStyle = hex;
+  ctx.fill();
+
+  ctx.font = 'bold 18px monospace';
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillText(item.badge, 76, 61);
+
+  // Commits count
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillStyle = hex;
+  ctx.fillText(`${item.commits} COMMITS`, 600, 61);
+  ctx.textAlign = 'left';
+
+  // Title
+  ctx.font = 'bold 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(item.name, 40, 140);
+
+  // Stack description
+  ctx.font = '22px monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(`⎇ ${item.branch}  •  ${item.stack}`, 40, 185);
+
+  // Detail paragraph
+  ctx.font = '20px -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillText(item.desc, 40, 240);
+
+  // Action hint button
+  ctx.fillStyle = hex;
+  ctx.globalAlpha = 0.2;
+  ctx.fillRect(40, 280, 240, 48);
+  ctx.globalAlpha = 1.0;
+  ctx.strokeStyle = hex;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(40, 280, 240, 48);
+
+  ctx.font = 'bold 18px monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('ENTER REPO PORTAL ↵', 58, 310);
+
+  const texture = new THREE.CanvasTexture(c);
+  texture.minFilter = THREE.LinearFilter;
+  return texture;
+}
+
+// Build 3D Archway Gates around the center (facing inwards towards 0, 0, 0)
+const gateAngleStep = (Math.PI * 2) / totalGates;
+
+gatesData.forEach((item, index) => {
+  const group = new THREE.Group();
+  const angle = index * gateAngleStep;
+
+  // Gate Pillars
+  const pillarGeo = new THREE.BoxGeometry(0.35, 4.4, 0.4);
+  const pillarMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.25,
+    metalness: 0.8
+  });
+
+  const leftPillar = new THREE.Mesh(pillarGeo, pillarMat);
+  leftPillar.position.set(-2.2, 0, 0);
+  group.add(leftPillar);
+
+  const rightPillar = new THREE.Mesh(pillarGeo, pillarMat);
+  rightPillar.position.set(2.2, 0, 0);
+  group.add(rightPillar);
+
+  const lintelGeo = new THREE.BoxGeometry(4.8, 0.45, 0.4);
+  const lintel = new THREE.Mesh(lintelGeo, pillarMat);
+  lintel.position.set(0, 2.2, 0);
+  group.add(lintel);
+
+  // Glowing Portal Rings
+  const portalRingGeo = new THREE.TorusGeometry(1.7, 0.05, 12, 48);
+  const portalRingMat = new THREE.MeshBasicMaterial({ color: item.color, transparent: true, opacity: 0.8 });
+  const portalRing = new THREE.Mesh(portalRingGeo, portalRingMat);
+  portalRing.position.set(0, 0, 0);
+  group.add(portalRing);
+
+  // Wireframe Hexagon
+  const hexGeo = new THREE.TorusGeometry(1.3, 0.03, 6, 6);
+  const hexMat = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.5 });
+  const hexMesh = new THREE.Mesh(hexGeo, hexMat);
+  hexMesh.position.set(0, 0, 0);
+  group.add(hexMesh);
+
+  // Floating Quantum Core inside the gate
+  const coreGeo = new THREE.IcosahedronGeometry(0.45, 0);
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: item.color,
+    emissive: item.color,
+    emissiveIntensity: 0.8,
+    roughness: 0.1
+  });
+  const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+  coreMesh.position.set(0, 0, 0);
+  group.add(coreMesh);
+
+  // Holographic Information Display Billboard (facing directly towards center)
+  const cardGeo = new THREE.PlaneGeometry(4.0, 2.25);
+  const cardMat = new THREE.MeshBasicMaterial({
+    map: createHoloCardTexture(item),
+    transparent: true,
+    side: THREE.DoubleSide
+  });
+  const cardMesh = new THREE.Mesh(cardGeo, cardMat);
+  cardMesh.position.set(0, 0.05, 0.1);
+  group.add(cardMesh);
+
+  // Radial positioning around the center (0, 0, 0)
+  const x = Math.sin(angle) * radius;
+  const z = Math.cos(angle) * radius;
+  group.position.set(x, 0, z);
+
+  // Crucial: Rotate gate so its front face looks directly AT the user in the center (0, 0, 0)
+  // atan2(0 - x, 0 - z) + Math.PI gives inward facing rotation
+  group.rotation.y = angle + Math.PI;
+
+  scene.add(group);
+  gateMeshes.push({ group, coreMesh, portalRing, hexMesh, item, angle });
+});
+
+// Ambient Floating Tech Dust & Starfield
+const pCount = 500;
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(pCount * 3);
+for (let i = 0; i < pCount; i++) {
+  // Cylindrical distribution around the user
+  const r = Math.random() * 16 + 2;
+  const theta = Math.random() * Math.PI * 2;
+  pPos[i * 3] = Math.sin(theta) * r;
+  pPos[i * 3 + 1] = (Math.random() - 0.5) * 14;
+  pPos[i * 3 + 2] = Math.cos(theta) * r;
+}
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+const pMat = new THREE.PointsMaterial({
+  color: 0x38bdf8,
+  size: 0.045,
+  transparent: true,
+  opacity: 0.7
+});
+const particles = new THREE.Points(pGeo, pMat);
+scene.add(particles);
+
+// Controls & 360-degree Looking Mechanics:
+// The user is in the center. Camera rotates on yaw (Y) and pitch (X).
+let yaw = 0;       // horizontal camera rotation angle
+let pitch = 0;     // vertical look angle
+let targetYaw = 0;
+let targetPitch = 0;
+let isDragging = false;
+let prevMouseX = 0;
+let prevMouseY = 0;
+
+// Mouse drag or swipe to look around in 360 degrees
+window.addEventListener('mousedown', (e) => {
+  if (e.target.closest('button') || e.target.closest('input') || e.target.closest('a')) return;
+  isDragging = true;
+  prevMouseX = e.clientX;
+  prevMouseY = e.clientY;
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (isDragging) {
+    const dx = e.clientX - prevMouseX;
+    const dy = e.clientY - prevMouseY;
+    targetYaw += dx * 0.004;
+    targetPitch -= dy * 0.003;
+    // Clamp pitch so user cannot flip upside down
+    targetPitch = Math.max(-0.45, Math.min(0.45, targetPitch));
+    prevMouseX = e.clientX;
+    prevMouseY = e.clientY;
+  }
+});
+
+window.addEventListener('mouseup', () => { isDragging = false; });
+
+// Touch support for 360 look
+let touchX = 0;
+let touchY = 0;
+window.addEventListener('touchstart', (e) => {
+  if (e.touches.length > 0) {
+    touchX = e.touches[0].clientX;
+    touchY = e.touches[0].clientY;
+  }
+}, { passive: true });
+
+window.addEventListener('touchmove', (e) => {
+  if (e.touches.length > 0) {
+    const dx = e.touches[0].clientX - touchX;
+    const dy = e.touches[0].clientY - touchY;
+    targetYaw += dx * 0.005;
+    targetPitch -= dy * 0.0035;
+    targetPitch = Math.max(-0.45, Math.min(0.45, targetPitch));
+    touchX = e.touches[0].clientX;
+    touchY = e.touches[0].clientY;
+  }
+}, { passive: true });
+
+// Mouse wheel also turns the user horizontally in the center
+window.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const delta = e.deltaX !== 0 ? e.deltaX : e.deltaY;
+  targetYaw -= delta * 0.003;
+}, { passive: false });
+
+// Keyboard controls (A/D or Left/Right arrows rotate vantage; W/S tilts)
+window.addEventListener('keydown', (e) => {
+  const step = gateAngleStep;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+    targetYaw -= step;
+  } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+    targetYaw += step;
+  } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+    targetPitch = Math.min(0.4, targetPitch + 0.1);
+  } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+    targetPitch = Math.max(-0.4, targetPitch - 0.1);
+  }
+});
+
+// UI Navigation hooks
+window.rotateLookToGate = function(gateIndex) {
+  const targetAngle = gateIndex * gateAngleStep;
+  // Make camera look towards the gate at that angle
+  targetYaw = -targetAngle;
+};
+
+window.rotateVantageLeft = function() {
+  targetYaw += gateAngleStep;
+};
+
+window.rotateVantageRight = function() {
+  targetYaw -= gateAngleStep;
+};
+
+window.resetVantage = function() {
+  targetYaw = 0;
+  targetPitch = 0;
+};
+
+function onResize() {
+  const w = container.clientWidth || window.innerWidth;
+  const h = container.clientHeight || window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', onResize);
+
+// Animation Loop
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const time = clock.getElapsedTime();
+
+  // Smooth lerp to target yaw & pitch
+  yaw += (targetYaw - yaw) * 0.08;
+  pitch += (targetPitch - pitch) * 0.08;
+
+  // Camera orientation from center (0, 0, 0)
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = yaw;
+  camera.rotation.x = pitch;
+
+  // Gentle floating hover for center beacon
+  centerBeacon.position.y = Math.sin(time * 2.0) * 0.2;
+  centerBeacon.intensity = 3.5 + Math.sin(time * 3.0) * 0.8;
+
+  // Subtle breathing of track lights
+  pedestalRing.rotation.z = time * 0.15;
+  ceilingRing.rotation.z = -time * 0.08;
+
+  // Animate each surrounding gate's internal energy core
+  gateMeshes.forEach((g, idx) => {
+    g.coreMesh.rotation.y = time * 1.4 + idx;
+    g.coreMesh.rotation.x = time * 0.7 + idx;
+    g.coreMesh.position.y = Math.sin(time * 2.2 + idx) * 0.08;
+    g.portalRing.rotation.z = time * 0.5 * (idx % 2 === 0 ? 1 : -1);
+    g.hexMesh.rotation.z = -time * 0.8;
+  });
+
+  // Slowly rotate ambient particles around the user
+  particles.rotation.y = time * 0.02;
+
+  renderer.render(scene, camera);
+}
+
+animate();
+})();
+</script>
+</div>
+<!-- STITCH_THREEJS_END:ANIMATION_40 -->
+</body>
+</html>

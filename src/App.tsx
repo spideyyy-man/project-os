@@ -1,4 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useState } from "react";
+import { resolveMotion } from "./motion";
 import { BarChart3, BookOpen, Bot, CalendarClock, CalendarDays, Command, DoorOpen, Folder, FolderSearch, GitBranch, Globe, LayoutDashboard, ListChecks, Moon, Plus, Search, Settings2, SquareTerminal, Sun, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { api, desktopAvailable, errorMessage } from "./api";
@@ -36,15 +37,15 @@ const NAV: { group: string; items: { id: Page; label: string; icon: React.ReactN
   { group: "INSIGHT", items: [{ id: "Analytics", label: "Analytics", icon: <BarChart3 size={16} /> }, { id: "Knowledge", label: "Knowledge", icon: <BookOpen size={16} /> }, { id: "Discovery", label: "Discovery", icon: <FolderSearch size={16} /> }] },
 ];
 const PORTALS: Portal[] = [
-  { id: "Overview", label: "Overview", desc: "Portfolio, activity, recommended actions", icon: <LayoutDashboard size={22} />, color: "#6a60ee" },
-  { id: "Projects", label: "Projects", desc: "Every project and its workspace", icon: <Folder size={22} />, color: "#3aa3ff" },
-  { id: "Previews", label: "Previews", desc: "Dev servers and deployed sites", icon: <Globe size={22} />, color: "#2fc4b2" },
-  { id: "Git", label: "Git", desc: "Repositories, diffs, branches", icon: <GitBranch size={22} />, color: "#f0883e" },
-  { id: "Scheduler", label: "Prompt Scheduler", desc: "Scheduled Claude prompts and approvals", icon: <CalendarClock size={22} />, color: "#a36bff" },
-  { id: "Tasks", label: "Tasks & Notes", desc: "Tasks, notes, scratchpad", icon: <ListChecks size={22} />, color: "#62d6a8" },
-  { id: "Calendar", label: "Calendar", desc: "Events, deadlines, reminders", icon: <CalendarDays size={22} />, color: "#e8bb6a" },
-  { id: "Analytics", label: "Analytics", desc: "Recorded activity and health", icon: <BarChart3 size={22} />, color: "#ff7eb6" },
-  { id: "Settings", label: "Settings", desc: "Appearance, tools, data", icon: <Settings2 size={22} />, color: "#8592a7" },
+  { id: "Overview", label: "Overview", desc: "Portfolio, activity, recommended actions", icon: <LayoutDashboard size={22} />, color: "var(--accent)" },
+  { id: "Projects", label: "Projects", desc: "Every project and its workspace", icon: <Folder size={22} />, color: "var(--accent)" },
+  { id: "Previews", label: "Previews", desc: "Dev servers and deployed sites", icon: <Globe size={22} />, color: "var(--accent)" },
+  { id: "Git", label: "Git", desc: "Repositories, diffs, branches", icon: <GitBranch size={22} />, color: "var(--accent)" },
+  { id: "Scheduler", label: "Prompt Scheduler", desc: "Scheduled Claude prompts and approvals", icon: <CalendarClock size={22} />, color: "var(--accent)" },
+  { id: "Tasks", label: "Tasks & Notes", desc: "Tasks, notes, scratchpad", icon: <ListChecks size={22} />, color: "var(--accent)" },
+  { id: "Calendar", label: "Calendar", desc: "Events, deadlines, reminders", icon: <CalendarDays size={22} />, color: "var(--accent)" },
+  { id: "Analytics", label: "Analytics", desc: "Recorded activity and health", icon: <BarChart3 size={22} />, color: "var(--accent)" },
+  { id: "Settings", label: "Settings", desc: "Appearance, tools, data", icon: <Settings2 size={22} />, color: "var(--accent)" },
 ];
 const PREF_KEYS = ["ui.theme", "ui.nav_mode", "ui.motion", "ui.close_to_tray", "terminal.default_shell", "terminal.font_size", "notify.muted", "notify.toasts"];
 const emptyStats: DashboardStats = { total: 0, active: 0, paused: 0, completed: 0, openTasks: 0, blockedTasks: 0, overdueTasks: 0, recentlyUpdated: [] };
@@ -57,7 +58,7 @@ function useAppearance(prefs: Prefs) {
     const apply = () => {
       const theme = prefs["ui.theme"] || "dark";
       root.dataset.theme = theme === "system" ? (media.matches ? "light" : "dark") : theme;
-      root.dataset.motion = prefs["ui.motion"] === "reduced" || motion.matches ? "reduced" : "full";
+      root.dataset.motion = resolveMotion(prefs["ui.motion"], motion.matches);
       terminals.retheme();
     };
     apply();
@@ -233,7 +234,7 @@ function Shell() {
       {modal && <ProjectModal initial={modal.project} workspaces={workspaces} domains={domains} defaultWorkspaceId={activeWs || null} onClose={() => setModal(null)} onSave={save} />}
       {palette && <CommandPalette pages={PAGES.map(id => ({ id, label: NAV.flatMap(g => g.items).find(i => i.id === id)?.label ?? id, icon: NAV.flatMap(g => g.items).find(i => i.id === id)?.icon ?? <Settings2 size={15} /> }))}
         projects={scoped} contextProjectId={project?.id ?? null} actions={actions} onClose={() => setPalette(false)} />}
-      {gateway && <Gateway portals={PORTALS} initial={project ? "Projects" : page} flat={document.documentElement.dataset.motion === "reduced"}
+      {gateway && <Gateway portals={PORTALS} initial={project ? "Projects" : page} flat={document.documentElement.dataset.motion !== "full"}
         onEnter={id => { go(id); setGateway(false); setEntered(n => n + 1); }}
         onSidebar={() => { setGateway(false); if (prefs?.["ui.nav_mode"] === "gateway") void setPref("ui.nav_mode", "sidebar").then(() => setNotice("Sidebar navigation remembered. Reopen the gateway any time with Ctrl+G.")).catch(e => setError(errorMessage(e))); }} />}
       {loading && <div className="loading"><span /> Loading workspace…</div>}
