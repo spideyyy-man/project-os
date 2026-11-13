@@ -37,6 +37,7 @@ export const api = {
   removeScanRoot: (id: number) => call<void>("remove_scan_root", { id }),
   scanHistory: () => call<ScanHistory[]>("scan_history"),
   scanProjects: (rootId: number) => call<Candidate[]>("scan_projects", { rootId }),
+  scanAllProjects: (deep: boolean) => call<Candidate[]>("scan_all_projects", { deep }),
   addDiscoveredProject: (candidate: Candidate, workspaceId: string | null) => call<Project>("add_discovered_project", { candidate, workspaceId }),
   ignoreCandidate: (path: string) => call<void>("ignore_candidate", { path }),
   unignoreCandidate: (path: string) => call<void>("unignore_candidate", { path }),

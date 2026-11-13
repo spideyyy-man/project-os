@@ -79,6 +79,8 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
               {field("automation.claude_path", "claude executable", "default: claude (from PATH)")}
               {field("automation.claude_config_dir", "CLAUDE_CONFIG_DIR for scheduled jobs", "default: not set")}
               <div className="btn-row"><button className="primary-btn tiny" onClick={() => void saveKeys(["claude.dir", "automation.claude_path", "automation.claude_config_dir"]).then(runDiag)}><Check size={14} /> Save</button>{diagRefresh}</div></div>)}
+            {panel("New Claude sessions", "Project OS checks for new Claude Code transcripts every 20 seconds while it is open. When a new session starts in a folder no project covers, that folder (or the Git repository/project folder above it) is registered as a project and the session is linked. Never for drive roots, your home folder, system or temp folders, workspace folders that already contain projects, or folders you ignored in discovery. Sessions from before this was switched on are left alone.", <div className="stack-form">
+              {seg("claude.auto_projects", "Create projects automatically", [["on", "On"], ["off", "Off"]], "on")}</div>)}
             {panel("Git & GitHub", "Local Git always works without GitHub. Credentials stay in Git's own credential store.", <div className="stack-form">
               <Health ok={diag ? !!diag.git.version : null} label="Git" detail={!diag ? "Checking…" : diag.git.version ? <><span className="mono">{diag.git.version}</span> · <span className="mono">{diag.git.path}</span></> : diag.git.error ?? "Not available"} />
               <Health ok={diag ? !!(diag.gitUser && diag.gitEmail) : null} label="Identity" detail={!diag ? "Checking…" : diag.gitUser || diag.gitEmail ? `${diag.gitUser ?? "no name"} <${diag.gitEmail ?? "no email"}>` : "user.name and user.email are not set: commits will fail. Run git config --global user.name / user.email."} />
@@ -91,7 +93,7 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
             <div className="settings-embed"><ClaudePage projects={projects} onError={onError} onNotice={onNotice} /></div>
           </>}
           {section === "Project environment" && <>
-            <div className="settings-embed"><Discovery workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} onAdded={onChanged} onError={onError} /></div>
+            <div className="settings-embed"><Discovery workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} onAdded={onChanged} onError={onError} onNotice={onNotice} /></div>
             {panel("Discovery exclusions", "Folder names skipped during scans (comma separated; hidden folders are always skipped)", <>
               <textarea className="settings-text" rows={3} value={excludes} onChange={e => setExcludes(e.target.value)} aria-label="Excluded folder names" />
               <div className="btn-row" style={{ marginTop: 10 }}><button className="primary-btn tiny" onClick={() => run(() => api.setSetting("scan.exclude", excludes), "Exclusions saved")}><Check size={14} /> Save</button><button className="secondary-btn tiny" onClick={() => setExcludes(DEFAULT_EXCLUDES)}>Reset to defaults</button></div></>)}

@@ -767,3 +767,6 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .gateway-3d .gateway-head{padding-top:30px}
 .gw-hint{position:absolute;left:0;right:0;bottom:198px;z-index:5;text-align:center;margin:0;font-size:var(--fs-sm);color:var(--text-3);pointer-events:none}
 .tt-tunnel .scene-fill{z-index:0}.tt-tunnel span{position:relative;z-index:1}
+.scan-all-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
+.scan-all-row .check-row{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--text-2)}
+.scan-all-row .check-row input{width:auto}

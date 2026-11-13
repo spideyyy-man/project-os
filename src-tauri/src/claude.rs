@@ -122,6 +122,69 @@ pub fn match_session(conn: &Connection, session_id: &str, cwd: Option<&str>) -> 
     Ok(())
 }
 
+/// Folders that never become projects on their own: drive roots, the home folder itself, the Claude config folder,
+/// Windows/Program Files and temp folders (and anything inside the last three). Paths are normalized.
+pub fn refused_folder(n: &str, home: Option<&str>, claude: &str, system: &[String]) -> bool {
+    let inside = |root: &str| !root.is_empty() && (n == root || n.starts_with(&format!("{root}\\")));
+    let drive_root = n.len() <= 3 && n.contains(':');
+    drive_root || home == Some(n) || inside(claude) || system.iter().any(|s| inside(s))
+}
+
+fn system_folders() -> Vec<String> {
+    ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "TEMP", "TMP", "LOCALAPPDATA"].iter()
+        .filter_map(|v| std::env::var(v).ok()).map(|p| normalize_path(&p)).collect()
+}
+
+/// When a NEW Claude session (started after the feature was enabled) runs in a folder no project covers, register
+/// that folder as a project and link the session. Settings: `claude.auto_projects` ("off" disables) and
+/// `claude.auto_projects_since` (sessions that started earlier are history and never create projects).
+/// Returns the created (project id, name) pairs; at most 5 per pass so a burst can't flood the portfolio.
+pub fn auto_create_projects(conn: &Connection) -> R<Vec<(String, String)>> {
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok().map(|h| normalize_path(&h));
+    auto_create_with(conn, home.as_deref(), &system_folders())
+}
+
+fn auto_create_with(conn: &Connection, home: Option<&str>, system: &[String]) -> R<Vec<(String, String)>> {
+    if crate::projects::get_setting(conn, "claude.auto_projects")?.as_deref() == Some("off") { return Ok(vec![]); }
+    let since = match crate::projects::get_setting(conn, "claude.auto_projects_since")?.and_then(|v| v.parse::<i64>().ok()) {
+        Some(t) => t,
+        None => { let t = now(); conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('claude.auto_projects_since',?1)", [t.to_string()]).map_err(e)?; t }
+    };
+    let mut s = conn.prepare("SELECT s.id, s.cwd FROM claude_sessions s WHERE s.cwd IS NOT NULL AND s.started_at >= ?1
+        AND NOT EXISTS (SELECT 1 FROM session_project_links l WHERE l.session_id = s.id) ORDER BY s.started_at").map_err(e)?;
+    let sessions: Vec<(String, String)> = s.query_map([since], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.filter_map(Result::ok).collect();
+    let claude = normalize_path(&claude_root(conn)?.to_string_lossy());
+    let mut created = Vec::new();
+    for (sid, cwd) in sessions {
+        if created.len() >= 5 { break; }
+        let Ok(real) = fs::canonicalize(&cwd) else { continue }; // folder gone: nothing to register
+        let real = PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\").to_string());
+        if !real.is_dir() { continue; }
+        let (root, language) = crate::scan::project_root_for(&real).unwrap_or((real.clone(), String::new()));
+        let n = normalize_path(&root.to_string_lossy());
+        if refused_folder(&n, home, &claude, system) { continue; }
+        let covered: bool = conn.query_row(
+            // exact folder, inside a tracked folder, a workspace folder above tracked ones, or ignored by the user
+            "SELECT EXISTS(SELECT 1 FROM project_locations WHERE normalized_path=?1
+                OR substr(?1,1,length(normalized_path)+1) = normalized_path || char(92)
+                OR substr(normalized_path,1,length(?1)+1) = ?1 || char(92))
+             OR EXISTS(SELECT 1 FROM ignored_candidates WHERE normalized_path=?1)", [&n], |r| r.get(0)).map_err(e)?;
+        if covered { match_session(conn, &sid, Some(&cwd))?; continue; } // already tracked, inside one, a workspace above some, or ignored
+        let name = root.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled project".into());
+        let input = crate::projects::ProjectInput {
+            name: name.clone(), description: "Created automatically when a Claude Code session started in this folder".into(),
+            status: "active".into(), priority: "medium".into(), project_type: "other".into(), tech_stack: language,
+            workspace_id: Some("ws-personal".into()), domain_id: None, tags: vec![], start_date: None, target_date: None,
+            path: Some(root.to_string_lossy().to_string()), github_url: None, live_url: None,
+        };
+        let p = crate::projects::create_project(conn, &input)?;
+        crate::projects::event(conn, &p.id, "auto-created", &format!("Registered automatically from Claude session {}", &sid[..sid.len().min(8)])).map_err(e)?;
+        match_session(conn, &sid, Some(&cwd))?;
+        created.push((p.id, name));
+    }
+    Ok(created)
+}
+
 /// Re-run matching for every known session (e.g. after adding a project).
 pub fn rematch_all(conn: &Connection) -> R<()> {
     let mut s = conn.prepare("SELECT id, cwd FROM claude_sessions").map_err(e)?;
@@ -243,6 +306,60 @@ mod tests {
 not json at all
 {"type":"user","sessionId":"11111111-2222-3333-4444-555555555555","isMeta":true,"timestamp":"2026-11-09T10:06:00.000Z","message":{"content":"meta"}}
 "#;
+
+    #[test]
+    fn refused_folders_never_become_projects() {
+        let sys = vec![normalize_path(r"C:\Windows"), normalize_path(r"C:\Users\me\AppData\Local\Temp")];
+        let (home, claude) = (Some(r"c:\users\me"), normalize_path(r"C:\Users\me\.claude"));
+        for n in [r"d:", r"d:\", r"c:\users\me", r"c:\users\me\.claude\projects", r"c:\windows\system32", r"c:\users\me\appdata\local\temp\x"] {
+            assert!(refused_folder(n, home, &claude, &sys), "{n} must be refused");
+        }
+        assert!(!refused_folder(r"d:\dev\app", home, &claude, &sys));
+        assert!(!refused_folder(r"c:\users\me\code\app", home, &claude, &sys), "folders inside home are fine");
+    }
+
+    #[test]
+    fn new_sessions_in_untracked_folders_become_projects_once() {
+        let c = memory();
+        let root = std::env::temp_dir().join(format!("projos-auto-{}", uuid::Uuid::new_v4()));
+        let (tracked, repo, plain, ws) = (root.join("ws").join("tracked"), root.join("repo"), root.join("plain"), root.join("ws"));
+        for d in [&tracked.join("src"), &repo.join("src").join("deep"), &plain] { fs::create_dir_all(d).unwrap(); }
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        c.execute("INSERT INTO settings(key,value) VALUES('claude.dir',?1)", [root.join("cfg").to_string_lossy().to_string()]).unwrap();
+        let mut i = tests_input("Tracked"); i.path = Some(tracked.to_string_lossy().to_string()); create_project(&c, &i).unwrap();
+        c.execute("INSERT INTO settings(key,value) VALUES('claude.auto_projects_since','1000')", []).unwrap();
+        let s = |id: &str, cwd: &std::path::Path, at: i64| { c.execute("INSERT INTO claude_sessions(id,file_path,cwd,started_at,discovered_at) VALUES(?1,'f',?2,?3,0)", params![id, cwd.to_string_lossy().to_string(), at]).unwrap(); };
+        s("old", &plain, 500);                            // before the feature was enabled: history, ignored
+        s("deep", &repo.join("src").join("deep"), 2000);  // inside a Git repo: the repo root becomes the project
+        s("inside", &tracked.join("src"), 2000);          // inside a tracked project: linked, nothing created
+        s("workspace", &ws, 2000);                        // contains tracked projects: a workspace, not a project
+        s("gone", &root.join("missing"), 2000);           // folder no longer exists
+        let made = auto_create_with(&c, None, &[]).unwrap();
+        assert_eq!(made.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), vec!["repo"]);
+        let loc: String = c.query_row("SELECT path FROM project_locations WHERE project_id=?1", [&made[0].0], |r| r.get(0)).unwrap();
+        assert_eq!(normalize_path(&loc), normalize_path(&repo.to_string_lossy()));
+        let link: String = c.query_row("SELECT status FROM session_project_links WHERE session_id='deep'", [], |r| r.get(0)).unwrap();
+        assert_eq!(link, "confirmed");
+        assert!(auto_create_with(&c, None, &[]).unwrap().is_empty(), "a second pass creates nothing new");
+        // a later session in the same repo links to the existing project instead of creating another
+        s("again", &repo, 3000);
+        assert!(auto_create_with(&c, None, &[]).unwrap().is_empty());
+        let again: i64 = c.query_row("SELECT COUNT(*) FROM session_project_links WHERE session_id='again'", [], |r| r.get(0)).unwrap();
+        assert_eq!(again, 1);
+        // ignored folders and the off switch are respected
+        s("plain-new", &plain, 3000);
+        crate::projects::ignore_candidate(&c, &plain.to_string_lossy()).unwrap();
+        assert!(auto_create_with(&c, None, &[]).unwrap().is_empty());
+        crate::projects::unignore_candidate(&c, &plain.to_string_lossy()).unwrap();
+        crate::projects::set_setting(&c, "claude.auto_projects", "off").unwrap();
+        assert!(auto_create_with(&c, None, &[]).unwrap().is_empty());
+        crate::projects::set_setting(&c, "claude.auto_projects", "on").unwrap();
+        assert!(auto_create_with(&c, None, &[]).unwrap().is_empty(), "switching back on starts from now: sessions from while it was off stay untouched");
+        s("plain-later", &plain, now() + 5);
+        assert_eq!(auto_create_with(&c, None, &[]).unwrap().len(), 1, "a folder without markers is registered as-is");
+        assert!(crate::projects::set_setting(&c, "claude.auto_projects", "maybe").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn parses_transcript_metadata_only() {

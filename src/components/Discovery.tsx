@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { Check, Code2, Folder, FolderSearch, Github, Plus, Search, Trash2 } from "lucide-react";
+import { Check, Code2, Folder, FolderSearch, Github, Layers, ListPlus, Plus, Search, Trash2 } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Candidate, ScanHistory, ScanRoot, Workspace } from "../types";
 import { formatDate } from "../lib";
 
-interface Props { workspaces: Workspace[]; activeWorkspaceId: string | null; onAdded: () => void; onError: (s: string) => void }
+interface Props { workspaces: Workspace[]; activeWorkspaceId: string | null; onAdded: () => void; onError: (s: string) => void; onNotice?: (s: string) => void }
+const ALL = -1; // "scanning" marker for the scan-all action
 
-export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError }: Props) {
+export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError, onNotice }: Props) {
   const [roots, setRoots] = useState<ScanRoot[]>([]);
   const [history, setHistory] = useState<ScanHistory[]>([]);
   const [newRoot, setNewRoot] = useState("");
@@ -15,6 +16,8 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError }: P
   const [scanned, setScanned] = useState(false);
   const [busy, setBusy] = useState("");
   const [workspaceId, setWorkspaceId] = useState<string>(activeWorkspaceId ?? workspaces[0]?.id ?? "");
+  const [deep, setDeep] = useState(false);
+  const [adding, setAdding] = useState<{ done: number; total: number } | null>(null);
 
   const load = () => Promise.all([api.listScanRoots(), api.scanHistory()]).then(([r, h]) => { setRoots(r); setHistory(h); }).catch(e => onError(errorMessage(e)));
   useEffect(() => { void load(); }, []);
@@ -29,17 +32,36 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError }: P
     setScanning(r.id); setCandidates([]);
     try { setCandidates(await api.scanProjects(r.id)); setScanned(true); await load(); } catch (e) { onError(errorMessage(e)); } finally { setScanning(null); }
   }
+  async function scanAll() {
+    setScanning(ALL); setCandidates([]);
+    try { setCandidates(await api.scanAllProjects(deep)); setScanned(true); await load(); } catch (e) { onError(errorMessage(e)); } finally { setScanning(null); }
+  }
+  /** Registers every new, non-ignored candidate one by one; failures are reported, never skipped silently. */
+  async function addAll() {
+    const todo = candidates.filter(c => !c.alreadyTracked && !c.ignored);
+    const failed: string[] = [];
+    setAdding({ done: 0, total: todo.length });
+    for (const [i, c] of todo.entries()) {
+      try { await api.addDiscoveredProject(c, workspaceId || null); setCandidates(old => old.map(x => x.path === c.path ? { ...x, alreadyTracked: true } : x)); }
+      catch (e) { failed.push(`${c.name}: ${errorMessage(e)}`); }
+      setAdding({ done: i + 1, total: todo.length });
+    }
+    setAdding(null); onAdded();
+    if (failed.length) onError(`Added ${todo.length - failed.length} of ${todo.length}. Not added: ${failed.join("; ")}`);
+    else onNotice?.(`Added ${todo.length} project${todo.length === 1 ? "" : "s"}.`);
+  }
   async function act(c: Candidate, run: () => Promise<unknown>, patch: Partial<Candidate>) {
     setBusy(c.path);
     try { await run(); setCandidates(old => old.map(x => x.path === c.path ? { ...x, ...patch } : x)); } catch (e) { onError(errorMessage(e)); } finally { setBusy(""); }
   }
   const visible = candidates.filter(c => !c.ignored);
   const hidden = candidates.filter(c => c.ignored);
+  const newCount = visible.filter(c => !c.alreadyTracked).length;
 
   return (
     <div className="page-wrap">
       <div className="page-heading">
-        <div><div className="eyebrow">AUTOMATIC + MANUAL</div><h1>Project discovery</h1><p>Approve a folder to scan, then approve each repository. Nothing is registered automatically.</p></div>
+        <div><div className="eyebrow">AUTOMATIC + MANUAL</div><h1>Project discovery</h1><p>Approve folders to scan, then add the repositories you want, one by one or all at once. New Claude Code sessions can also register their folder (Settings → AI & agents).</p></div>
         <div className="discovery-badge"><FolderSearch size={16} /> Read-only scan</div>
       </div>
       <div className="scan-panel">
@@ -56,11 +78,17 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError }: P
               <button className="primary-btn tiny" disabled={scanning !== null} onClick={() => scan(r)}>{scanning === r.id ? <><span className="spinner" /> Scanning</> : <><Search size={14} /> {scanned ? "Rescan" : "Scan"}</>}</button>
               <button className="secondary-btn tiny" onClick={() => removeRoot(r)} aria-label={`Remove ${r.path} from approved folders`} title="Forget this approval (files and projects are untouched)"><Trash2 size={14} /></button>
             </div>))}</div>}
+        {roots.length > 0 && <div className="scan-all-row">
+          <label className="check-row" title="Normal scans stop 5 folders down; a deep scan goes 12 levels down (whole drives, nested workspaces)">
+            <input type="checkbox" checked={deep} onChange={e => setDeep(e.target.checked)} /> Deep scan (12 levels instead of 5)</label>
+          <button className="primary-btn" disabled={scanning !== null} onClick={scanAll}>{scanning === ALL ? <><span className="spinner" /> Scanning all folders…</> : <><Layers size={15} /> Scan all approved folders</>}</button>
+        </div>}
       </div>
 
       {scanned && <>
         <div className="section-row discovery-results">
           <div><h2>Discovered folders</h2><p>{visible.length} candidates · {visible.filter(c => c.alreadyTracked).length} already tracked{hidden.length ? ` · ${hidden.length} ignored` : ""}</p></div>
+          {newCount > 0 && <button className="primary-btn small" disabled={adding !== null} onClick={addAll}>{adding ? `Adding ${adding.done} / ${adding.total}…` : <><ListPlus size={14} /> Add all new ({newCount})</>}</button>}
           <label className="inline-select">Add to workspace <select value={workspaceId} onChange={e => setWorkspaceId(e.target.value)}>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
         </div>
         {visible.length

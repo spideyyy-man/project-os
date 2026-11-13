@@ -63,6 +63,11 @@ fn with<T>(db: &State<Db>, f: impl FnOnce(&Connection) -> R<T>) -> R<T> {
 #[tauri::command] fn remove_scan_root(id: i64, db: State<Db>) -> R<()> { with(&db, |c| scan::remove_root(c, id).map_err(|e| e.to_string())) }
 #[tauri::command] fn scan_history(db: State<Db>) -> R<Vec<ScanHistory>> { with(&db, |c| scan::history(c).map_err(|e| e.to_string())) }
 #[tauri::command] fn scan_projects(root_id: i64, db: State<Db>) -> R<Vec<Candidate>> { with(&db, |c| scan::scan_root(c, root_id)) }
+/// Every approved folder at once; `deep` follows trees 12 levels down. Runs on its own connection so the UI keeps working.
+#[tauri::command] async fn scan_all_projects(deep: bool, db: State<'_, Db>) -> R<Vec<Candidate>> {
+    let path = db.1.clone();
+    tauri::async_runtime::spawn_blocking(move || scan::scan_all(&db::open(&path).map_err(|e| e.to_string())?, deep)).await.map_err(|e| e.to_string())?
+}
 #[tauri::command] fn add_discovered_project(candidate: Candidate, workspace_id: Option<String>, db: State<Db>) -> R<Project> { with(&db, |c| projects::add_discovered(c, &candidate, workspace_id.as_deref())) }
 #[tauri::command] fn ignore_candidate(path: String, db: State<Db>) -> R<()> { with(&db, |c| projects::ignore_candidate(c, &path)) }
 #[tauri::command] fn unignore_candidate(path: String, db: State<Db>) -> R<()> { with(&db, |c| projects::unignore_candidate(c, &path)) }
@@ -389,6 +394,26 @@ fn cli_capture(args: &[String]) -> R<String> {
     serde_json::to_string_pretty(&cap).map_err(|e| e.to_string())
 }
 
+/// Background watcher: re-reads Claude transcripts every 20 s (unchanged files are skipped by mtime), registers projects
+/// for new sessions in untracked folders, and tells the window so lists refresh. Own connection: never blocks the UI.
+fn watch_sessions(app: tauri::AppHandle, path: PathBuf) {
+    std::thread::spawn(move || {
+        let Ok(conn) = db::open(&path) else { return };
+        loop {
+            let updated = claude::discover_sessions(&conn).map(|r| r.updated).unwrap_or(0);
+            let created = claude::auto_create_projects(&conn).unwrap_or_else(|err| { eprintln!("automatic projects skipped: {err}"); vec![] });
+            for (_, name) in &created {
+                let _ = productivity::notify(&conn, "system", &format!("New project: {name}"), "Registered automatically from a new Claude Code session", "", "low");
+            }
+            if updated > 0 || !created.is_empty() {
+                let names: Vec<&str> = created.iter().map(|(_, n)| n.as_str()).collect();
+                let _ = tauri::Emitter::emit(&app, "sessions-changed", serde_json::json!({ "updated": updated, "created": names }));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(20));
+        }
+    });
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let (Some("--run-job"), Some(id)) = (args.get(1).map(String::as_str), args.get(2)) {
@@ -421,7 +446,8 @@ fn main() {
             if terminal::recover_orphans(&conn).unwrap_or(0) > 0 {
                 let _ = productivity::notify(&conn, "system", "Terminals from the last run were closed", "Their processes ended when Project OS exited", "", "low");
             }
-            app.manage(Db(Mutex::new(conn), path));
+            app.manage(Db(Mutex::new(conn), path.clone()));
+            watch_sessions(app.handle().clone(), path);
             tray(app)?;
             Ok(())
         })
@@ -444,7 +470,7 @@ fn main() {
             add_work_session, list_work_sessions, delete_work_session, time_summary, recommend,
             sync_git, list_commits, record_eng_event, list_eng_events, attach_evidence, list_evidence, remove_evidence,
             suggest_evidence, project_timeline,
-            discover_sessions, list_sessions, set_session_link, set_session_summary, launch_claude, open_project_folder,
+            scan_all_projects, discover_sessions, list_sessions, set_session_link, set_session_summary, launch_claude, open_project_folder,
             list_knowledge, add_knowledge, update_knowledge, supersede_knowledge, knowledge_revisions, list_decisions, add_decision,
             list_debt, add_debt, set_debt_status, project_health, portfolio_health, insights, project_report,
             list_jobs, create_job, update_job, delete_job, schedule_job, pause_job, run_job, retry_execution, cancel_execution,
