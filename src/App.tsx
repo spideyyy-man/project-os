@@ -43,7 +43,7 @@ const PORTALS: Portal[] = NAV.map(n => ({ id: n.id, label: n.label, desc: DESCRI
 /** Older destinations (tray, notifications, saved links) map onto where that function lives now. */
 const LEGACY: Record<string, { page: Page; section?: string }> = {
   Overview: { page: "Projects" }, Previews: { page: "Projects" }, Knowledge: { page: "Projects" }, Automations: { page: "Scheduler" },
-  Claude: { page: "Settings", section: "AI & agents" }, Discovery: { page: "Settings", section: "Projects" },
+  Claude: { page: "Settings", section: "Integrations" }, Discovery: { page: "Settings", section: "Project environment" },
 };
 const resolveDestination = (p: string): { page: Page; section?: string } | null =>
   (PAGES as string[]).includes(p) ? { page: p as Page } : LEGACY[p] ?? null;

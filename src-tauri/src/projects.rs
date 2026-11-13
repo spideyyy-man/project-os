@@ -314,7 +314,7 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
         "ui.nav_mode", "ui.close_to_tray", "ui.motion", "ui.layout", "notify.muted", "notify.toasts", "notify.quiet", "progress.task_weight",
         "terminal.default_shell", "terminal.custom_shell", "terminal.font_size", "terminal.external", "ide.preferred", "tracking.idle_minutes", "git.confirm_push",
         // v3
-        "preview.auto_minutes", "preview.apps", "ui.sidebar"];
+        "preview.auto_minutes", "preview.apps", "ui.sidebar", "env.video_player"];
     if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
     if value.len() > 2000 { return Err("Setting value too long".into()); }
     if key == "automation.permission" { one_of("automation policy", value, crate::automation::POLICIES)?; }

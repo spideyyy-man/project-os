@@ -101,7 +101,21 @@ Decisions:
     - The world plane swallowed node clicks (keyboard worked, mouse didn't), so it is now `pointer-events:none`.
     - Hover turned the space and moved the node out from under the cursor; hover now only highlights.
     - A nested `.page-wrap` shrank to its content; page wrappers are now full width.
-- [ ] 10. Settings categories + diagnostics.
+- [x] **10. Settings.**
+  - Categories: A Integrations, B Project environment, C Scheduler & execution, D Data & storage, E Appearance, F Diagnostics, plus Notifications, Time tracking and Security. Old section names redirect.
+  - `diagnostics.rs`, read-only and on its own WAL connection so the shared lock is never held:
+    - app version; DB path, size, schema vX/Y and `quick_check`;
+    - Claude CLI path and version, plus whether a credentials file exists (never read);
+    - Git version, global user/email and SSH public-key names;
+    - registered `\ProjectOS\` tasks vs scheduled jobs, running/waiting/recovered runs;
+    - preview storage size, and recent failures from the audit log.
+  - `github_status` runs only on request and returns logged-in lines only (token lines are dropped).
+  - Settings that now act:
+    - `env.video_player` drives "Open latest render" in the workspace (or the Windows default app).
+    - `preview.auto_minutes` and the per-project capture app editor feed preview capture.
+    - "Keep only the 3 newest" prunes the preview storage.
+    - The policy, sidebar and appearance settings take effect directly.
+  - Not done: accent colour (a single-accent design by decision), default project directories (the approved discovery roots serve this).
 - [ ] 11. Migration upgrade tests, e2e for every page, packaging. Clean up now-unused v2 components (`Overview`, `CommandCenter`, `PreviewsPage` page part, `KnowledgePage`, widgets) once their parts have new homes.
 
 ## Design references (`design-refs/`, mechanics only: no colours, placeholder data, telemetry, "IST" or Orbitron)

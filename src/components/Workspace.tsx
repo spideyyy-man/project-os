@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, Camera, Code2, ExternalLink, Folder, GitBranch, Play, SlidersHorizontal, SquareTerminal, Timer } from "lucide-react";
+import { Bot, Camera, Code2, ExternalLink, Film, Folder, GitBranch, Play, SlidersHorizontal, SquareTerminal, Timer } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Progress, Project, ProjectSummary, RunConfig, Session, Tool } from "../types";
 import { formatPercent, timeAgo } from "../lib";
@@ -92,12 +92,14 @@ export function WorkspaceBar({ project, goTab, onError, onNotice }: { project: P
   const [session, setSession] = useState<Session | null>(null);
   const [shell, setShell] = useState("powershell");
   const [capturing, setCapturing] = useState(false);
+  const [render, setRender] = useState(false);
   const terms = useTerminals();
   useEffect(() => {
     api.projectSummaries(project.id).then(s => setSummary(s[0] ?? null)).catch(e => onError(errorMessage(e)));
     api.listRunConfigs(project.id).then(setConfigs).catch(e => onError(errorMessage(e)));
     api.listSessions(project.id).then(s => setSession(s.find(x => x.links.some(l => l.projectId === project.id && l.status === "confirmed")) ?? null)).catch(e => onError(errorMessage(e)));
     api.getSetting("terminal.default_shell").then(v => v && setShell(v)).catch(() => undefined);
+    api.listPreviews(project.id).then(c => setRender(["video-frame", "generated-image"].includes(c.find(x => x.isValid)?.captureType ?? ""))).catch(() => setRender(false));
   }, [project.id, onError]);
   const run = (p: Promise<unknown>, ok: string) => p.then(() => onNotice(ok)).catch(e => onError(errorMessage(e)));
   const hasFolder = !!project.primaryPath && summary?.folderExists !== false;
@@ -118,6 +120,7 @@ export function WorkspaceBar({ project, goTab, onError, onNotice }: { project: P
           : <button className="secondary-btn tiny" onClick={() => run(terminals.claude(project.id, null), "Claude Code started in the terminal panel")}><Bot size={13} /> Start Claude</button>}
         <button className="secondary-btn tiny" onClick={() => run(terminals.shell(shell, project.id), "Terminal opened")}><SquareTerminal size={13} /> Terminal</button>
         <button className="secondary-btn tiny" disabled={capturing} onClick={capture}><Camera size={13} /> {capturing ? "Capturing…" : "Capture preview"}</button>
+        {render && <button className="secondary-btn tiny" onClick={() => api.openLatestRender(project.id).then(f => onNotice(`Opened ${f}`)).catch(e => onError(errorMessage(e)))}><Film size={13} /> Open latest render</button>}
         <button className="secondary-btn tiny" onClick={() => run(api.openProjectFolder(project.id), "Folder opened")}><Folder size={13} /> Open folder</button>
         <button className="secondary-btn tiny" onClick={() => goTab("git")}><GitBranch size={13} /> {summary?.branch ? "Commit changes" : "Set up Git"}</button>
         {!approved && !runningPreview && <button className="secondary-btn tiny" onClick={() => goTab("preview")}><Play size={13} /> Set up a run command</button>}

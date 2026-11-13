@@ -522,8 +522,11 @@ pub fn record(conn: &Connection, previews_root: &Path, plan: &Plan, id: &str, tr
     conn.query_row(&format!("SELECT {COLS} FROM preview_captures WHERE id=?1"), [id], read_row).map_err(|e| e.to_string())
 }
 
-fn prune(conn: &Connection, root: &Path, project_id: &str) -> R<()> {
-    for (valid, keep) in [(1, KEEP_VALID), (0, KEEP_FAILED)] {
+fn prune(conn: &Connection, root: &Path, project_id: &str) -> R<()> { prune_keep(conn, root, project_id, KEEP_VALID) }
+
+/// Keeps the newest `keep_valid` valid captures (and the newest failures) of a project; older files are removed from inside `root` only.
+pub fn prune_keep(conn: &Connection, root: &Path, project_id: &str, keep_valid: usize) -> R<()> {
+    for (valid, keep) in [(1, keep_valid), (0, KEEP_FAILED)] {
         let old: Vec<(String, Option<String>, Option<String>)> = {
             let mut s = conn.prepare("SELECT id,file_path,thumbnail_path FROM preview_captures WHERE project_id=?1 AND is_valid=?2 ORDER BY captured_at DESC, rowid DESC LIMIT -1 OFFSET ?3").map_err(|e| e.to_string())?;
             let rows = s.query_map(params![project_id, valid, keep as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?;
