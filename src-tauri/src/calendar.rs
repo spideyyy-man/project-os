@@ -122,3 +122,85 @@ mod tests {
         assert!(list_reminders(&c, "2026-11-01", "2026-11-30").unwrap()[0].done);
     }
 }
+
+// ---------- v3: read-only activity history for the calendar ----------
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryItem {
+    pub at: i64, pub end: Option<i64>,
+    /// claude | commit | prompt | terminal | task | project
+    pub kind: String,
+    pub title: String, pub detail: String,
+    pub project_id: Option<String>, pub project_name: Option<String>,
+    /// Only for Claude sessions: the transcript was written in the last 10 minutes.
+    pub ongoing: bool,
+}
+
+/// Everything recorded in [from, to) (unix seconds; the caller passes local-day boundaries), oldest first.
+/// Only stored records are returned; nothing is inferred. Project events that mirror another source
+/// ("claude" launches, "git" imports) are left out so the same work is not counted twice.
+pub fn history(conn: &Connection, from: i64, to: i64) -> R<Vec<HistoryItem>> {
+    if to <= from || to - from > 62 * 86400 { return Err("Choose a range of up to two months".into()); }
+    let now = crate::util::now();
+    let mut out: Vec<HistoryItem> = Vec::new();
+    let pname = "(SELECT name FROM projects WHERE id=";
+    // Claude sessions overlapping the range (one row per session, its confirmed project if any).
+    let mut s = conn.prepare(&format!(
+        "SELECT x.id, x.st, x.en, x.summary, x.first_prompt, x.user_messages, x.file_mtime, x.pid, {pname}x.pid)
+         FROM (SELECT c.*, COALESCE(c.started_at, c.file_mtime) AS st, MAX(COALESCE(c.ended_at,0), c.file_mtime) AS en,
+                 (SELECT project_id FROM session_project_links WHERE session_id=c.id AND status='confirmed' ORDER BY project_id LIMIT 1) AS pid
+               FROM claude_sessions c) x
+         WHERE x.st < ?2 AND x.en >= ?1")).map_err(e)?;
+    let rows = s.query_map(params![from, to], |r| Ok((r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?))).map_err(e)?;
+    for row in rows {
+        let (start, end, summary, first, prompts, mtime, pid, pn) = row.map_err(e)?;
+        let title = if summary.trim().is_empty() { first.chars().take(140).collect() } else { summary };
+        out.push(HistoryItem { at: start, end: (end > start).then_some(end), kind: "claude".into(), title: if title.trim().is_empty() { "Claude session".into() } else { title },
+            detail: format!("{prompts} prompt{}", if prompts == 1 { "" } else { "s" }), project_id: pid, project_name: pn, ongoing: now - mtime <= 600 });
+    }
+    let simple: [(&str, String); 5] = [
+        ("commit", format!("SELECT committed_at, NULL, subject, substr(hash,1,7) || ' · ' || author, project_id, {pname}project_id) FROM git_events WHERE committed_at >= ?1 AND committed_at < ?2")),
+        ("prompt", format!("SELECT COALESCE(x.started_at, x.created_at), x.ended_at, j.name, 'Scheduled prompt · ' || replace(x.status,'_',' '), j.project_id, {pname}j.project_id)
+            FROM job_executions x JOIN scheduled_jobs j ON j.id=x.job_id WHERE COALESCE(x.started_at, x.created_at) >= ?1 AND COALESCE(x.started_at, x.created_at) < ?2")),
+        ("terminal", format!("SELECT started_at, ended_at, title, CASE kind WHEN 'preview' THEN 'Dev server' ELSE 'Terminal' END, project_id, {pname}project_id)
+            FROM terminal_log WHERE kind <> 'claude' AND started_at >= ?1 AND started_at < ?2")),
+        ("task", format!("SELECT completed_at, NULL, title, 'Task completed', project_id, {pname}project_id) FROM tasks WHERE completed_at >= ?1 AND completed_at < ?2")),
+        ("project", format!("SELECT created_at, NULL, message, event_type, project_id, {pname}project_id) FROM project_events WHERE event_type NOT IN ('claude','git') AND created_at >= ?1 AND created_at < ?2")),
+    ];
+    for (kind, sql) in simple {
+        let mut s = conn.prepare(&sql).map_err(e)?;
+        let rows = s.query_map(params![from, to], |r| Ok(HistoryItem { at: r.get(0)?, end: r.get(1)?, kind: kind.into(), title: r.get(2)?, detail: r.get(3)?,
+            project_id: r.get(4)?, project_name: r.get(5)?, ongoing: false })).map_err(e)?;
+        for row in rows { out.push(row.map_err(e)?); }
+    }
+    out.sort_by(|a, b| a.at.cmp(&b.at).then(a.kind.cmp(&b.kind)));
+    out.truncate(3000);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use crate::db::memory;
+    use crate::projects::{create_project, tests_input};
+
+    #[test]
+    fn history_returns_only_records_in_range_without_double_counting() {
+        let c = memory();
+        let p = create_project(&c, &tests_input("Atlas")).unwrap();
+        let day = 1_600_000_000; // a fixed past day (not today, so the project "created" event falls outside it)
+        c.execute("INSERT INTO git_events(project_id,hash,author,committed_at,subject) VALUES(?1,'abcdef1234','me',?2,'Fix parser')", params![p.id, day + 3600]).unwrap();
+        c.execute("INSERT INTO git_events(project_id,hash,author,committed_at,subject) VALUES(?1,'bbbbbbb999','me',?2,'Next day')", params![p.id, day + 90000]).unwrap();
+        c.execute("INSERT INTO claude_sessions(id,file_path,started_at,ended_at,first_prompt,user_messages,file_mtime,discovered_at) VALUES('s1','f',?1,?2,'Refactor auth',3,?2,0)", params![day - 600, day + 1200]).unwrap();
+        c.execute("INSERT INTO session_project_links(session_id,project_id,status,method) VALUES('s1',?1,'confirmed','folder')", [&p.id]).unwrap();
+        c.execute("INSERT INTO terminal_log(id,project_id,kind,title,cwd,started_at) VALUES('t1',?1,'claude','claude','.',?2)", params![p.id, day + 100]).unwrap(); // same work as the session
+        c.execute("INSERT INTO project_events(project_id,event_type,message,created_at) VALUES(?1,'git','Imported 2 commits',?2)", params![p.id, day + 4000]).unwrap(); // mirrors commits
+        let h = history(&c, day, day + 86400).unwrap();
+        let kinds: Vec<&str> = h.iter().map(|x| x.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["claude", "commit"]); // session overlapping midnight counts; mirrored records do not; tomorrow's commit does not
+        assert_eq!((h[0].title.as_str(), h[0].project_name.as_deref(), h[0].detail.as_str()), ("Refactor auth", Some("Atlas"), "3 prompts"));
+        assert_eq!(h[1].detail, "abcdef1 · me");
+        assert!(history(&c, day, day).is_err() && history(&c, day, day + 90 * 86400).is_err());
+    }
+}

@@ -350,6 +350,7 @@ fn auto_capture(app: &AppHandle, url: &str) {
 #[tauri::command] fn git_commit_file_diff(project_id: String, hash: String, path: String, db: State<Db>) -> R<String> { with(&db, |c| gitops::commit_file_diff(c, &project_id, &hash, &path)) }
 #[tauri::command] fn git_delete_branch(project_id: String, name: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::delete_branch(c, &project_id, &name)) }
 #[tauri::command] fn job_repos(project_id: String, db: State<Db>) -> R<Vec<String>> { with(&db, |c| automation::project_repos(c, &project_id)) }
+#[tauri::command] fn calendar_history(from: i64, to: i64, db: State<Db>) -> R<Vec<calendar::HistoryItem>> { with(&db, |c| calendar::history(c, from, to)) }
 #[tauri::command] fn project_summaries(project_id: Option<String>, db: State<Db>) -> R<Vec<activity::ProjectSummary>> { with(&db, |c| activity::project_summaries(c, project_id.as_deref())) }
 #[tauri::command] fn latest_previews(db: State<Db>) -> R<Vec<capture::Capture>> { with(&db, capture::latest_valid) }
 #[tauri::command] fn preview_image(id: String, thumb: bool, db: State<Db>) -> R<String> { let root = previews_root(&db); with(&db, |c| capture::image_data_url(c, &root, &id, thumb)) }
@@ -450,7 +451,7 @@ fn main() {
             list_events, save_event, delete_event, mark_notifications, notifications_poll, timer_get, timer_start, timer_pause, timer_stop,
             get_analytics, write_export, list_backups, restore_backup, data_location,
             capture_preview, list_previews, latest_previews, preview_image, project_summaries,
-            git_history, git_commit_detail, git_commit_file_diff, git_delete_branch, job_repos
+            git_history, git_commit_detail, git_commit_file_diff, git_delete_branch, job_repos, calendar_history
         ])
         .build(tauri::generate_context!())
         .expect("error while building Project OS");

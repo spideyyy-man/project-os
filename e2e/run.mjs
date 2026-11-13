@@ -209,6 +209,7 @@ await step("11. Claude sessions (Settings → AI & agents): discover, auto-linke
 
 await step("12. Calendar: overlapping blocks flagged, reminder added", async () => {
   await nav("Calendar");
+  await page.getByRole("radio", { name: "Planner" }).click();
   const block = page.locator("form.panel", { hasText: "Block time" });
   await block.getByLabel("Project").selectOption({ label: "Demo App" });
   await block.getByLabel("Start").fill("09:00"); await block.getByLabel("Minutes").fill("90");
@@ -425,8 +426,21 @@ await step("21. Tasks & notes: personal task, note autosave, scratchpad", async 
   await page.keyboard.press("Escape");
 });
 
-await step("22. Calendar: personal event in week view", async () => {
+await step("22. Calendar: time travel into today, then a personal event in week view", async () => {
   await nav("Calendar");
+  await page.getByRole("radio", { name: "Time travel" }).click();
+  const todayCell = page.locator(".tt-cell.today");
+  await todayCell.locator(".tt-marks").waitFor(); // recorded activity is marked
+  await page.screenshot({ path: path.join(shots, "22-month.png") });
+  await todayCell.click();
+  await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, "22-warp.png") }); // mid-transition
+  await page.locator(".tt-day .chip", { hasText: "Today so far" }).waitFor({ timeout: 5000 });
+  await page.locator(".tt-row.tk-commit").first().waitFor(); await noError(); // commits imported earlier, from stored records only
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(shots, "22-day.png") });
+  await page.getByRole("button", { name: /^\S+ \d{4}$/ }).first().click(); // back to the month (button shows "Month Year")
+  await page.locator(".tt-month").waitFor();
+  await page.getByRole("radio", { name: "Planner" }).click();
   await page.getByRole("button", { name: "Event", exact: true }).click();
   await page.locator("form.modal").getByLabel("Title").fill("Team standup");
   await page.locator("form.modal").getByRole("button", { name: "Save" }).click();
