@@ -224,12 +224,23 @@ await step("12. Calendar: overlapping blocks flagged, reminder added", async () 
 
 await step("13. Automations: job → run → result approval → completed", async () => {
   await nav("Prompt Scheduler");
-  await page.getByRole("button", { name: "New job" }).click();
-  await page.getByLabel("Name").fill("Risk review");
+  // The desk clock shows real local time, 12-hour with seconds.
+  const clock = await page.locator(".desk-clock-face").textContent();
+  if (!/\d{2}:\d{2}:\d{2}\s*(AM|PM)/.test(clock ?? "")) throw new Error(`clock format: ${clock}`);
+  await page.getByLabel("Prompt title").fill("Risk review");
+  await page.screenshot({ path: path.join(shots, "13-workbench.png") });
   await page.getByLabel("Prompt", { exact: true }).fill("Summarise risks. Do not modify files.");
-  await page.getByRole("button", { name: "Save as draft" }).click();
-  await expectText("Job created as draft"); await noError();
-  await page.getByRole("button", { name: "Run now" }).click();
+  await page.getByLabel("Repeat").selectOption("manual"); // on demand: no Windows scheduled task is created by the test
+  await page.getByRole("button", { name: "Pin to board" }).click();
+  await expectText("Pinned."); await noError();
+  await page.locator(".memo", { hasText: "Risk review" }).waitFor();
+  await page.getByRole("button", { name: "Expand board" }).click();
+  await page.locator(".sched-stage.board-open").waitFor();
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(shots, "13-board.png") });
+  await page.locator(".memo", { hasText: "Risk review" }).getByRole("button", { name: "Run now" }).click();
+  await page.keyboard.press("Escape");
+  await page.locator(".sched-stage.board-open").waitFor({ state: "detached" });
   await page.getByRole("tab", { name: /Approvals/ }).click();
   await page.locator(".session-row", { hasText: "Review the result" }).waitFor({ timeout: 30000 });
   if (!(await page.locator("pre.report", { hasText: "FAKE CLAUDE" }).count())) {

@@ -25,6 +25,8 @@ pub struct Job {
     pub requires_approval: bool, pub status: String, pub os_task: Option<String>, pub created_at: i64, pub updated_at: i64,
     /// Some = resume this Claude session non-interactively (`-p --resume`); None = a new one-shot run.
     pub session_id: Option<String>, pub max_retries: i64,
+    /// Optional nested Git repository (relative to the project folder) that the run works in.
+    pub repo_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -33,6 +35,7 @@ pub struct JobInput {
     pub project_id: String, pub task_id: Option<String>, pub name: String, pub prompt: String, pub schedule: String,
     pub run_day: Option<String>, pub run_time: Option<String>, pub weekday: Option<i64>, pub permission_mode: String, pub requires_approval: bool,
     #[serde(default)] pub session_id: Option<String>, #[serde(default)] pub max_retries: i64,
+    #[serde(default)] pub repo_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -40,6 +43,8 @@ pub struct JobInput {
 pub struct Execution {
     pub id: i64, pub job_id: String, pub status: String, pub trigger: String, pub attempt: i64, pub pid: Option<i64>,
     pub started_at: Option<i64>, pub ended_at: Option<i64>, pub exit_code: Option<i64>, pub output: String, pub error: String, pub created_at: i64,
+    /// The Claude session this run resumed (None = a new Claude process was started).
+    pub session_used: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -84,10 +89,10 @@ pub fn gate(policy: &str, permission_mode: &str, requires_approval: bool) -> Gat
 }
 
 // ---------- jobs ----------
-const JSELECT: &str = "SELECT id,project_id,task_id,name,prompt,schedule,run_day,run_time,weekday,permission_mode,requires_approval,status,os_task,created_at,updated_at,session_id,max_retries FROM scheduled_jobs";
+const JSELECT: &str = "SELECT id,project_id,task_id,name,prompt,schedule,run_day,run_time,weekday,permission_mode,requires_approval,status,os_task,created_at,updated_at,session_id,max_retries,repo_path FROM scheduled_jobs";
 fn jread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
     Ok(Job { id: r.get(0)?, project_id: r.get(1)?, task_id: r.get(2)?, name: r.get(3)?, prompt: r.get(4)?, schedule: r.get(5)?, run_day: r.get(6)?, run_time: r.get(7)?,
-        weekday: r.get(8)?, permission_mode: r.get(9)?, requires_approval: r.get::<_, i64>(10)? != 0, status: r.get(11)?, os_task: r.get(12)?, created_at: r.get(13)?, updated_at: r.get(14)?, session_id: r.get(15)?, max_retries: r.get(16)? })
+        weekday: r.get(8)?, permission_mode: r.get(9)?, requires_approval: r.get::<_, i64>(10)? != 0, status: r.get(11)?, os_task: r.get(12)?, created_at: r.get(13)?, updated_at: r.get(14)?, session_id: r.get(15)?, max_retries: r.get(16)?, repo_path: r.get(17)? })
 }
 
 pub fn get_job(conn: &Connection, id: &str) -> R<Job> {
@@ -116,6 +121,7 @@ fn validate_job(conn: &Connection, i: &JobInput) -> R<()> {
     }
     project_dir(conn, &i.project_id)?; // jobs only run inside a registered, existing project folder
     if !(0..=5).contains(&i.max_retries) { return Err("Retries must be between 0 and 5".into()); }
+    if let Some(rel) = i.repo_path.as_deref().filter(|r| !r.trim().is_empty()) { repo_dir(conn, &i.project_id, rel)?; }
     if let Some(sid) = i.session_id.as_deref().filter(|s| !s.is_empty()) {
         if !crate::claude::is_uuid(sid) { return Err("Invalid session id".into()); }
         let ok: i64 = conn.query_row("SELECT COUNT(*) FROM claude_sessions WHERE id=?1", [sid], |r| r.get(0)).map_err(e)?;
@@ -136,6 +142,7 @@ pub fn create_job(conn: &Connection, i: &JobInput) -> R<Job> {
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'draft',?12,?12,?13,?14)",
         params![id, i.project_id, i.task_id, i.name.trim(), i.prompt, i.schedule, i.run_day, i.run_time, i.weekday, i.permission_mode, i.requires_approval as i64, t,
             i.session_id.as_deref().filter(|s| !s.is_empty()), i.max_retries]).map_err(e)?;
+    conn.execute("UPDATE scheduled_jobs SET repo_path=?1 WHERE id=?2", params![i.repo_path.as_deref().map(str::trim).filter(|r| !r.is_empty()), id]).map_err(e)?;
     audit(conn, "user", "job.create", &id, &format!("{} ({}, {})", i.name.trim(), i.schedule, i.permission_mode))?;
     get_job(conn, &id)
 }
@@ -149,9 +156,9 @@ pub fn update_job(conn: &Connection, id: &str, i: &JobInput) -> R<Job> {
     // Approvals were given for the old prompt; they must not carry over to the edited one.
     conn.execute("UPDATE approval_requests SET status='rejected', note='job edited', decided_at=?1 WHERE status='pending' AND kind='run_job' AND execution_id IN (SELECT id FROM job_executions WHERE job_id=?2)", params![now(), id]).map_err(e)?;
     conn.execute("UPDATE job_executions SET status='cancelled', ended_at=?1, error='Job was edited before this run started' WHERE job_id=?2 AND status='pending_approval'", params![now(), id]).map_err(e)?;
-    conn.execute("UPDATE scheduled_jobs SET task_id=?1,name=?2,prompt=?3,schedule=?4,run_day=?5,run_time=?6,weekday=?7,permission_mode=?8,requires_approval=?9,status='draft',updated_at=?10,session_id=?12,max_retries=?13 WHERE id=?11",
+    conn.execute("UPDATE scheduled_jobs SET task_id=?1,name=?2,prompt=?3,schedule=?4,run_day=?5,run_time=?6,weekday=?7,permission_mode=?8,requires_approval=?9,status='draft',updated_at=?10,session_id=?12,max_retries=?13,repo_path=?14 WHERE id=?11",
         params![i.task_id, i.name.trim(), i.prompt, i.schedule, i.run_day, i.run_time, i.weekday, i.permission_mode, i.requires_approval as i64, now(), id,
-            i.session_id.as_deref().filter(|s| !s.is_empty()), i.max_retries]).map_err(e)?;
+            i.session_id.as_deref().filter(|s| !s.is_empty()), i.max_retries, i.repo_path.as_deref().map(str::trim).filter(|r| !r.is_empty())]).map_err(e)?;
     audit(conn, "user", "job.update", id, "edited; returned to draft")?;
     get_job(conn, id)
 }
@@ -167,10 +174,10 @@ pub fn delete_job(conn: &Connection, id: &str) -> R<()> {
 }
 
 // ---------- executions & approvals ----------
-const XSELECT: &str = "SELECT id,job_id,status,trigger,attempt,pid,started_at,ended_at,exit_code,output,error,created_at FROM job_executions";
+const XSELECT: &str = "SELECT id,job_id,status,trigger,attempt,pid,started_at,ended_at,exit_code,output,error,created_at,session_used FROM job_executions";
 fn xread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Execution> {
     Ok(Execution { id: r.get(0)?, job_id: r.get(1)?, status: r.get(2)?, trigger: r.get(3)?, attempt: r.get(4)?, pid: r.get(5)?, started_at: r.get(6)?,
-        ended_at: r.get(7)?, exit_code: r.get(8)?, output: r.get(9)?, error: r.get(10)?, created_at: r.get(11)? })
+        ended_at: r.get(7)?, exit_code: r.get(8)?, output: r.get(9)?, error: r.get(10)?, created_at: r.get(11)?, session_used: r.get(12)? })
 }
 
 pub fn get_execution(conn: &Connection, id: i64) -> R<Execution> {
@@ -200,6 +207,9 @@ pub fn request_run(conn: &Connection, job_id: &str, trigger: &str, attempt: i64)
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(e)?;
     let busy: i64 = tx.query_row("SELECT COUNT(*) FROM job_executions WHERE job_id=?1 AND status IN ('executing','pending_approval')", [job_id], |r| r.get(0)).map_err(e)?;
     if busy > 0 { return Err("This job already has a run in progress or waiting for approval".into()); }
+    let other: Option<String> = tx.query_row("SELECT j.name FROM job_executions x JOIN scheduled_jobs j ON j.id=x.job_id WHERE j.project_id=?1 AND x.status IN ('executing','pending_approval') LIMIT 1",
+        [&job.project_id], |r| r.get(0)).optional().map_err(e)?;
+    if let Some(n) = other { return Err(format!("“{n}” is already running or waiting for approval in this project; only one prompt per project runs at a time")); }
     tx.execute("INSERT INTO job_executions(job_id,status,trigger,attempt,prompt,permission_mode,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![job_id, status, trigger, attempt, job.prompt, job.permission_mode, now()]).map_err(e)?;
     let id = tx.last_insert_rowid();
@@ -411,6 +421,9 @@ pub fn schedule_job(conn: &Connection, job_id: &str, today: &str) -> R<Job> {
     if today.is_empty() || day_number(today).is_none() { return Err("Invalid date".into()); }
     let job = get_job(conn, job_id)?;
     if job.schedule == "manual" { return Err("Manual jobs run only with “Run now”".into()); }
+    if let Some(other) = active_job_conflict(conn, &job.project_id, job_id)? {
+        return Err(format!("“{other}” is already the active scheduled prompt for this project. Finish, pause or delete it first."));
+    }
     if let Gate::Deny(r) = gate(&policy(conn)?, &job.permission_mode, job.requires_approval) { return Err(r); }
     if job.schedule == "once" {
         let when = format!("{} {}", job.run_day.clone().unwrap_or_default(), job.run_time.clone().unwrap_or_default());
@@ -427,7 +440,11 @@ pub fn schedule_job(conn: &Connection, job_id: &str, today: &str) -> R<Job> {
     let _ = std::fs::remove_file(&file);
     let out = out?;
     if !out.status.success() { return Err(format!("Task Scheduler refused the job: {}", String::from_utf8_lossy(&out.stderr).trim())); }
-    conn.execute("UPDATE scheduled_jobs SET status='scheduled', os_task=?1, updated_at=?2 WHERE id=?3", params![name, now(), job_id]).map_err(e)?;
+    // The unique index is the real guard (another process could have scheduled one meanwhile): undo the OS task if it refuses.
+    if let Err(x) = conn.execute("UPDATE scheduled_jobs SET status='scheduled', os_task=?1, updated_at=?2 WHERE id=?3", params![name, now(), job_id]) {
+        let _ = unregister_os_task(conn, job_id);
+        return Err(if x.to_string().contains("UNIQUE") { "Another prompt was just scheduled for this project; only one can be active".into() } else { e(x) });
+    }
     audit(conn, "user", "job.schedule", job_id, &format!("registered {name}"))?;
     get_job(conn, job_id)
 }
@@ -468,7 +485,13 @@ pub fn start_blocking(conn: &Connection, exec_id: i64) -> R<Execution> {
     let (prompt, mode): (String, String) = conn.query_row("SELECT prompt, permission_mode FROM job_executions WHERE id=?1", [exec_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?;
     // The policy may have been tightened between the request/approval and now.
     if let Gate::Deny(reason) = gate(&policy(conn)?, &mode, job.requires_approval) { return finish(conn, exec_id, &job, None, String::new(), format!("Not started: {reason}")); }
-    let done = match invocation(conn, &prompt, &mode, &job.project_id, job.session_id.as_deref()) {
+    let session = resolve_session(conn, &job)?;
+    conn.execute("UPDATE job_executions SET session_used=?1 WHERE id=?2", params![session, exec_id]).map_err(e)?;
+    let inv = invocation(conn, &prompt, &mode, &job.project_id, session.as_deref()).and_then(|mut inv| {
+        if let Some(rel) = job.repo_path.as_deref() { inv.cwd = repo_dir(conn, &job.project_id, rel)?; }
+        Ok(inv)
+    });
+    let done = match inv {
         Ok(inv) => run_process(conn, exec_id, &inv, TIMEOUT)?,
         Err(err) => finish(conn, exec_id, &job, None, String::new(), err)?,
     };
@@ -478,6 +501,64 @@ pub fn start_blocking(conn: &Connection, exec_id: i64) -> R<Execution> {
         if let Ok((next, true)) = request_run(conn, &job.id, "retry", done.attempt + 1) { return start_blocking(conn, next.id); }
     }
     Ok(done)
+}
+
+/// Another job of this project that is already the active scheduled prompt (its name), if any.
+pub fn active_job_conflict(conn: &Connection, project_id: &str, except_job: &str) -> R<Option<String>> {
+    conn.query_row("SELECT name FROM scheduled_jobs WHERE project_id=?1 AND status='scheduled' AND id<>?2 LIMIT 1", params![project_id, except_job], |r| r.get(0)).optional().map_err(e)
+}
+
+/// The Claude session a run should continue, decided at run time:
+/// 1. the session explicitly chosen for the job, if its transcript still exists;
+/// 2. otherwise the most recently active session confirmed-linked to the project whose transcript exists and that is not in use
+///    (no transcript write in the last 10 minutes, so a run never interleaves with someone typing in that session);
+/// 3. otherwise None: a new Claude process starts in the project folder. A session is never invented.
+pub fn resolve_session(conn: &Connection, job: &Job) -> R<Option<String>> {
+    let exists = |id: &str| -> R<Option<i64>> {
+        let row: Option<(String, i64)> = conn.query_row("SELECT file_path, file_mtime FROM claude_sessions WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(e)?;
+        Ok(row.filter(|(f, _)| Path::new(f).is_file()).map(|(_, m)| m))
+    };
+    if let Some(sid) = job.session_id.as_deref() { if exists(sid)?.is_some() { return Ok(Some(sid.to_string())); } }
+    let mut s = conn.prepare("SELECT c.id FROM claude_sessions c JOIN session_project_links k ON k.session_id=c.id AND k.status='confirmed'
+        WHERE k.project_id=?1 ORDER BY MAX(COALESCE(c.ended_at,0), c.file_mtime) DESC").map_err(e)?;
+    let ids: Vec<String> = s.query_map([&job.project_id], |r| r.get(0)).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e)?;
+    for id in ids {
+        if let Some(mtime) = exists(&id)? { if now() - mtime > 600 { return Ok(Some(id)); } }
+    }
+    Ok(None)
+}
+
+/// A nested Git repository inside the project (relative path); refuses anything outside the project folder.
+pub fn repo_dir(conn: &Connection, project_id: &str, rel: &str) -> R<std::path::PathBuf> {
+    let rel = rel.trim();
+    if rel.contains("..") || Path::new(rel).is_absolute() || rel.contains(':') { return Err("Repository must be a folder inside the project".into()); }
+    let root = project_dir(conn, project_id)?.canonicalize().map_err(e)?;
+    let dir = root.join(rel).canonicalize().map_err(|_| format!("Repository folder “{rel}” does not exist"))?;
+    if !dir.starts_with(&root) { return Err("Repository must be a folder inside the project".into()); }
+    if !dir.join(".git").exists() { return Err(format!("“{rel}” is not a Git repository")); }
+    Ok(crate::devenv::plain(dir))
+}
+
+/// Git repositories in the project: "" for the project folder itself, then nested ones (depth ≤ 3, no symlinks, skipping excluded folders).
+pub fn project_repos(conn: &Connection, project_id: &str) -> R<Vec<String>> {
+    let root = project_dir(conn, project_id)?;
+    let ex = crate::scan::excludes(conn).map_err(e)?;
+    let mut out = Vec::new();
+    if root.join(".git").exists() { out.push(String::new()); }
+    fn walk(base: &Path, d: &Path, depth: usize, ex: &std::collections::HashSet<String>, out: &mut Vec<String>) {
+        if depth > 3 || out.len() > 50 { return; }
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for en in rd.flatten() {
+            let Ok(ft) = en.file_type() else { continue };
+            let name = en.file_name().to_string_lossy().to_lowercase();
+            if !ft.is_dir() || name.starts_with('.') || ex.contains(&name) { continue; }
+            let p = en.path();
+            if p.join(".git").exists() { out.push(p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/")); }
+            walk(base, &p, depth + 1, ex, out);
+        }
+    }
+    walk(&root, &root, 1, &ex, &mut out);
+    Ok(out)
 }
 
 fn get_execution_mode(conn: &Connection, exec_id: i64) -> R<Option<String>> {
@@ -511,7 +592,7 @@ mod tests {
     }
     fn job(project: &str, mode: &str) -> JobInput {
         JobInput { project_id: project.into(), task_id: None, name: "Nightly review".into(), prompt: "Review the diff & summarise \"risks\"".into(), schedule: "manual".into(),
-            run_day: None, run_time: None, weekday: None, permission_mode: mode.into(), requires_approval: false, session_id: None, max_retries: 0 }
+            run_day: None, run_time: None, weekday: None, permission_mode: mode.into(), requires_approval: false, session_id: None, max_retries: 0, repo_path: None }
     }
 
     #[test]
@@ -649,7 +730,7 @@ mod tests {
     #[test]
     fn task_xml_and_occurrences() {
         let j = Job { id: "abc".into(), project_id: "p".into(), task_id: None, name: "Review <&>".into(), prompt: "".into(), schedule: "weekly".into(), run_day: None,
-            run_time: Some("09:30".into()), weekday: Some(0), permission_mode: "plan".into(), requires_approval: true, status: "draft".into(), os_task: None, created_at: 0, updated_at: 0, session_id: None, max_retries: 0 };
+            run_time: Some("09:30".into()), weekday: Some(0), permission_mode: "plan".into(), requires_approval: true, status: "draft".into(), os_task: None, created_at: 0, updated_at: 0, session_id: None, max_retries: 0, repo_path: None };
         let xml = task_xml(&j, "C:\\Program Files\\Project OS\\project-os.exe", "2026-11-10").unwrap();
         assert!(xml.contains("<Monday />") && xml.contains("2026-11-10T09:30:00") && xml.contains("Review &lt;&amp;&gt;") && xml.contains("--run-job abc"));
         assert_eq!(occurrences(&j, "2026-11-01", "2026-11-30"), vec!["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]);
@@ -667,7 +748,7 @@ mod os_check {
     #[ignore]
     fn schtasks_accepts_xml() {
         let j = super::Job { id: "selftest-0000".into(), project_id: "p".into(), task_id: None, name: "Project OS self-test".into(), prompt: "".into(), schedule: "weekly".into(),
-            run_day: None, run_time: Some("03:15".into()), weekday: Some(6), permission_mode: "plan".into(), requires_approval: true, status: "draft".into(), os_task: None, created_at: 0, updated_at: 0, session_id: None, max_retries: 0 };
+            run_day: None, run_time: Some("03:15".into()), weekday: Some(6), permission_mode: "plan".into(), requires_approval: true, status: "draft".into(), os_task: None, created_at: 0, updated_at: 0, session_id: None, max_retries: 0, repo_path: None };
         let xml = super::task_xml(&j, r"C:\Windows\System32\where.exe", "2026-11-10").unwrap();
         let file = std::env::temp_dir().join("projectos-selftest.xml");
         let mut bytes = vec![0xFF, 0xFE];
@@ -682,5 +763,95 @@ mod os_check {
         println!("delete: {}", String::from_utf8_lossy(&d.stdout).trim());
         std::fs::remove_file(file).ok();
         assert!(c.status.success() && d.status.success());
+    }
+}
+
+#[cfg(test)]
+mod scheduler_v3 {
+    use super::*;
+    use crate::db::memory;
+    use crate::projects::{create_project, tests_input};
+
+    fn project(c: &Connection, name: &str) -> (String, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("projos-sched-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut i = tests_input(name); i.path = Some(dir.to_string_lossy().to_string());
+        (create_project(c, &i).unwrap().id, dir)
+    }
+    fn input(p: &str, name: &str) -> JobInput {
+        JobInput { project_id: p.into(), task_id: None, name: name.into(), prompt: "Summarise risks".into(), schedule: "manual".into(), run_day: None, run_time: None, weekday: None,
+            permission_mode: "plan".into(), requires_approval: false, session_id: None, max_retries: 0, repo_path: None }
+    }
+
+    #[test]
+    fn one_active_scheduled_prompt_per_project_is_a_database_rule() {
+        let c = memory();
+        let (a, _) = project(&c, "A"); let (b, _) = project(&c, "B");
+        let j1 = create_job(&c, &input(&a, "first")).unwrap();
+        let j2 = create_job(&c, &input(&a, "second")).unwrap();
+        let j3 = create_job(&c, &input(&b, "other project")).unwrap();
+        c.execute("UPDATE scheduled_jobs SET status='scheduled' WHERE id=?1", [&j1.id]).unwrap();
+        assert_eq!(active_job_conflict(&c, &a, &j2.id).unwrap().as_deref(), Some("first"));
+        assert!(active_job_conflict(&c, &a, &j1.id).unwrap().is_none());
+        // Even a direct write cannot create a second active prompt for the project...
+        assert!(c.execute("UPDATE scheduled_jobs SET status='scheduled' WHERE id=?1", [&j2.id]).is_err());
+        // ...but another project, or once the first is paused, is fine.
+        c.execute("UPDATE scheduled_jobs SET status='scheduled' WHERE id=?1", [&j3.id]).unwrap();
+        c.execute("UPDATE scheduled_jobs SET status='paused' WHERE id=?1", [&j1.id]).unwrap();
+        c.execute("UPDATE scheduled_jobs SET status='scheduled' WHERE id=?1", [&j2.id]).unwrap();
+    }
+
+    #[test]
+    fn only_one_prompt_runs_per_project_at_a_time() {
+        let c = memory();
+        let (a, _) = project(&c, "A"); let (b, _) = project(&c, "B");
+        let j1 = create_job(&c, &input(&a, "first")).unwrap();
+        let j2 = create_job(&c, &input(&a, "second")).unwrap();
+        let j3 = create_job(&c, &input(&b, "elsewhere")).unwrap();
+        let (x, started) = request_run(&c, &j1.id, "manual", 1).unwrap();
+        assert!(started);
+        assert!(request_run(&c, &j2.id, "manual", 1).unwrap_err().contains("only one prompt per project"));
+        assert!(request_run(&c, &j3.id, "manual", 1).is_ok()); // another project runs in parallel
+        // The trigger refuses even a raw insert that bypasses request_run.
+        let raw = c.execute("INSERT INTO job_executions(job_id,status,trigger,created_at) VALUES(?1,'executing','manual',0)", [&j2.id]);
+        assert!(raw.unwrap_err().to_string().contains("already running"));
+        // Finishing releases the project.
+        c.execute("UPDATE job_executions SET status='completed' WHERE id=?1", [x.id]).unwrap();
+        assert!(request_run(&c, &j2.id, "manual", 1).is_ok());
+    }
+
+    #[test]
+    fn session_resolution_prefers_explicit_then_latest_idle_then_new() {
+        let c = memory();
+        let (a, dir) = project(&c, "A");
+        let mk = |id: &str, age: i64| {
+            let f = dir.join(format!("{id}.jsonl"));
+            std::fs::write(&f, "{}").unwrap();
+            c.execute("INSERT INTO claude_sessions(id,file_path,file_mtime,ended_at,discovered_at) VALUES(?1,?2,?3,?3,0)", params![id, f.to_string_lossy(), now() - age]).unwrap();
+            c.execute("INSERT INTO session_project_links(session_id,project_id,status,method) VALUES(?1,?2,'confirmed','folder')", params![id, a]).unwrap();
+        };
+        let mut job = get_job(&c, &create_job(&c, &input(&a, "j")).unwrap().id).unwrap();
+        assert_eq!(resolve_session(&c, &job).unwrap(), None); // nothing linked: a new Claude process
+        mk("00000000-0000-4000-8000-000000000001", 7200); // older, idle
+        mk("00000000-0000-4000-8000-000000000002", 30);   // newest, but in use right now
+        assert_eq!(resolve_session(&c, &job).unwrap().as_deref(), Some("00000000-0000-4000-8000-000000000001"));
+        job.session_id = Some("00000000-0000-4000-8000-000000000002".into());
+        assert_eq!(resolve_session(&c, &job).unwrap().as_deref(), Some("00000000-0000-4000-8000-000000000002")); // explicit choice wins
+        job.session_id = Some("00000000-0000-4000-8000-000000000009".into()); // chosen session no longer exists: fall back
+        assert_eq!(resolve_session(&c, &job).unwrap().as_deref(), Some("00000000-0000-4000-8000-000000000001"));
+    }
+
+    #[test]
+    fn repositories_stay_inside_the_project() {
+        let c = memory();
+        let (a, dir) = project(&c, "A");
+        std::fs::create_dir_all(dir.join("services/api/.git")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/dep/.git")).unwrap();
+        assert_eq!(project_repos(&c, &a).unwrap(), vec!["services/api".to_string()]);
+        assert!(repo_dir(&c, &a, "services/api").is_ok());
+        assert!(repo_dir(&c, &a, "../elsewhere").is_err());
+        assert!(repo_dir(&c, &a, "services").unwrap_err().contains("not a Git repository"));
+        assert!(create_job(&c, &JobInput { repo_path: Some("C:/Windows".into()), ..input(&a, "x") }).is_err());
+        assert_eq!(create_job(&c, &JobInput { repo_path: Some("services/api".into()), ..input(&a, "x") }).unwrap().repo_path.as_deref(), Some("services/api"));
     }
 }

@@ -65,7 +65,14 @@ Decisions:
     - History is now `CommitTimeline`: Today / 7d / 30d / This month / All time, queried through `git log --since`. Compact rows (message, short hash, `09:15 AM · November 12, 2026`, file count); one commit expands at a time to show the full message, author, timestamps, copy-hash and per-file ± counts; each file opens its own diff.
   - Backend (gitops.rs only): `history`, `commit_detail`, `commit_file_diff` and `delete_branch` (`git branch -d`, current branch refused; Git refuses unmerged branches).
   - Not done: "create remote repository" (needs a GitHub connection, so it waits for Phase 10 GitHub status).
-- [ ] 6. Prompt Scheduler: pinboard/workbench, one-active-job-per-project (migration), session resolution.
+- [x] **6. Prompt Scheduler.**
+  - v10 DB rules (see DATA_MODEL): one active prompt per project; a second running prompt is refused even by raw SQL. Duplicates are paused on upgrade.
+  - Run-time session resolution (explicit, then latest idle linked, then new) and optional nested repository.
+  - UI:
+    - Cork pinboard (40%) with paper memos: pin, varied angle, title, project, repo, 12-hour time and a derived state stamp (`jobState`, tested).
+    - Expand board (button or Ctrl+B, Esc closes): the board lifts with translateZ 45px and scale 1.02 over 0.55s; the veil and workbench blur 8px, dim to .65 and scale .985; notes regrid to 3 columns (2 below 1024px) with Run / Edit / Reschedule / Schedule / Cancel / Delete.
+    - Workbench (60%): date picker, project-free/busy status, live desk clock (seconds, AM/PM, pointer tilt only in Immersive), and a paper composer (title, prompt, project required, repository optional, repeat, explicit permissions, result review) → "Pin & Schedule" (create, then register; a draft that could not be scheduled is removed) or "Pin to board" (on demand).
+  - Approvals, run history (shows the session used), audit and policy are kept as tabs.
 - [ ] 7. Notes & Tasks desk (migration: category/archived/position).
 - [ ] 8. Calendar warp + daily history aggregation.
 - [ ] 9. Analytics four-node space (no hours/tokens).

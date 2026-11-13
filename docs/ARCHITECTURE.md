@@ -85,3 +85,13 @@ Triggers:
 - Automatic: on a preview's first healthy response, at most every `preview.auto_minutes` (default 30; 0 turns it off).
 
 Images reach the webview as data URLs read only from inside the previews folder.
+
+## v3 scheduler rules (automation.rs)
+- **One active prompt per project**, enforced in SQLite (v10 index and trigger), not only in the UI. `schedule_job` checks before registering with Task Scheduler and unregisters if the index still refuses (race). `request_run` explains which prompt is busy.
+- **Session at run time** (`resolve_session`), in order:
+  1. The job's explicitly chosen session, if its transcript exists.
+  2. The most recently active confirmed-linked session whose transcript exists and has not been written in the last 10 min, so it is not in use.
+  3. Otherwise a new `claude -p` in the project folder.
+
+  The session used is recorded on the execution. A session is never invented.
+- **Repository**: optional `repo_path`, re-validated at run time (inside the project, has `.git`, no `..`).
