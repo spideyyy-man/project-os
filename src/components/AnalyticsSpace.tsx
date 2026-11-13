@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, Download, Folder, GitBranch, Lightbulb } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Bot, Download, Folder, GitBranch, Lightbulb } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { HistoryItem, Project, ProjectSummary } from "../types";
 import { clock12, localDayRange } from "../calendarDays";
 import { daySeries, lastDays, promptOutcomes, repoActivity, seriesCsv, sessionsByProject } from "../insights";
 import { stamp, timeAgo } from "../lib";
 import { useMotionLevel } from "../motion";
+import { useImmersive3D } from "../scene/palette";
+import type { SceneNode } from "./scenes/AnalyticsScene";
 import { BarChart } from "./Charts";
 
 type Node = "projects" | "repos" | "sessions" | "insights";
@@ -18,11 +20,13 @@ const NODE: Record<Node, { label: string; side: "left" | "right" | "top" | "bott
   insights: { label: "Development insights", side: "top", icon: <Lightbulb size={22} />, turn: "rotateX(-20deg) translateY(80px)" },
 };
 const RANGES = [7, 30, 60] as const;
-const ENTER_MS = 450;
+const ENTER_MS = 650;
+const AnalyticsScene = lazy(() => import("./scenes/AnalyticsScene"));
 
 /** Analytics as a small bounded space around you: four destinations, each opening a conventional detail view. */
 export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: { projects: Project[]; onOpenProject: (id: string) => void; onError: (s: string) => void; onNotice: (s: string) => void }) {
   const motion = useMotionLevel();
+  const immersive = useImmersive3D();
   const [range, setRange] = useState<(typeof RANGES)[number]>(30);
   const [history, setHistory] = useState<HistoryItem[] | null>(null);
   const [summaries, setSummaries] = useState<ProjectSummary[]>([]);
@@ -54,8 +58,19 @@ export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: {
     insights: `${sum(series.tasks)} tasks completed · ${outcomes.completed + outcomes.failed + outcomes.other} prompt runs`,
   };
 
+  const activeProjects = ordered.filter(s => s.lastActivity && s.lastActivity >= localDayRange(days[0])[0]).length;
+  const runs = outcomes.completed + outcomes.failed + outcomes.other;
+  const nodes: SceneNode[] = useMemo(() => history === null ? ORDER.map(id => ({ id, label: NODE[id].label, value: "…", caption: "Loading recorded activity" })) : [
+    { id: "projects", label: "Projects", value: String(activeProjects), caption: `with recorded activity in ${range} days` },
+    { id: "repos", label: "Repositories", value: String(sum(series.commits)), caption: `commits across ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}` },
+    { id: "sessions", label: "Claude sessions", value: String(sessions.length), caption: sessions.some(s => s.ongoing) ? "one in progress now" : `in the last ${range} days` },
+    { id: "insights", label: "Development insights", value: String(sum(series.tasks) + runs), caption: `${sum(series.tasks)} tasks completed · ${runs} prompt runs` },
+  ], [history, activeProjects, range, series, repos.length, sessions, runs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const totals = useMemo(() => series.commits.map((c, i) => c + series.sessions[i] + series.prompts[i]), [series]);
+
   const go = (n: Node) => {
     if (motion !== "full") { setOpen(n); return; }
+    if (entering) return;
     setFocus(n); setEntering(true);
     timer.current = window.setTimeout(() => { setEntering(false); setOpen(n); }, ENTER_MS);
   };
@@ -129,6 +144,26 @@ export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: {
         </div>}
       </>}
     </div></div>
+  );
+
+  if (immersive) return (
+    <div ref={stage} className={`scene-page an-stage${entering ? " entering" : ""}`} tabIndex={0} onKeyDown={key}
+      aria-label="Analytics space. Projects to the left, repositories to the right, insights above, Claude sessions below. Drag to look around." aria-roledescription="3D analytics space">
+      <Suspense fallback={<div className="scene-fill scene-loading" />}>
+        <AnalyticsScene nodes={nodes} focus={focus} entering={entering} totals={totals} caption={`Recorded activity per day · last ${range} days`} onPick={go} />
+      </Suspense>
+      {entering && <div className="scene-flash" aria-hidden="true" />}
+      <div className="scene-hud-top"><div className="depth-head an-hud-head">
+        <div><div className="eyebrow">ANALYTICS</div><h1>Development activity</h1></div>
+        <span className="hint">Drag to look around · arrows or scroll turn to a destination · Enter opens</span>
+        {rangePicker}
+      </div></div>
+      <div className="scene-hud-bottom an-hud">
+        {ORDER.map(n => <button key={n} className={`an-node side-${NODE[n].side}${focus === n ? " focus" : ""}`} onFocus={() => setFocus(n)} onClick={() => go(n)}
+          aria-label={`${NODE[n].label}: ${preview[n]}`}><span className="an-icon">{NODE[n].icon}</span><span><strong>{NODE[n].label}</strong><small>{history === null ? "Loading…" : preview[n]}</small></span></button>)}
+        {focus && <button className="primary-btn" onClick={() => go(focus)}>Open {NODE[focus].label} <ArrowRight size={15} /></button>}
+      </div>
+    </div>
   );
 
   return (

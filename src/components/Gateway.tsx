@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { LayoutGrid, PanelLeft } from "lucide-react";
 
 /** Signed steps from `sel` to `i` on a ring of `n`, in [-n/2, n/2): negative = left. */
@@ -6,15 +6,16 @@ export const ringOffset = (i: number, sel: number, n: number) => { const d = (i 
 
 export interface Portal { id: string; label: string; desc: string; icon: React.ReactNode; color: string }
 
-const STEP = 30;   // degrees between neighbouring portals
+const STEP = 30;   // degrees between neighbouring portals (CSS fallback ring)
 const RADIUS = 600; // the viewer stands inside the arc; portals face inward
+const GatewayScene = lazy(() => import("./scenes/GatewayScene"));
 
 /**
- * Entrance environment: portals on a 3D ring (pure CSS transforms, GPU-composited, no WebGL).
- * Arrow keys / wheel rotate, Enter or click travels through the portal; Escape switches to the sidebar.
- * Opening it from the app plays the travel in reverse. `flat` (reduced motion or user choice) shows a 2D grid.
+ * Entrance environment: a WebGL rotunda of portal arches around you (`webgl`), a CSS ring when WebGL is missing,
+ * or a 2D grid (`flat`, reduced motion). Arrow keys / wheel turn, Enter or click travels through the portal;
+ * Escape switches to the sidebar.
  */
-export function Gateway({ portals, initial, flat, onEnter, onSidebar }: { portals: Portal[]; initial: string; flat: boolean; onEnter: (id: string) => void; onSidebar: () => void }) {
+export function Gateway({ portals, initial, flat, webgl, onEnter, onSidebar }: { portals: Portal[]; initial: string; flat: boolean; webgl: boolean; onEnter: (id: string) => void; onSidebar: () => void }) {
   const [sel, setSel] = useState(Math.max(0, portals.findIndex(p => p.id === initial)));
   const [phase, setPhase] = useState<"arriving" | "idle" | "entering">(flat ? "idle" : "arriving");
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -27,7 +28,7 @@ export function Gateway({ portals, initial, flat, onEnter, onSidebar }: { portal
     if (phase === "entering") return;
     if (flat) { onEnter(portals[i].id); return; }
     setSel(i); setPhase("entering");
-    setTimeout(() => onEnter(portals[i].id), 480);
+    if (!webgl) setTimeout(() => onEnter(portals[i].id), 480); // the WebGL scene calls back when its flight ends
   };
   const key = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); setSel(s => (s + 1) % portals.length); }
@@ -40,6 +41,24 @@ export function Gateway({ portals, initial, flat, onEnter, onSidebar }: { portal
     wheelLock.current = Date.now();
     setSel(s => (s + (e.deltaY > 0 || e.deltaX > 0 ? 1 : -1) + portals.length) % portals.length);
   };
+
+  if (webgl && !flat) return (
+    <div className="gateway gateway-3d" role="dialog" aria-modal="true" aria-label="Project OS gateway" onKeyDown={key} onWheel={wheel}>
+      <Suspense fallback={<div className="scene-fill scene-loading" />}>
+        <GatewayScene dests={portals} sel={sel} entering={phase === "entering"} onPick={i => (i === sel ? enter(i) : setSel(i))} onEntered={() => onEnter(portals[sel].id)} />
+      </Suspense>
+      {phase === "entering" && <div className="scene-flash" aria-hidden="true" />}
+      <div className="gateway-head"><div className="eyebrow">DEVELOPER COMMAND CENTER</div><h1>Where are we going?</h1></div>
+      <p className="gw-hint">← → to turn · Enter to go through · Esc for the sidebar</p>
+      <div className="gw-chips" role="listbox" aria-label="Sections">{portals.map((p, i) =>
+        <button key={p.id} ref={el => { refs.current[i] = el; }} className={`gw-chip${i === sel ? " active" : ""}`} role="option" aria-selected={i === sel} tabIndex={i === sel ? 0 : -1}
+          aria-label={`${p.label}: ${p.desc}`} onClick={() => (i === sel ? enter(i) : setSel(i))} onFocus={() => setSel(i)}>{p.icon}<span>{p.label}</span></button>)}</div>
+      <div className="gateway-foot">
+        <button className="secondary-btn" onClick={onSidebar}><PanelLeft size={14} /> Use the sidebar</button>
+        <button className="primary-btn" onClick={() => enter(sel)}>Enter {portals[sel]?.label}</button>
+      </div>
+    </div>
+  );
 
   return (
     <div className={`gateway ${phase === "idle" ? "" : "entering"}`} role="dialog" aria-modal="true" aria-label="Project OS gateway" onKeyDown={key} onWheel={wheel}>
