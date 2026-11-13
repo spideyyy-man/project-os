@@ -288,6 +288,18 @@ pub fn search(conn: &Connection, q: &str) -> R<Vec<SearchHit>> {
     for r in s.query_map([&like], |r| Ok(SearchHit { kind: "task".into(), id: r.get(0)?, project_id: r.get(1)?, title: r.get(2)?, subtitle: r.get(3)? })).map_err(e)? {
         out.push(r.map_err(e)?);
     }
+    // v3: personal notes/tasks (no project) and scheduled prompts, so the command palette searches everything real.
+    let extra: [(&str, &str); 3] = [
+        ("note", "SELECT id,'',CASE WHEN title='' THEN substr(body,1,60) ELSE title END,CASE WHEN folder='' THEN 'Note' ELSE folder END FROM notes WHERE id<>'scratchpad' AND (title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\') ORDER BY updated_at DESC LIMIT 15"),
+        ("personal", "SELECT CAST(id AS TEXT),'',title,CASE WHEN done=1 THEN 'Personal task · done' ELSE 'Personal task' END FROM personal_tasks WHERE title LIKE ?1 ESCAPE '\\' OR labels LIKE ?1 ESCAPE '\\' ORDER BY done, created_at DESC LIMIT 15"),
+        ("job", "SELECT j.id,j.project_id,j.name,'Scheduled prompt · '||p.name FROM scheduled_jobs j JOIN projects p ON p.id=j.project_id WHERE j.name LIKE ?1 ESCAPE '\\' OR j.prompt LIKE ?1 ESCAPE '\\' LIMIT 15"),
+    ];
+    for (kind, sql) in extra {
+        let mut s = conn.prepare(sql).map_err(e)?;
+        for r in s.query_map([&like], |r| Ok(SearchHit { kind: kind.into(), id: r.get(0)?, project_id: r.get(1)?, title: r.get(2)?, subtitle: r.get(3)? })).map_err(e)? {
+            out.push(r.map_err(e)?);
+        }
+    }
     Ok(out)
 }
 
@@ -302,7 +314,7 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
         "ui.nav_mode", "ui.close_to_tray", "ui.motion", "ui.layout", "notify.muted", "notify.toasts", "notify.quiet", "progress.task_weight",
         "terminal.default_shell", "terminal.custom_shell", "terminal.font_size", "terminal.external", "ide.preferred", "tracking.idle_minutes", "git.confirm_push",
         // v3
-        "preview.auto_minutes", "preview.apps"];
+        "preview.auto_minutes", "preview.apps", "ui.sidebar"];
     if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
     if value.len() > 2000 { return Err("Setting value too long".into()); }
     if key == "automation.permission" { one_of("automation policy", value, crate::automation::POLICIES)?; }
@@ -408,6 +420,13 @@ mod tests {
         assert_eq!(search(&c, "haystack").unwrap().len(), 1);
         assert_eq!(search(&c, "100%").unwrap().len(), 1);
         assert_eq!(search(&c, "%").unwrap().len(), 1); // only literal %, not "match all"
+        let now = crate::util::now();
+        c.execute("INSERT INTO notes(id,title,body,created_at,updated_at) VALUES('n1','Rust idea','zebra notes',?1,?1)", [now]).unwrap();
+        c.execute("INSERT INTO notes(id,title,body,created_at,updated_at) VALUES('scratchpad','','zebra scratch',?1,?1)", [now]).unwrap();
+        c.execute("INSERT INTO personal_tasks(title,created_at) VALUES('Buy zebra food',?1)", [now]).unwrap();
+        let kinds: Vec<String> = search(&c, "zebra").unwrap().into_iter().map(|h| h.kind).collect();
+        assert_eq!(kinds, vec!["note", "personal"]); // the scratchpad is not a note
+        assert_eq!(search(&c, "_").unwrap().len(), 0); // literal underscore only
     }
 
     #[test]

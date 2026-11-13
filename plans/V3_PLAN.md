@@ -38,7 +38,17 @@ Decisions:
   - Motion levels Immersive / Subtle / Reduced (`ui.motion`, validated in Rust; the OS setting wins). `src/motion.ts` adds `useMotionLevel`, `useFrameLoop` (pauses while the window is hidden, cancels on unmount) and `damp`/`clamp`.
   - Keyframes `depth-in`, `depth-out` and `fade`; `.surface-solid`, `.surface-glass` and `.elev-hover`; a global focus ring.
   - Verified by the e2e screenshots in dark, light and the gateway.
-- [ ] 3. Shell: 7-item nav, contextual header, palette actions (capture preview, schedule prompt, …), transition toggle.
+- [x] **3. Shell.**
+  - Exactly 7 destinations, with Projects as the start page. The rail collapses (`ui.sidebar`) and collapses automatically below 1180px; the minimum window is now 860px.
+  - Folded in, not deleted:
+    - Command Center: removed from the nav; its advanced recommendations and insights are V2.
+    - Claude session discovery and linking: Settings → AI & agents.
+    - Discovery: Settings → Projects.
+    - Previews and Knowledge: per project, in the workspace tabs.
+  - Older destinations (tray, notifications) are redirected through `LEGACY`.
+  - Header: page and project context, palette, a scheduled-prompts chip, timer, terminals, notifications, theme, settings.
+  - Palette: "Capture preview" (in project context and per project). Backend search now covers personal notes (not the scratchpad), personal tasks and scheduled prompts.
+  - Page changes use a light fade (`page-wrap`); the gateway uses the depth entrance and is flat unless motion is Immersive.
 - [ ] 4. Projects depth page + Workspace header/actions.
 - [ ] 5. Git Tracker gates + commit timeline + filters + branch delete.
 - [ ] 6. Prompt Scheduler: pinboard/workbench, one-active-job-per-project (migration), session resolution.
@@ -46,7 +56,7 @@ Decisions:
 - [ ] 8. Calendar warp + daily history aggregation.
 - [ ] 9. Analytics four-node space (no hours/tokens).
 - [ ] 10. Settings categories + diagnostics.
-- [ ] 11. Migration upgrade tests, e2e for every page, packaging.
+- [ ] 11. Migration upgrade tests, e2e for every page, packaging. Clean up now-unused v2 components (`Overview`, `CommandCenter`, `PreviewsPage` page part, `KnowledgePage`, widgets) once their parts have new homes.
 
 ## Design references (`design-refs/`, mechanics only: no colours, placeholder data, telemetry, "IST" or Orbitron)
 | File | Page | Reuse |

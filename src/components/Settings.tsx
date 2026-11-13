@@ -1,17 +1,19 @@
 import { useEffect, useState } from "react";
 import { Check, Database, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { Agent, Domain, Tool, Workspace } from "../types";
+import type { Agent, Domain, Project, Tool, Workspace } from "../types";
+import { Discovery } from "./Discovery";
+import { ClaudePage } from "./Engineering";
 import { useConfirm } from "./ui";
 
 const DEFAULT_EXCLUDES = "node_modules,target,dist,build,out,.next,.venv,venv,__pycache__,vendor,coverage,.cache,.git";
 const CATEGORIES = ["prompt", "approval", "scheduler", "deadline", "task", "git", "preview", "agent", "backup", "calendar", "system"];
 export type Prefs = Record<string, string>;
-interface Props { workspaces: Workspace[]; domains: Domain[]; prefs: Prefs; setPref: (key: string, value: string) => Promise<void>; onChanged: () => void; onError: (s: string) => void; onNotice: (s: string) => void; onOpen: (page: string) => void }
-const SECTIONS = ["General", "Projects", "Terminal", "AI & agents", "Scheduler", "Notifications", "Time tracking", "Calendar", "Storage", "Security"] as const;
+interface Props { workspaces: Workspace[]; domains: Domain[]; prefs: Prefs; setPref: (key: string, value: string) => Promise<void>; onChanged: () => void; onError: (s: string) => void; onNotice: (s: string) => void; onOpen: (page: string) => void; projects: Project[]; activeWorkspaceId: string | null; initialSection?: string }
+export const SECTIONS = ["General", "Projects", "Terminal", "AI & agents", "Scheduler", "Notifications", "Time tracking", "Calendar", "Storage", "Security"] as const;
 
-export function Settings({ workspaces, domains, prefs, setPref, onChanged, onError, onNotice, onOpen }: Props) {
-  const [section, setSection] = useState<(typeof SECTIONS)[number]>("General");
+export function Settings({ workspaces, domains, prefs, setPref, onChanged, onError, onNotice, onOpen, projects, activeWorkspaceId, initialSection }: Props) {
+  const [section, setSection] = useState<(typeof SECTIONS)[number]>((SECTIONS as readonly string[]).includes(initialSection ?? "") ? initialSection as (typeof SECTIONS)[number] : "General");
   const [cfg, setCfg] = useState<Record<string, string>>({});
   const [excludes, setExcludes] = useState(DEFAULT_EXCLUDES);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -72,7 +74,7 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
             </>)}
           </>}
           {section === "Projects" && <>
-            {panel("Discovery", "Approved roots are managed on the Discovery page; scans never leave them", <div className="btn-row"><button className="secondary-btn tiny" onClick={() => onOpen("Discovery")}>Open Discovery</button></div>)}
+            <div className="settings-embed"><Discovery workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} onAdded={onChanged} onError={onError} /></div>
             {panel("Discovery exclusions", "Folder names skipped during scans (comma separated, hidden folders are always skipped)", <>
               <textarea className="settings-text" rows={3} value={excludes} onChange={e => setExcludes(e.target.value)} aria-label="Excluded folder names" />
               <div className="btn-row" style={{ marginTop: 10 }}><button className="primary-btn tiny" onClick={() => run(() => api.setSetting("scan.exclude", excludes), "Exclusions saved")}><Check size={14} /> Save</button><button className="secondary-btn tiny" onClick={() => setExcludes(DEFAULT_EXCLUDES)}>Reset to defaults</button></div></>)}
@@ -105,6 +107,7 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
               {field("automation.claude_path", "claude executable", "default: claude (from PATH)")}
               {field("automation.claude_config_dir", "CLAUDE_CONFIG_DIR for scheduled jobs", "default: not set")}
               <div className="btn-row"><button className="primary-btn tiny" onClick={() => saveKeys(["claude.dir", "automation.claude_path", "automation.claude_config_dir"])}><Check size={14} /> Save</button></div></div>)}
+            <div className="settings-embed"><ClaudePage projects={projects} onError={onError} onNotice={onNotice} /></div>
           </>}
           {section === "Scheduler" && panel("Prompt scheduler", "Permission policy, retries and history live on the Scheduler page", <div className="stack-form">
             <p className="hint">Two levels apply: the global permission policy, then each prompt's own mode (read-only plan mode, or may edit files — which always needs approval before it runs). Per-project overrides are not implemented yet. Retries are set per prompt (0–5) and only apply to failed runs.</p>
