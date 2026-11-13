@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from "react";
+﻿import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { resolveMotion } from "./motion";
 import { BarChart3, CalendarClock, CalendarDays, Command, DoorOpen, Folder, GitBranch, ListChecks, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings2, SquareTerminal, Sun, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
@@ -7,21 +7,24 @@ import type { Domain, Project, ProjectInput, Workspace } from "./types";
 import { terminals, initTerminals } from "./terminals";
 import { ProjectDetail } from "./components/ProjectDetail";
 import { ProjectModal } from "./components/ProjectModal";
-import { Settings, type Prefs } from "./components/Settings";
-import { AutomationsPage } from "./components/Automation";
-import { CalendarPage } from "./components/CalendarPage";
-import { ProjectsPage } from "./components/ProjectsPage";
-import { ProjectsDepth } from "./components/ProjectsDepth";
+import type { Prefs } from "./components/Settings";
 import { GitPage, GitPanel } from "./components/GitPage";
 import { ProjectPreviews } from "./components/PreviewsPage";
-import { TasksNotesPage } from "./components/TasksNotes";
-import { AnalyticsSpace } from "./components/AnalyticsSpace";
 import { Gateway, type Portal } from "./components/Gateway";
 import { CommandPalette, type PaletteActions } from "./components/CommandPalette";
 import { NotificationCenter, TimerPill, useNotifications } from "./components/ShellExtras";
 import { TerminalDock, useTerminals } from "./components/TerminalDock";
 import { LaunchBar, ProgressPanel, ProjectTerminals, WorkspaceBar } from "./components/Workspace";
-import { ConfirmProvider } from "./components/ui";
+import { ConfirmProvider, Skeleton } from "./components/ui";
+
+// Pages load on first visit, so the 3D scenes and their code are not part of the startup bundle.
+const Settings = lazy(() => import("./components/Settings").then(m => ({ default: m.Settings })));
+const AutomationsPage = lazy(() => import("./components/Automation").then(m => ({ default: m.AutomationsPage })));
+const CalendarPage = lazy(() => import("./components/CalendarPage").then(m => ({ default: m.CalendarPage })));
+const ProjectsPage = lazy(() => import("./components/ProjectsPage").then(m => ({ default: m.ProjectsPage })));
+const ProjectsDepth = lazy(() => import("./components/ProjectsDepth").then(m => ({ default: m.ProjectsDepth })));
+const TasksNotesPage = lazy(() => import("./components/TasksNotes").then(m => ({ default: m.TasksNotesPage })));
+const AnalyticsSpace = lazy(() => import("./components/AnalyticsSpace").then(m => ({ default: m.AnalyticsSpace })));
 
 /** The seven V1 destinations. Project Workspace is reached through Projects. */
 type Page = "Projects" | "Git" | "Scheduler" | "Tasks" | "Calendar" | "Analytics" | "Settings";
@@ -217,6 +220,7 @@ function Shell() {
         {notice && <div className="notice-banner" role="status">{notice}<button aria-label="Dismiss notice" onClick={() => setNotice("")}><X size={14} /></button></div>}
         <div className="main-scroll" key={`${entered}-${project ? `p-${project.id}` : page}-${settingsSection ?? ""}`}>
           <div className={entered ? "page-enter" : "page-wrap"}>
+          <Suspense fallback={<div className="page-loading"><Skeleton rows={6} /></div>}>
           {project
             ? <ProjectDetail key={project.id} project={project} initialTab={selected?.tab} workspaceName={workspaces.find(w => w.id === project.workspaceId)?.name ?? "No workspace"}
                 onBack={() => setSelected(null)} onEdit={() => setModal({ project })} onChanged={refresh} onError={onError} extraTabs={projectTabs(project)}
@@ -232,6 +236,7 @@ function Shell() {
             : page === "Analytics" ? <AnalyticsSpace projects={scoped} onOpenProject={id => openProject(id)} onError={onError} onNotice={setNotice} />
             : <Settings workspaces={workspaces} domains={domains} prefs={prefs ?? {}} setPref={setPref} onChanged={refresh} onError={onError} onNotice={setNotice} onOpen={go}
                 projects={projects} activeWorkspaceId={activeWs || null} initialSection={settingsSection} />}
+          </Suspense>
           </div>
         </div>
         <TerminalDock projects={projects} contextProjectId={project?.id ?? null} defaultShell={defaultShell} open={dockOpen} setOpen={setDockOpen} onError={onError} />

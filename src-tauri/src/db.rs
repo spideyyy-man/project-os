@@ -400,6 +400,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upgrading_a_v2_database_keeps_user_data_and_writes_a_snapshot() {
+        let dir = std::env::temp_dir().join(format!("projos-upgrade-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project-os.sqlite");
+        {
+            // A database exactly as v2 (schema 8) left it, with user data in the tables v3 changes.
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+            for (i, sql) in MIGRATIONS.iter().enumerate().take(8) { c.execute_batch(sql).unwrap(); c.execute_batch(&format!("PRAGMA user_version={};", i + 1)).unwrap(); }
+            c.execute("INSERT INTO projects(id,name,created_at,updated_at) VALUES('p','Atlas',1,1)", []).unwrap();
+            c.execute("INSERT INTO notes(id,title,body,folder,created_at,updated_at) VALUES('n','Idea','body text','Ideas',1,1)", []).unwrap();
+            c.execute("INSERT INTO scheduled_jobs(id,project_id,name,prompt,schedule,status,created_at,updated_at) VALUES('j','p','Nightly','review','daily','scheduled',1,1)", []).unwrap();
+            c.execute("INSERT INTO job_executions(job_id,status,trigger,created_at) VALUES('j','completed','manual',1)", []).unwrap();
+        }
+        let c = open(&path).unwrap();
+        assert_eq!(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), schema_version());
+        assert!(dir.join(format!("project-os.sqlite.pre-v{}.bak", schema_version())).is_file(), "snapshot before upgrade");
+        let note: (String, String, i64, Option<f64>) = c.query_row("SELECT title, folder, archived, pos_x FROM notes WHERE id='n'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!(note, ("Idea".into(), "Ideas".into(), 0, None));
+        let job: (String, Option<String>) = c.query_row("SELECT status, repo_path FROM scheduled_jobs WHERE id='j'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(job, ("scheduled".into(), None)); // a single active job per project is untouched by v10
+        let used: Option<String> = c.query_row("SELECT session_used FROM job_executions", [], |r| r.get(0)).unwrap();
+        assert_eq!(used, None);
+        let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(ok, "ok");
+        drop(c);
+        let again = open(&path).unwrap(); // reopening an up-to-date database changes nothing
+        assert_eq!(again.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+
+    #[test]
     fn v10_upgrade_pauses_duplicate_active_prompts_instead_of_failing() {
         let mut c = Connection::open_in_memory().unwrap();
         c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();

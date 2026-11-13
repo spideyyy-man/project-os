@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Bot, Check, Copy, FolderOpen, GitBranch, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Terminal, Trash2, X } from "lucide-react";
+import { Bot, Check, Copy, FolderOpen, GitBranch, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Terminal, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { EngEvent, Evidence, EvidenceSuggestion, GitStatus, Project, Session, Task, TimelineItem } from "../types";
 import { formatDate, timeAgo } from "../lib";
@@ -211,21 +211,3 @@ export function EvidenceTab({ project, tasks, onError, onChanged }: { project: P
 }
 
 // ---------- Dashboard widget ----------
-export function LiveActivityWidget({ projects, onOpenId, onError }: { projects: Project[]; onOpenId: (id: string) => void; onError: OnError }) {
-  const [commits, setCommits] = useState<[string, { hash: string; subject: string; committedAt: number }][]>([]);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [eng, setEng] = useState<EngEvent[]>([]);
-  useEffect(() => { Promise.all([api.listCommits(null, 6), api.listSessions(null), api.listEngEvents(null)]).then(([c, s, e]) => { setCommits(c); setSessions(s.slice(0, 5)); setEng(e.slice(0, 4)); }).catch(e => onError(errorMessage(e))); }, [onError]);
-  const name = (id: string) => projects.find(p => p.id === id)?.name;
-  const empty = !commits.length && !sessions.length && !eng.length;
-  return (
-    <div className="panel">
-      <div className="panel-heading"><div><h3>Engineering activity</h3><p>Imported commits, discovered Claude sessions, recorded builds/tests. Shows when data was recorded, not live status.</p></div><Activity size={17} /></div>
-      {empty && <div className="panel-empty">Nothing imported yet. Use “Import Git activity” on a project and “Discover sessions” on the Claude Code page.</div>}
-      {sessions.map(s => { const pid = s.links.find(l => l.status === "confirmed")?.projectId; return (
-        <button className="recent-row" key={s.id} onClick={() => pid && onOpenId(pid)} disabled={!pid}><Bot size={14} /><div className="recent-info"><strong>{s.firstPrompt || "Claude session"}</strong><small>{pid ? name(pid) : "not linked"} · transcript written {timeAgo(s.fileMtime)}</small></div></button>); })}
-      {commits.map(([pid, c]) => <button className="recent-row" key={c.hash} onClick={() => onOpenId(pid)}><GitBranch size={14} /><div className="recent-info"><strong>{c.subject}</strong><small>{name(pid)} · {timeAgo(c.committedAt)}</small></div></button>)}
-      {eng.map(ev => <button className="recent-row" key={ev.id} onClick={() => onOpenId(ev.projectId)}><Check size={14} /><div className="recent-info"><strong>{ev.kind} {ev.status}</strong><small>{name(ev.projectId)} · {timeAgo(ev.occurredAt)} · {ev.source}</small></div></button>)}
-    </div>
-  );
-}

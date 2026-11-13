@@ -116,7 +116,17 @@ Decisions:
     - "Keep only the 3 newest" prunes the preview storage.
     - The policy, sidebar and appearance settings take effect directly.
   - Not done: accent colour (a single-accent design by decision), default project directories (the approved discovery roots serve this).
-- [ ] 11. Migration upgrade tests, e2e for every page, packaging. Clean up now-unused v2 components (`Overview`, `CommandCenter`, `PreviewsPage` page part, `KnowledgePage`, widgets) once their parts have new homes.
+- [x] **11. Hardening, cleanup, packaging.**
+  - Migration test: a schema-8 (v2) database holding user data upgrades to the current schema, keeps the notes, jobs and runs, and writes a `.pre-vN.bak` snapshot first.
+  - Removed the v2 components that no longer had a page: `Overview`, `CommandCenter`, `Analytics`, the `PreviewsPage` gallery, `KnowledgePage` and the dashboard widgets.
+  - Pages are lazy-loaded, so the 3D scenes are not in the startup bundle (main chunk 826 KB → 729 KB).
+  - Capture hardening from review:
+    - Hint files are limited to video and images (rendered HTML/SVG/PDF could embed other local files).
+    - The README fallback refuses symlinks and is capped at 64 KB.
+    - ffmpeg runs with `-protocol_whitelist file`.
+    - PNGs over 64 MP are refused before allocating.
+  - The e2e now closes the modal note editor that the palette opens, instead of leaving it over the rail.
+  - Version 3.0.0, with the NSIS installer at `src-tauri/target/release/bundle/nsis/Project OS_3.0.0_x64-setup.exe`.
 
 ## Design references (`design-refs/`, mechanics only: no colours, placeholder data, telemetry, "IST" or Orbitron)
 | File | Page | Reuse |
