@@ -585,3 +585,65 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .desk-catpick input{background:rgba(255,255,255,.6);color:var(--sheet-ink);border:1px solid rgba(0,0,0,.15);border-radius:var(--r-sm);padding:6px 8px;font-size:var(--fs-sm)}
 .desk-read{color:var(--sheet-ink);font-size:var(--fs-md);line-height:1.6;min-height:200px}
 .desk-read a{color:#8f461a}
+
+/* ---------- v3 Calendar: time travel ---------- */
+.tt{position:relative;min-height:600px;perspective:1200px;overflow-x:clip}
+.tt-month{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-lg);padding:var(--s-4);will-change:transform,filter,opacity}
+.tt-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--s-3)}
+.tt-head h2{margin:0;font:700 var(--fs-xl) var(--display);letter-spacing:-.4px}
+.tt-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.tt-dow{font:700 10px var(--display);letter-spacing:1.2px;text-transform:uppercase;color:var(--text-4);padding:0 8px 4px}
+.tt-cell{position:relative;height:92px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface-2);color:var(--text-1);text-align:left;padding:8px;display:flex;flex-direction:column;justify-content:space-between;
+  transition:transform var(--dur-fast) var(--ease-out),border-color var(--dur-fast),background var(--dur-fast)}
+.tt-cell:hover,.tt-cell:focus-visible{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:var(--surface-3);transform:translateY(-2px)}
+.tt-cell.out{opacity:.4}
+.tt-cell.today{box-shadow:inset 0 0 0 2px var(--accent)}
+.tt-cell.today .tt-num{color:var(--accent-text)}
+.tt-num{font:600 var(--fs-md) var(--mono)}
+.tt-marks{display:flex;align-items:center;gap:4px}
+.tt-marks b{font:600 10px var(--mono);color:var(--text-3);margin-left:2px}
+.tt-marks i,.tt-legend i{display:inline-block;width:7px;height:7px;border-radius:50%}
+.m-claude{background:var(--accent)}.m-commit{background:var(--ok)}.m-prompt{background:var(--info)}.m-other{background:var(--text-4)}
+.tt-plan{position:absolute;top:10px;right:10px;width:14px;height:3px;border-radius:2px;background:var(--warn)}
+.tt-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:12px 2px 0;font-size:var(--fs-xs);color:var(--text-3)}
+.tt-plan-key{display:inline-block;width:14px;height:3px;border-radius:2px;background:var(--warn);margin-left:6px}
+/* Forward warp into the chosen day (950ms), then the day view fades up; the return plays it in reverse. */
+@keyframes tt-warp{0%{transform:scale(1);filter:blur(0) brightness(1);opacity:1}35%{transform:scale(1.4);filter:blur(2px) brightness(1.25)}75%{transform:scale(2.8);filter:blur(8px) brightness(2);opacity:.6}100%{transform:scale(3.4);filter:blur(12px) brightness(2.5);opacity:0}}
+@keyframes tt-return{0%{transform:scale(2.8);filter:blur(10px) brightness(2);opacity:0}60%{transform:scale(1.15);filter:blur(2px) brightness(1.15);opacity:.9}100%{transform:scale(1);filter:none;opacity:1}}
+@keyframes tt-day-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes tt-tunnel{0%{opacity:0;transform:scale(.6)}50%{opacity:1}100%{opacity:1;transform:scale(1)}}
+.tt-phase-warping .tt-month{animation:tt-warp var(--warp-ms) var(--ease-out) forwards;pointer-events:none}
+.tt-phase-returning .tt-month{animation:tt-return var(--return-ms) var(--ease-out);pointer-events:none}
+.tt-tunnel{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:5;
+  background:repeating-radial-gradient(circle at 50% 50%,transparent 0 34px,color-mix(in srgb,var(--accent) 16%,transparent) 34px 35px),radial-gradient(circle,color-mix(in srgb,var(--bg) 20%,transparent),var(--bg) 75%);
+  animation:tt-tunnel var(--warp-ms) var(--ease-out) forwards}
+.tt-tunnel span{font:700 var(--fs-2xl) var(--display);color:var(--text-1);letter-spacing:-.5px;text-shadow:0 0 30px color-mix(in srgb,var(--accent) 60%,transparent)}
+.tt-day{animation:tt-day-in 420ms var(--ease-out)}
+.tt-phase-leaving .tt-day{opacity:0;transform:translateY(10px);transition:opacity 300ms var(--ease-in-out),transform 300ms var(--ease-in-out)}
+.tt-day-head{display:flex;align-items:center;gap:var(--s-4);margin-bottom:var(--s-4)}
+.tt-day-head>div{flex:1;display:flex;align-items:center;gap:var(--s-3)}
+.tt-day-head h2{margin:0;font:700 var(--fs-xl) var(--display);letter-spacing:-.4px}
+.tt-day-body{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--s-4)}
+.tt-timeline{list-style:none;margin:0;padding:var(--s-3) var(--s-4);background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-lg);position:relative}
+.tt-timeline::before{content:"";position:absolute;left:150px;top:16px;bottom:16px;width:1px;background:var(--border-strong)}
+.tt-row{display:grid;grid-template-columns:120px 30px minmax(0,1fr) auto;align-items:start;gap:12px;padding:10px 0}
+.tt-time{font-size:var(--fs-xs);color:var(--text-3);padding-top:4px;text-align:right}
+.tt-dot{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--surface-3);border:1px solid var(--border-strong);color:var(--text-2);position:relative;z-index:1}
+.tt-row.tk-claude .tt-dot{color:var(--accent-text);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.tt-row.tk-commit .tt-dot{color:var(--ok)}.tt-row.tk-prompt .tt-dot{color:var(--info)}
+.tt-row.is-plan .tt-dot{border-style:dashed;color:var(--warn)}
+.tt-what{display:grid;gap:2px;min-width:0}
+.tt-what strong{font-size:var(--fs-sm);font-weight:600;overflow-wrap:anywhere}
+.tt-what small{font-size:var(--fs-xs);color:var(--text-3)}
+.tt-none{padding:30px 0;text-align:center;color:var(--text-3);font-size:var(--fs-sm)}
+.tt-side{display:grid;gap:var(--s-3);align-content:start}
+.tt-side h3{margin:0 0 8px;font:700 var(--fs-sm) var(--display)}
+.tt-stats{display:grid;grid-template-columns:1fr auto;gap:6px 10px;margin:0;font-size:var(--fs-sm)}
+.tt-stats dt{color:var(--text-3)}.tt-stats dd{margin:0;font:600 var(--fs-sm) var(--mono);text-align:right}
+.tt-repo{display:grid;gap:2px;padding:6px 0;border-top:1px solid var(--border)}
+.tt-repo:first-of-type{border-top:0}
+.tt-repo small{color:var(--text-3);font-size:var(--fs-xs)}
+.tt-commit{font-size:var(--fs-xs);color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tt-up{font-size:var(--fs-sm);padding:3px 0}.tt-up .mono{color:var(--accent-text);margin-right:6px}
+.tt-readonly{display:flex;gap:6px;align-items:flex-start;font-size:var(--fs-xs);color:var(--text-3);margin:0;line-height:1.5}
+@media (max-width:1180px){.tt-day-body{grid-template-columns:1fr}.tt-cell{height:78px}}

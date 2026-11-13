@@ -110,6 +110,7 @@ export interface ProjectSummary {
   projectId: string; lastActivity: number | null; lastActivityKind: string | null; folderExists: boolean; branch: string | null; progress: number | null;
   claudeLast: number | null; claudeSummary: string | null; claudeActive: boolean; lastCommit: number | null; lastCaptureOk: boolean | null;
 }
+export interface HistoryItem { at: number; end: number | null; kind: "claude" | "commit" | "prompt" | "terminal" | "task" | "project"; title: string; detail: string; projectId: string | null; projectName: string | null; ongoing: boolean }
 export interface CaptureHints { url?: string; file?: string; windowTitle?: string }
 export interface Tool { id: string; name: string; kind: "ide" | "terminal"; path: string }
 export interface Agent { id: string; name: string; installed: boolean; path: string | null; integrated: boolean; capabilities: string[]; note: string }

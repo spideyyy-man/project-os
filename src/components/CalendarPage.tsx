@@ -4,6 +4,7 @@ import { api, errorMessage } from "../api";
 import type { Block, CalEvent, Conflict, EventInput, Milestone, Project, Reminder, Task } from "../types";
 import { formatMinutes, todayISO, weekStart } from "../lib";
 import { CalendarView, type CalItem } from "./CalendarView";
+import { TimeTravel } from "./TimeTravel";
 
 const KINDS = [
   { value: "event", label: "Events" }, { value: "deadline", label: "Project deadlines" }, { value: "milestone", label: "Milestones" }, { value: "task", label: "Task due dates" },
@@ -25,6 +26,9 @@ export function CalendarPage({ projects, onOpenProject, onError }: { projects: P
   const [rem, setRem] = useState({ title: "", day: today, time: "", projectId: "" });
   const [events, setEvents] = useState<CalEvent[]>([]);
   const [editing, setEditing] = useState<{ id: number | null; input: EventInput } | null>(null);
+  // Per-viewer convenience: last used mode. Time travel is the default.
+  const [mode, setMode] = useState<"travel" | "planner">(() => { try { return localStorage.getItem("cal.mode") === "planner" ? "planner" : "travel"; } catch { return "travel"; } });
+  const chooseMode = (m: "travel" | "planner") => { setMode(m); try { localStorage.setItem("cal.mode", m); } catch { /* storage unavailable: lasts this session */ } };
 
   const load = useCallback(() => Promise.all([api.listAllTasks(), api.listMilestones(null), api.listBlocks(from, to), api.blockConflicts(from, to), api.listReminders(from, to), api.jobOccurrences(from, to), api.listEvents(from, to)])
     .then(([t, m, b, c, r, j, ev]) => { setTasks(t); setMilestones(m); setBlocks(b); setConflicts(c); setReminders(r); setJobs(j); setEvents(ev); }).catch(e => onError(errorMessage(e))), [from, to, onError]);
@@ -56,8 +60,10 @@ export function CalendarPage({ projects, onOpenProject, onError }: { projects: P
 
   return (
     <div className="page-wrap">
-      <div className="page-heading"><div><div className="eyebrow">CALENDAR</div><h1>Calendar</h1><p>Events, deadlines, milestones, due dates, time blocks, recorded work, scheduled prompts and reminders. Works fully offline.</p></div></div>
-      <div className="cal-layout">
+      <div className="page-heading"><div><div className="eyebrow">CALENDAR</div><h1>Calendar</h1><p>Travel to any day: past days show what was actually recorded, future days what is planned. The planner keeps events, time blocks and reminders.</p></div>
+        <div className="segmented" role="radiogroup" aria-label="Calendar mode"><button role="radio" aria-checked={mode === "travel"} onClick={() => chooseMode("travel")}>Time travel</button><button role="radio" aria-checked={mode === "planner"} onClick={() => chooseMode("planner")}>Planner</button></div></div>
+      {mode === "travel" && <TimeTravel planned={items} onError={onError} onAddEvent={day => setEditing({ id: null, input: { title: "", day, startTime: "10:00", minutes: 60, projectId: null, notes: "", recurrence: "none" } })} />}
+      {mode === "planner" && <div className="cal-layout">
         <CalendarView items={items} kinds={KINDS} onCreate={(day, time) => setEditing({ id: null, input: { title: "", day, startTime: time, minutes: 60, projectId: null, notes: "", recurrence: "none" } })} />
         <div className="cal-side">
           <div className="panel">
@@ -96,7 +102,7 @@ export function CalendarPage({ projects, onOpenProject, onError }: { projects: P
               </span></div>))}
           </div>
         </div>
-      </div>
+      </div>}
       {editing && <EventModal initial={editing} projects={projects} onClose={() => setEditing(null)} onDone={() => { setEditing(null); void load(); }} />}
     </div>
   );

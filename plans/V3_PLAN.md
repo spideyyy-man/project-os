@@ -81,7 +81,13 @@ Decisions:
     - Closing the editor inside the 700ms autosave window lost the text; closing now flushes, and a failed flush keeps the sheet open.
     - A palette "create note" request reopened a blank editor every time the desk was shown.
     - The filter and editor shared the accessible name "Category".
-- [ ] 8. Calendar warp + daily history aggregation.
+- [x] **8. Calendar time travel.**
+  - `calendar::history(from, to)`: a read-only union of Claude sessions (overlapping the range, including ones crossing midnight), commits, prompt runs, non-Claude terminals, completed tasks and project events. Mirrored records are skipped (claude/git project events and claude terminals) to avoid double counting. Capped at 2 months.
+  - `calendarDays.ts` (tested): local-midnight ranges (DST-safe), bucketing by local day, a Monday-first grid, 12-hour format.
+  - `TimeTravel`: a month grid with recorded-activity dots (Claude, commits, prompts, other) and a planned marker. Date → warp (950ms: scale 1→1.4→2.8→3.4, blur 0→12px, brightness →2.5, fade) behind a tunnel showing the date; the day view swaps in at 850ms. Back plays a 300ms fade, then an 850ms reverse zoom. Subtle and Reduced motion switch instantly; interrupted transitions never stack.
+  - Day view: recorded and planned items in time order, "in progress" for live sessions, an overview, repositories with commit subjects, "still to come today", and a read-only notice for past days (no launch, resume or Git actions). Future days offer Add event.
+  - The v2 planner (month/week/day/agenda, blocks, reminders) is kept as the "Planner" mode.
+  - CSS collisions found in screenshots and fixed: the phase class `tt-month` doubled a border, and the planner's `.k-*` kind classes tinted timeline rows (now `tk-*`).
 - [ ] 9. Analytics four-node space (no hours/tokens).
 - [ ] 10. Settings categories + diagnostics.
 - [ ] 11. Migration upgrade tests, e2e for every page, packaging. Clean up now-unused v2 components (`Overview`, `CommandCenter`, `PreviewsPage` page part, `KnowledgePage`, widgets) once their parts have new homes.
