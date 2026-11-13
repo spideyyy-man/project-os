@@ -344,6 +344,7 @@ fn auto_capture(app: &AppHandle, url: &str) {
     tauri::async_runtime::spawn_blocking(move || capture_project(&app, &project_id, &hints.unwrap_or_default(), "manual")).await.map_err(|e| e.to_string())?
 }
 #[tauri::command] fn list_previews(project_id: String, db: State<Db>) -> R<Vec<capture::Capture>> { with(&db, |c| capture::history(c, &project_id)) }
+#[tauri::command] fn project_summaries(project_id: Option<String>, db: State<Db>) -> R<Vec<activity::ProjectSummary>> { with(&db, |c| activity::project_summaries(c, project_id.as_deref())) }
 #[tauri::command] fn latest_previews(db: State<Db>) -> R<Vec<capture::Capture>> { with(&db, capture::latest_valid) }
 #[tauri::command] fn preview_image(id: String, thumb: bool, db: State<Db>) -> R<String> { let root = previews_root(&db); with(&db, |c| capture::image_data_url(c, &root, &id, thumb)) }
 
@@ -442,7 +443,7 @@ fn main() {
             list_notes, save_note, delete_note, get_scratchpad, save_scratchpad, list_personal, add_personal, set_personal_done, delete_personal,
             list_events, save_event, delete_event, mark_notifications, notifications_poll, timer_get, timer_start, timer_pause, timer_stop,
             get_analytics, write_export, list_backups, restore_backup, data_location,
-            capture_preview, list_previews, latest_previews, preview_image
+            capture_preview, list_previews, latest_previews, preview_image, project_summaries
         ])
         .build(tauri::generate_context!())
         .expect("error while building Project OS");

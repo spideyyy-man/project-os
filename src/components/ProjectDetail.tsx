@@ -18,14 +18,14 @@ const TABS = [
 interface Props {
   project: Project; workspaceName: string; onBack: () => void; onEdit: () => void; onChanged: () => void; onError: (s: string) => void;
   extraTabs?: { id: string; label: string; render: () => React.ReactNode }[];
-  initialTab?: string; overviewExtra?: (data: ProjectData, reload: () => Promise<void>) => React.ReactNode;
+  initialTab?: string; headerExtra?: (goTab: (tab: string) => void) => React.ReactNode; overviewExtra?: (data: ProjectData, reload: () => Promise<void>) => React.ReactNode;
 }
 
 const Field = ({ label, value }: { label: string; value: string | null }) => <div className="field"><small>{label}</small><strong>{value || "Not set"}</strong></div>;
 
 export interface ProjectData { tasks: Task[]; phases: Phase[]; milestones: Milestone[]; progress: Progress | null }
 
-export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [], initialTab, overviewExtra }: Props) {
+export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [], initialTab, headerExtra, overviewExtra }: Props) {
   const [tab, setTab] = useState<string>(initialTab ?? "overview");
   useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
   const [report, setReport] = useState(false);
@@ -49,6 +49,7 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
         <div><div className="eyebrow">{workspaceName.toUpperCase()} · {p.projectType.toUpperCase()}</div><h1>{p.name}</h1><p>{p.description || "No project description yet."}</p></div>
         <div className="detail-actions"><span className={`status-pill ${p.status}`}>{p.status === "paused" ? "on hold" : p.status}</span><button className="secondary-btn" onClick={() => setReport(true)}>Report</button><button className="secondary-btn" onClick={onEdit}>Edit project</button></div>
       </div>
+      {headerExtra?.(setTab)}
       <div className="progress-strip" aria-label="Project progress">
         <div><small>PROGRESS</small><strong>{formatPercent(progress?.percent ?? null)}</strong></div>
         <div className="focus-bar"><i style={{ width: `${progress?.percent ?? 0}%` }} /></div>

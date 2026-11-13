@@ -49,7 +49,14 @@ Decisions:
   - Header: page and project context, palette, a scheduled-prompts chip, timer, terminals, notifications, theme, settings.
   - Palette: "Capture preview" (in project context and per project). Backend search now covers personal notes (not the scratchpad), personal tasks and scheduled prompts.
   - Page changes use a light fade (`page-wrap`); the gateway uses the depth entrance and is flat unless motion is Immersive.
-- [ ] 4. Projects depth page + Workspace header/actions.
+- [x] **4. Projects depth page + Workspace.**
+  - `activity::project_summaries` gives each project its last real activity and kind (Claude, Git, events, terminals), whether Claude is active (a transcript written in the last 10 min), the branch from `.git/HEAD` (no process), progress, whether the folder exists, and the last capture outcome. Order: active Claude first, then newest activity.
+  - `ProjectsDepth`: CSS 3D sequence with the reference mechanics (8.5-unit spacing as 560px, alternating ±x with tilt, proximity pop, damped camera, wheel, keyboard and rail, particles). Cards use the real preview thumbnail; hover blurs it and reveals the details; the pointer tilts the card.
+  - The scene settles when idle (no per-frame work) and holds still while the pointer is over a card.
+  - Fix found by e2e: the world plane intercepted every click, so it is now `pointer-events:none`.
+  - Flat staggered layout when motion is Subtle or Reduced; "List & filters" keeps the v2 grid, list and board.
+  - `WorkspaceBar`: location, branch, last activity; Run (approved config) / running, Resume or Start Claude, Terminal, Capture preview, Open folder, Commit or Set up Git, Set up a run command. Actions are shown only when they apply. `LaunchBar` became "Open with" (IDEs, timer, sessions).
+  - Not done: video-player and latest-render actions for video projects, which need the Phase 10 video-player setting.
 - [ ] 5. Git Tracker gates + commit timeline + filters + branch delete.
 - [ ] 6. Prompt Scheduler: pinboard/workbench, one-active-job-per-project (migration), session resolution.
 - [ ] 7. Notes & Tasks desk (migration: category/archived/position).

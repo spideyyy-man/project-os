@@ -350,3 +350,77 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
   .launcher{width:auto}.launcher-text,.launcher kbd{display:none}
 }
 .primary-btn,.secondary-btn,.status-chip,.chip{white-space:nowrap}
+
+/* ---------- v3 Projects: depth sequence ---------- */
+.main-scroll>.page-wrap,.main-scroll>.page-enter{min-height:100%;display:flex;flex-direction:column}
+.depth-page{padding:22px 38px 0;display:flex;flex-direction:column;flex:1;min-height:0}
+.depth-head{display:grid;grid-template-columns:auto minmax(260px,1fr) auto;gap:var(--s-4);align-items:end;margin-bottom:var(--s-3);position:relative;z-index:20}
+.depth-head h1{font:700 var(--fs-2xl) var(--display);letter-spacing:-.8px;margin:6px 0 0;color:var(--text-1)}
+.depth-search{position:relative;max-width:460px;width:100%;justify-self:center}
+.depth-results{position:absolute;top:calc(100% + 6px);left:0;right:0;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:var(--r-md);box-shadow:var(--elev-2);padding:4px;display:grid;z-index:30}
+.depth-results button{display:flex;align-items:center;gap:8px;text-align:left;border:0;background:none;color:var(--text-1);padding:8px 10px;border-radius:var(--r-sm);font-size:var(--fs-sm)}
+.depth-results button:hover,.depth-results button:focus-visible{background:var(--surface-3)}
+.depth-results small{margin-left:auto;color:var(--text-3);font-size:var(--fs-xs)}
+.depth-none{padding:8px 10px;color:var(--text-3);font-size:var(--fs-sm)}
+.depth-stage{position:relative;flex:1;min-height:420px;margin:0 -38px;overflow:hidden;perspective:1150px;perspective-origin:50% 44%;outline:none;
+  background:radial-gradient(900px 420px at 50% 40%,color-mix(in srgb,var(--accent) 6%,transparent),transparent 70%)}
+.depth-stage:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--accent) 50%,transparent)}
+.depth-particles{position:absolute;inset:0;width:100%;height:100%;color:var(--text-3);pointer-events:none}
+/* The world plane sits at z=0, in front of every card: it must not take pointer hits or no card could be clicked. */
+.depth-world{position:absolute;inset:0;transform-style:preserve-3d;will-change:transform;pointer-events:none}
+.depth-world .depth-card{pointer-events:auto}
+.depth-world .depth-card{position:absolute;left:50%;top:46%;margin:-138px 0 0 -220px;will-change:transform,opacity}
+.depth-card{width:440px;height:276px;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;display:block;--rx:0deg;--ry:0deg}
+.depth-card-inner{position:relative;display:block;width:100%;height:100%;border-radius:var(--r-lg);overflow:hidden;background:var(--surface-2);border:1px solid var(--glass-border);
+  box-shadow:var(--elev-2);transform:rotateX(var(--rx)) rotateY(var(--ry));transition:transform var(--dur) var(--ease-out),box-shadow var(--dur) var(--ease-out),border-color var(--dur)}
+.depth-card:hover .depth-card-inner,.depth-card:focus-visible .depth-card-inner{transform:rotateX(var(--rx)) rotateY(var(--ry)) translateY(-4px) scale(1.02);box-shadow:var(--elev-3);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.depth-card:focus-visible{outline:none}
+.depth-card:focus-visible .depth-card-inner{outline:2px solid var(--accent-strong);outline-offset:3px}
+.depth-card-media{position:absolute;inset:0;display:block}
+.depth-card-media img{width:100%;height:100%;object-fit:cover;object-position:top center;display:block;transition:filter var(--dur-slow) var(--ease-out),transform var(--dur-slow) var(--ease-out)}
+.depth-card-fallback{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:10px;
+  background:radial-gradient(circle at 30% 20%,color-mix(in srgb,var(--accent) 16%,var(--surface-2)),var(--surface-1) 70%)}
+.depth-card-fallback span{font:800 46px var(--display);color:color-mix(in srgb,var(--text-1) 22%,transparent);letter-spacing:-1px}
+.depth-card-fallback small{font-size:var(--fs-xs);color:var(--text-3)}
+.depth-card-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,8,10,.72) 0,rgba(8,8,10,.08) 38%,rgba(8,8,10,.05) 60%,rgba(8,8,10,.7) 100%);transition:background var(--dur-slow) var(--ease-out)}
+.depth-card-head{position:absolute;left:16px;right:16px;top:14px;display:grid;gap:3px}
+.depth-card-head strong{font:700 var(--fs-lg) var(--display);color:#f4f1ec;text-shadow:0 1px 8px rgba(0,0,0,.5)}
+.depth-card-head span{font-size:var(--fs-sm);color:rgba(244,241,236,.78);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.depth-card-foot{position:absolute;left:14px;right:14px;bottom:12px;display:flex;align-items:center;gap:6px;transition:opacity var(--dur)}
+.depth-card-foot .chip{background:rgba(10,10,12,.62);border-color:rgba(255,255,255,.12);color:#e9e6e1;backdrop-filter:blur(6px)}
+.depth-when{margin-left:auto;font:var(--fs-xs) var(--mono);color:rgba(244,241,236,.75)}
+.depth-card-details{position:absolute;left:16px;right:16px;top:64px;bottom:14px;display:grid;align-content:start;gap:10px;opacity:0;transform:translateY(8px);
+  transition:opacity var(--dur) var(--ease-out),transform var(--dur) var(--ease-out);color:#ece9e4;pointer-events:none}
+.depth-card:hover .depth-card-media img,.depth-card:focus-visible .depth-card-media img{filter:blur(7px) brightness(.5);transform:scale(1.07)}
+.depth-card:hover .depth-card-shade,.depth-card:focus-visible .depth-card-shade{background:rgba(10,10,12,.62)}
+.depth-card:hover .depth-card-details,.depth-card:focus-visible .depth-card-details{opacity:1;transform:none}
+.depth-card:hover .depth-card-foot,.depth-card:focus-visible .depth-card-foot{opacity:0}
+.depth-tech{display:flex;flex-wrap:wrap;gap:5px}
+.depth-tech .chip{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#ece9e4}
+.depth-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}
+.depth-grid>span{display:grid;gap:2px;min-width:0}
+.depth-grid small,.depth-progress small{font-size:9.5px;letter-spacing:1px;color:rgba(236,233,228,.6)}
+.depth-grid b{font-weight:600;font-size:var(--fs-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.depth-progress{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px}
+.depth-progress i{height:4px;border-radius:2px;background:rgba(255,255,255,.14);overflow:hidden;display:block}
+.depth-progress em{display:block;height:100%;background:var(--accent)}
+.depth-progress b{font:600 var(--fs-xs) var(--mono)}
+.depth-rail{position:absolute;right:22px;top:50%;transform:translateY(-50%);display:grid;gap:7px;z-index:2000}
+.depth-rail button{width:8px;height:8px;border-radius:50%;border:1px solid var(--border-strong);background:var(--surface-3);padding:0;transition:transform var(--dur-fast),background var(--dur-fast)}
+.depth-rail button.active{background:var(--accent);border-color:var(--accent);transform:scale(1.4)}
+.depth-hint{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-size:var(--fs-xs);color:var(--text-3);z-index:2000;pointer-events:none}
+.depth-hint b{color:var(--text-1);font-weight:600}
+.depth-hint .mono{color:var(--accent-text);margin-right:8px}
+/* Subtle / reduced motion: the same cards, staggered left and right in a calm column. */
+.depth-flat{display:grid;gap:22px;padding:10px 0 40px;max-width:1000px;width:100%;margin:0 auto}
+.depth-flat-slot:nth-child(odd){justify-self:start}
+.depth-flat-slot:nth-child(even){justify-self:end}
+@media (max-width:1180px){.depth-head{grid-template-columns:1fr}.depth-search{justify-self:stretch;max-width:none}}
+
+/* ---------- v3 workspace header strip ---------- */
+.workspace-bar{display:grid;gap:var(--s-3);margin:var(--s-3) 0 var(--s-4);padding:var(--s-3) var(--s-4);background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-lg)}
+.workspace-meta{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.2fr);gap:var(--s-4)}
+.workspace-meta>span{display:grid;gap:3px;min-width:0}
+.workspace-meta small{font-size:9.5px;letter-spacing:1.2px;color:var(--text-4);font-weight:700}
+.workspace-meta b{font-weight:600;font-size:var(--fs-sm);color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-actions{display:flex;flex-wrap:wrap;gap:8px}
