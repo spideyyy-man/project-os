@@ -3,7 +3,8 @@ import { Folder, FolderSearch, LayoutList, Plus, Search } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Capture, Project, ProjectSummary } from "../types";
 import { initials, timeAgo } from "../lib";
-import { clamp, damp, useFrameLoop, useMotionLevel } from "../motion";
+import { clamp, useFrameLoop, useMotionLevel } from "../motion";
+import { useDepthScene } from "../depthScene";
 import { useTerminals } from "./TerminalDock";
 import { Empty } from "./ui";
 import { matchesProject, orderByActivity } from "../projectOrder";
@@ -95,7 +96,6 @@ export function ProjectsDepth({ projects, onOpen, onNew, onDiscover, onList, onE
   const [summaries, setSummaries] = useState<ProjectSummary[]>([]);
   const [captures, setCaptures] = useState<Capture[]>([]);
   const [query, setQuery] = useState("");
-  const [focus, setFocus] = useState(0);
   const terms = useTerminals();
   const load = useCallback(() => Promise.all([api.projectSummaries(), api.latestPreviews()]).then(([s, c]) => { setSummaries(s); setCaptures(c); }).catch(e => onError(errorMessage(e))), [onError]);
   useEffect(() => { void load(); }, [load]);
@@ -105,61 +105,32 @@ export function ProjectsDepth({ projects, onOpen, onNew, onDiscover, onList, onE
   })), [projects, summaries, captures]);
   const serverFor = (id: string) => terms.some(t => t.kind === "preview" && t.projectId === id && t.running);
 
-  // ---- camera (refs only: no React state changes per frame) ----
+  // ---- camera (shared depth scene; refs only, no React state per frame) ----
   const stage = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
   const particles = useRef<HTMLCanvasElement>(null);
   const cards = useRef<(HTMLButtonElement | null)[]>([]);
-  const focusRef = useRef(0);
-  const layoutDirty = useRef(true); // first frame, resize or a new card list must lay out once
-  useEffect(() => { layoutDirty.current = true; }, [items]);
-  const cam = useRef(0), target = useRef(0), vel = useRef(0), mouse = useRef({ x: 0, y: 0, tx: 0, ty: 0 }), width = useRef(1200);
-  const maxZ = Math.max(0, (items.length - 1) * STEP);
-  const goTo = useCallback((i: number) => { target.current = clamp(i, 0, Math.max(0, items.length - 1)) * STEP; }, [items.length]);
-
-  useEffect(() => {
-    const el = stage.current; if (!el || !immersive) return;
-    const wheel = (e: WheelEvent) => { e.preventDefault(); target.current = clamp(target.current + e.deltaY * 1.1, 0, maxZ); };
-    const move = (e: PointerEvent) => {
-      if ((e.target as Element | null)?.closest?.(".depth-card")) return; // hold the scene still while aiming at a card
-      const r = el.getBoundingClientRect(); mouse.current.tx = ((e.clientX - r.left) / r.width) * 2 - 1; mouse.current.ty = ((e.clientY - r.top) / r.height) * 2 - 1; };
-    const ro = new ResizeObserver(() => { width.current = el.clientWidth; layoutDirty.current = true; });
-    el.addEventListener("wheel", wheel, { passive: false }); el.addEventListener("pointermove", move); ro.observe(el);
-    return () => { el.removeEventListener("wheel", wheel); el.removeEventListener("pointermove", move); ro.disconnect(); };
-  }, [immersive, maxZ]);
-
-  useFrameLoop(dt => {
-    const m = mouse.current;
-    // Once camera and pointer have settled, stop restyling: an idle page costs nothing and cards hold still.
-    const moving = Math.abs(target.current - cam.current) > 0.3 || Math.abs(m.tx - m.x) > 0.002 || Math.abs(m.ty - m.y) > 0.002 || layoutDirty.current;
-    if (!moving) { vel.current = 0; return; }
-    layoutDirty.current = false;
-    const prev = cam.current;
-    cam.current = damp(cam.current, target.current, 6, dt);
-    if (Math.abs(target.current - cam.current) <= 0.3) cam.current = target.current;
-    vel.current = (cam.current - prev) / Math.max(dt, 1e-3);
-    m.x = damp(m.x, m.tx, 4, dt); m.y = damp(m.y, m.ty, 4, dt);
-    if (world.current) world.current.style.transform = `translateX(${-m.x * 28}px) rotateY(${m.x * 2.4}deg) rotateX(${-m.y * 1.6}deg)`;
-    const spread = clamp(width.current * 0.23, 210, 380);
-    let nearest = 0, best = Infinity;
-    cards.current.forEach((el, i) => {
-      if (!el) return;
-      const side = i % 2 === 0 ? -1 : 1; // first project left, second right, …
-      const rel = cam.current - i * STEP;           // 0 when this card is in focus
-      const z = rel - FOCUS;
-      const prox = Math.max(0, 1 - Math.abs(rel) / (STEP * 1.65));
-      const pop = Math.sin(prox * Math.PI);         // slides toward the centre while approaching, back out after passing
-      const x = side * (spread - pop * 48), y = 0;
-      const rot = -side * (20 - pop * 6);
-      const opacity = z > 140 ? clamp(1 - (z - 140) / 220, 0, 1) : clamp(1 - (-z - STEP * 2.2) / (STEP * 3), 0, 1);
-      el.style.transform = `translate3d(${x}px, ${y}px, ${z}px) rotateY(${rot}deg)`;
-      el.style.opacity = String(opacity);
-      el.style.visibility = opacity < 0.01 ? "hidden" : "visible";
-      el.style.zIndex = String(1000 - i);
-      if (Math.abs(rel) < best) { best = Math.abs(rel); nearest = i; }
-    });
-    if (nearest !== focusRef.current) { focusRef.current = nearest; setFocus(nearest); }
-  }, immersive && items.length > 0);
+  const { focus, focusRef, goTo, velocity: vel, relayout } = useDepthScene({
+    stage, count: items.length, step: STEP, active: immersive, itemSelector: ".depth-card",
+    layout: ({ cam, mx, my, width }) => {
+      if (world.current) world.current.style.transform = `translateX(${-mx * 28}px) rotateY(${mx * 2.4}deg) rotateX(${-my * 1.6}deg)`;
+      const spread = clamp(width * 0.23, 210, 380);
+      cards.current.forEach((el, i) => {
+        if (!el) return;
+        const side = i % 2 === 0 ? -1 : 1; // first project left, second right, …
+        const rel = cam - i * STEP;                    // 0 when this card is in focus
+        const z = rel - FOCUS;
+        const pop = Math.sin(Math.max(0, 1 - Math.abs(rel) / (STEP * 1.65)) * Math.PI); // slides toward the centre while approaching
+        const x = side * (spread - pop * 48), rot = -side * (20 - pop * 6);
+        const opacity = z > 140 ? clamp(1 - (z - 140) / 220, 0, 1) : clamp(1 - (-z - STEP * 2.2) / (STEP * 3), 0, 1);
+        el.style.transform = `translate3d(${x}px, 0px, ${z}px) rotateY(${rot}deg)`;
+        el.style.opacity = String(opacity);
+        el.style.visibility = opacity < 0.01 ? "hidden" : "visible";
+        el.style.zIndex = String(1000 - i);
+      });
+    },
+  });
+  useEffect(() => relayout(), [items]); // eslint-disable-line react-hooks/exhaustive-deps
   useParticles(particles, vel, immersive && items.length > 0);
 
   const key = (e: React.KeyboardEvent) => {

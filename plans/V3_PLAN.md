@@ -57,7 +57,14 @@ Decisions:
   - Flat staggered layout when motion is Subtle or Reduced; "List & filters" keeps the v2 grid, list and board.
   - `WorkspaceBar`: location, branch, last activity; Run (approved config) / running, Resume or Start Claude, Terminal, Capture preview, Open folder, Commit or Set up Git, Set up a run command. Actions are shown only when they apply. `LaunchBar` became "Open with" (IDEs, timer, sessions).
   - Not done: video-player and latest-render actions for video projects, which need the Phase 10 video-player setting.
-- [ ] 5. Git Tracker gates + commit timeline + filters + branch delete.
+- [x] **5. Git Tracker.**
+  - Shared `depthScene.ts` camera (Projects and Git use the same one).
+  - `GitGates`: each repository is an arch gate (pillars, portal glow, floor light, floating label with branch, local status and sync) on a forward-depth path, not a carousel, ordered by newest commit. Search-to-focus; Enter or click flies through the portal (420ms) before opening. Flat tiles when motion is not Immersive.
+  - Repository workspace = shared `GitPanel` (also the workspace Git tab):
+    - Header: branch selector (checkout with an uncommitted-changes confirmation), remote, sync ↑/↓ "as of the last fetch", local status, last commit.
+    - History is now `CommitTimeline`: Today / 7d / 30d / This month / All time, queried through `git log --since`. Compact rows (message, short hash, `09:15 AM · November 12, 2026`, file count); one commit expands at a time to show the full message, author, timestamps, copy-hash and per-file ± counts; each file opens its own diff.
+  - Backend (gitops.rs only): `history`, `commit_detail`, `commit_file_diff` and `delete_branch` (`git branch -d`, current branch refused; Git refuses unmerged branches).
+  - Not done: "create remote repository" (needs a GitHub connection, so it waits for Phase 10 GitHub status).
 - [ ] 6. Prompt Scheduler: pinboard/workbench, one-active-job-per-project (migration), session resolution.
 - [ ] 7. Notes & Tasks desk (migration: category/archived/position).
 - [ ] 8. Calendar warp + daily history aggregation.
