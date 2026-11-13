@@ -79,15 +79,19 @@ await step("1. Opens on Projects with an honest empty state and the seven destin
 });
 
 await step("2. Settings: create workspace, configure integrations", async () => {
-  await nav("Settings");
+  await settingsSection("Project environment");
   await page.getByLabel("New workspace name").fill("Business");
   await formWith("New workspace name").getByRole("button").click();
   await expectText("Workspace created"); await noError();
-  await page.locator(".settings-nav").getByRole("button", { name: "AI & agents" }).click();
+  await page.locator(".settings-nav").getByRole("button", { name: "Integrations" }).click();
   await page.getByLabel("claude executable").fill(fakeClaude);
   await page.getByLabel(/^Transcript folder/).fill(transcripts);
-  await page.locator(".panel", { hasText: "Leave blank for defaults" }).getByRole("button", { name: "Save" }).click();
+  await page.locator(".panel", { hasText: "The CLI used for integrated" }).getByRole("button", { name: "Save" }).click();
   await expectText("Settings saved"); await noError();
+  await page.locator(".diag-row", { hasText: "Git" }).filter({ hasText: "git version" }).first().waitFor({ timeout: 20000 }); // real tool check
+  await page.locator(".settings-nav").getByRole("button", { name: "Diagnostics" }).click();
+  await page.locator(".diag-row", { hasText: "Database" }).filter({ hasText: "integrity ok" }).waitFor();
+  await page.screenshot({ path: path.join(shots, "02-diagnostics.png") });
 });
 
 await step("3. New project: validation then create", async () => {
@@ -191,7 +195,7 @@ await step("9. Health + knowledge + decision + debt + report", async () => {
 });
 
 await step("10. Discovery (Settings → Projects): approve root, scan, add other repo", async () => {
-  await settingsSection("Projects");
+  await settingsSection("Project environment");
   await page.getByLabel("Folder to approve for scanning").fill(root);
   await page.getByRole("button", { name: "Approve folder" }).click();
   await page.getByRole("button", { name: /^Scan$/ }).click();
@@ -202,7 +206,7 @@ await step("10. Discovery (Settings → Projects): approve root, scan, add other
 });
 
 await step("11. Claude sessions (Settings → AI & agents): discover, auto-linked by folder", async () => {
-  await settingsSection("AI & agents");
+  await settingsSection("Integrations");
   await page.getByRole("button", { name: /Discover sessions/ }).click();
   await page.locator(".session-row", { hasText: "Refactor the auth module" }).locator(".link-confirmed", { hasText: "Demo App" }).waitFor(); await noError();
 });
@@ -263,7 +267,7 @@ await step("14. Collapsible rail + scheduler chip + backup", async () => {
   await page.getByRole("button", { name: "Expand sidebar" }).click();
   await page.locator(".status-chip").click();
   await page.locator(".page-heading h1").first().waitFor();
-  await settingsSection("Storage");
+  await settingsSection("Data & storage");
   await page.getByRole("button", { name: "Create backup now" }).click();
   await expectText("Backup written to"); await noError();
 });
@@ -473,7 +477,7 @@ await step("23. Analytics space: four destinations, insights from recorded data,
 
 await step("24. Restore a backup (safety copy first)", async () => {
   await nav("Settings");
-  await page.locator(".settings-nav").getByRole("button", { name: "Storage" }).click();
+  await page.locator(".settings-nav").getByRole("button", { name: "Data & storage" }).click();
   await page.getByRole("button", { name: "Create backup now" }).click(); // newest backup = current data, so later steps still see it
   await expectText("Backup written to");
   await page.getByRole("button", { name: "Restore" }).first().click();

@@ -3,7 +3,7 @@ import type {
   Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanRoot,
   SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult, Knowledge, KnowledgeInput, Revision, Decision, DecisionInput, Debt, Health, Insight, Job, JobInput, Execution, Approval, AuditEntry, Block, Conflict, Reminder,
   TermInfo, RepoStatus, OpResult, Branch, LogEntry, RunConfig, RunConfigInput, Tool, Agent, Note, NoteInput, PersonalTask, CalEvent, EventInput,
-  AppNotification, Timer, Analytics, Priority, Recurrence, Capture, CaptureHints, ProjectSummary, HistoryEntry, CommitDetail, HistoryItem,
+  AppNotification, Timer, Analytics, Priority, Recurrence, Capture, CaptureHints, ProjectSummary, HistoryEntry, CommitDetail, HistoryItem, Diagnostics,
 } from "./types";
 
 export const desktopAvailable = isTauri();
@@ -154,6 +154,10 @@ export const api = {
   gitCommitDetail: (projectId: string, hash: string) => call<CommitDetail>("git_commit_detail", { projectId, hash }),
   gitCommitFileDiff: (projectId: string, hash: string, path: string) => call<string>("git_commit_file_diff", { projectId, hash, path }),
   calendarHistory: (from: number, to: number) => call<HistoryItem[]>("calendar_history", { from, to }),
+  runDiagnostics: () => call<Diagnostics>("run_diagnostics"),
+  githubStatus: () => call<string>("github_status"),
+  openLatestRender: (projectId: string) => call<string>("open_latest_render", { projectId }),
+  prunePreviews: (keep: number) => call<number>("prune_previews", { keep }),
   jobRepos: (projectId: string) => call<string[]>("job_repos", { projectId }),
   gitDeleteBranch: (projectId: string, name: string) => call<OpResult>("git_delete_branch", { projectId, name }),
   gitAddRemote: (projectId: string, name: string, url: string) => call<OpResult>("git_add_remote", { projectId, name, url }),

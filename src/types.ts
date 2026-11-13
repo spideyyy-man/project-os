@@ -111,6 +111,13 @@ export interface ProjectSummary {
   claudeLast: number | null; claudeSummary: string | null; claudeActive: boolean; lastCommit: number | null; lastCaptureOk: boolean | null;
 }
 export interface HistoryItem { at: number; end: number | null; kind: "claude" | "commit" | "prompt" | "terminal" | "task" | "project"; title: string; detail: string; projectId: string | null; projectName: string | null; ongoing: boolean }
+export interface ToolCheck { found: boolean; path: string | null; version: string | null; error: string | null }
+export interface Diagnostics {
+  appVersion: string; dbPath: string; dbBytes: number; schemaVersion: number; schemaExpected: number; integrity: string;
+  claude: ToolCheck; claudeCredentials: boolean; git: ToolCheck; gitUser: string | null; gitEmail: string | null; sshPublicKeys: string[];
+  scheduledJobs: number; registeredTasks: number | null; runningRuns: number; waitingRuns: number; recoveredRuns: number;
+  previewFiles: number; previewBytes: number; recentErrors: AuditEntry[];
+}
 export interface CaptureHints { url?: string; file?: string; windowTitle?: string }
 export interface Tool { id: string; name: string; kind: "ide" | "terminal"; path: string }
 export interface Agent { id: string; name: string; installed: boolean; path: string | null; integrated: boolean; capabilities: string[]; note: string }

@@ -699,3 +699,10 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 :root[data-motion=subtle] .an-stage,:root[data-motion=reduced] .an-stage{height:auto}
 /* A nested page wrapper inside the flex column must not shrink to its content (e.g. the Analytics stage has no intrinsic width). */
 .page-wrap{width:100%}
+
+/* ---------- v3 Settings: health rows ---------- */
+.diag-row{display:grid;grid-template-columns:10px 140px minmax(0,1fr);gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--border);font-size:var(--fs-sm)}
+.diag-row:first-child{border-top:0}
+.diag-row strong{font-weight:600}
+.diag-row>span:nth-child(3){color:var(--text-2);overflow-wrap:anywhere}
+.diag-row .dot{align-self:center}

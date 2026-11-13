@@ -317,6 +317,9 @@ ALTER TABLE notes ADD COLUMN pos_y REAL;
 ";
 
 const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
+/// The schema version this build migrates to.
+pub fn schema_version() -> i64 { MIGRATIONS.len() as i64 }
+
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;

@@ -8,6 +8,7 @@ mod capture;
 mod claude;
 mod db;
 mod devenv;
+mod diagnostics;
 mod gitops;
 mod intel;
 mod planning;
@@ -351,6 +352,14 @@ fn auto_capture(app: &AppHandle, url: &str) {
 #[tauri::command] fn git_delete_branch(project_id: String, name: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::delete_branch(c, &project_id, &name)) }
 #[tauri::command] fn job_repos(project_id: String, db: State<Db>) -> R<Vec<String>> { with(&db, |c| automation::project_repos(c, &project_id)) }
 #[tauri::command] fn calendar_history(from: i64, to: i64, db: State<Db>) -> R<Vec<calendar::HistoryItem>> { with(&db, |c| calendar::history(c, from, to)) }
+#[tauri::command] async fn run_diagnostics(db: State<'_, Db>) -> R<diagnostics::Diagnostics> {
+    // Own connection (WAL): the tool checks take seconds and must not hold the app's shared database lock.
+    let path = db.1.clone();
+    tauri::async_runtime::spawn_blocking(move || { let c = db::open(&path).map_err(|e| e.to_string())?; diagnostics::diagnostics(&c, &path) }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command] async fn github_status() -> R<String> { tauri::async_runtime::spawn_blocking(diagnostics::github_status).await.map_err(|e| e.to_string())? }
+#[tauri::command] fn open_latest_render(project_id: String, db: State<Db>) -> R<String> { with(&db, |c| diagnostics::open_latest_render(c, &project_id)) }
+#[tauri::command] fn prune_previews(keep: usize, db: State<Db>) -> R<usize> { let root = previews_root(&db); with(&db, |c| diagnostics::prune_previews(c, &root, keep)) }
 #[tauri::command] fn project_summaries(project_id: Option<String>, db: State<Db>) -> R<Vec<activity::ProjectSummary>> { with(&db, |c| activity::project_summaries(c, project_id.as_deref())) }
 #[tauri::command] fn latest_previews(db: State<Db>) -> R<Vec<capture::Capture>> { with(&db, capture::latest_valid) }
 #[tauri::command] fn preview_image(id: String, thumb: bool, db: State<Db>) -> R<String> { let root = previews_root(&db); with(&db, |c| capture::image_data_url(c, &root, &id, thumb)) }
@@ -451,7 +460,7 @@ fn main() {
             list_events, save_event, delete_event, mark_notifications, notifications_poll, timer_get, timer_start, timer_pause, timer_stop,
             get_analytics, write_export, list_backups, restore_backup, data_location,
             capture_preview, list_previews, latest_previews, preview_image, project_summaries,
-            git_history, git_commit_detail, git_commit_file_diff, git_delete_branch, job_repos, calendar_history
+            git_history, git_commit_detail, git_commit_file_diff, git_delete_branch, job_repos, calendar_history, run_diagnostics, github_status, open_latest_render, prune_previews
         ])
         .build(tauri::generate_context!())
         .expect("error while building Project OS");
