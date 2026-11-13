@@ -288,7 +288,28 @@ CREATE TABLE preview_captures (
 CREATE INDEX idx_preview_project ON preview_captures(project_id, is_valid, captured_at DESC);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
+/// v3 scheduler: one active prompt per project, enforced by the database (not the UI).
+/// Existing duplicates are paused (newest scheduled job kept) and the pause is audited, so the index can be created.
+const V10: &str = "
+INSERT INTO audit_log(actor,action,target,detail,created_at)
+  SELECT 'system','job.pause',j.id,'Paused by the v10 upgrade: only one active scheduled prompt per project is allowed',CAST(strftime('%s','now') AS INTEGER)
+  FROM scheduled_jobs j WHERE j.status='scheduled' AND EXISTS (SELECT 1 FROM scheduled_jobs k WHERE k.project_id=j.project_id AND k.status='scheduled'
+    AND (k.updated_at>j.updated_at OR (k.updated_at=j.updated_at AND k.id>j.id)));
+UPDATE scheduled_jobs SET status='paused' WHERE id IN (SELECT j.id FROM scheduled_jobs j WHERE j.status='scheduled' AND EXISTS (SELECT 1 FROM scheduled_jobs k
+  WHERE k.project_id=j.project_id AND k.status='scheduled' AND (k.updated_at>j.updated_at OR (k.updated_at=j.updated_at AND k.id>j.id))));
+CREATE UNIQUE INDEX idx_one_active_job_per_project ON scheduled_jobs(project_id) WHERE status='scheduled';
+CREATE TRIGGER trg_one_running_prompt_per_project BEFORE INSERT ON job_executions
+  WHEN NEW.status IN ('executing','pending_approval')
+  BEGIN
+    SELECT RAISE(ABORT, 'Another prompt for this project is already running or waiting for approval')
+    WHERE EXISTS (SELECT 1 FROM job_executions x JOIN scheduled_jobs a ON a.id=x.job_id
+      WHERE x.status IN ('executing','pending_approval') AND a.project_id=(SELECT project_id FROM scheduled_jobs WHERE id=NEW.job_id));
+  END;
+ALTER TABLE scheduled_jobs ADD COLUMN repo_path TEXT;
+ALTER TABLE job_executions ADD COLUMN session_used TEXT;
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
@@ -367,6 +388,23 @@ pub fn memory() -> Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v10_upgrade_pauses_duplicate_active_prompts_instead_of_failing() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        for (i, sql) in MIGRATIONS.iter().enumerate().take(9) { c.execute_batch(sql).unwrap(); c.execute_batch(&format!("PRAGMA user_version={};", i + 1)).unwrap(); }
+        c.execute("INSERT INTO projects(id,name,created_at,updated_at) VALUES('p','P',0,0)", []).unwrap();
+        for (id, t) in [("old", 1), ("new", 2)] {
+            c.execute("INSERT INTO scheduled_jobs(id,project_id,name,prompt,schedule,status,created_at,updated_at) VALUES(?1,'p',?1,'x','daily','scheduled',0,?2)", rusqlite::params![id, t]).unwrap();
+        }
+        migrate(&mut c).unwrap();
+        let st = |id: &str| c.query_row("SELECT status FROM scheduled_jobs WHERE id=?1", [id], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!((st("new").as_str(), st("old").as_str()), ("scheduled", "paused"));
+        let audited: i64 = c.query_row("SELECT COUNT(*) FROM audit_log WHERE target='old' AND action='job.pause'", [], |r| r.get(0)).unwrap();
+        assert_eq!(audited, 1);
+    }
+
 
     #[test]
     fn migrates_fresh_db_to_latest() {

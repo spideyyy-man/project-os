@@ -153,6 +153,7 @@ export const api = {
   gitHistory: (projectId: string, since: number | null, limit = 500) => call<HistoryEntry[]>("git_history", { projectId, since, limit }),
   gitCommitDetail: (projectId: string, hash: string) => call<CommitDetail>("git_commit_detail", { projectId, hash }),
   gitCommitFileDiff: (projectId: string, hash: string, path: string) => call<string>("git_commit_file_diff", { projectId, hash, path }),
+  jobRepos: (projectId: string) => call<string[]>("job_repos", { projectId }),
   gitDeleteBranch: (projectId: string, name: string) => call<OpResult>("git_delete_branch", { projectId, name }),
   gitAddRemote: (projectId: string, name: string, url: string) => call<OpResult>("git_add_remote", { projectId, name, url }),
   gitPull: (projectId: string) => call<OpResult>("git_pull", { projectId }),
