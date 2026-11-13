@@ -1,23 +1,18 @@
 ﻿import { useCallback, useEffect, useMemo, useState } from "react";
 import { resolveMotion } from "./motion";
-import { BarChart3, BookOpen, Bot, CalendarClock, CalendarDays, Command, DoorOpen, Folder, FolderSearch, GitBranch, Globe, LayoutDashboard, ListChecks, Moon, Plus, Search, Settings2, SquareTerminal, Sun, X } from "lucide-react";
+import { BarChart3, CalendarClock, CalendarDays, Command, DoorOpen, Folder, GitBranch, ListChecks, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings2, SquareTerminal, Sun, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { api, desktopAvailable, errorMessage } from "./api";
-import type { DashboardStats, Domain, Project, ProjectInput, Workspace } from "./types";
-import { todayISO } from "./lib";
+import type { Domain, Project, ProjectInput, Workspace } from "./types";
 import { terminals, initTerminals } from "./terminals";
-import { Overview } from "./components/Overview";
-import { Discovery } from "./components/Discovery";
 import { ProjectDetail } from "./components/ProjectDetail";
 import { ProjectModal } from "./components/ProjectModal";
 import { Settings, type Prefs } from "./components/Settings";
-import { ClaudePage, LiveActivityWidget } from "./components/Engineering";
-import { InsightsWidget, KnowledgePage } from "./components/Intel";
-import { ApprovalsWidget, AutomationsPage } from "./components/Automation";
+import { AutomationsPage } from "./components/Automation";
 import { CalendarPage } from "./components/CalendarPage";
 import { ProjectsPage } from "./components/ProjectsPage";
 import { GitPage, GitPanel } from "./components/GitPage";
-import { PreviewsPage, ProjectPreviews } from "./components/PreviewsPage";
+import { ProjectPreviews } from "./components/PreviewsPage";
 import { TasksNotesPage } from "./components/TasksNotes";
 import { AnalyticsV2 } from "./components/Analytics";
 import { Gateway, type Portal } from "./components/Gateway";
@@ -25,30 +20,33 @@ import { CommandPalette, type PaletteActions } from "./components/CommandPalette
 import { NotificationCenter, TimerPill, useNotifications } from "./components/ShellExtras";
 import { TerminalDock, useTerminals } from "./components/TerminalDock";
 import { LaunchBar, ProgressPanel, ProjectTerminals } from "./components/Workspace";
-import { ActivityFeed, PortfolioKpis, RecommendedActions, useCommandCenter } from "./components/CommandCenter";
 import { ConfirmProvider } from "./components/ui";
 
-type Page = "Overview" | "Projects" | "Claude" | "Previews" | "Git" | "Scheduler" | "Tasks" | "Calendar" | "Analytics" | "Knowledge" | "Discovery" | "Settings";
-const PAGES: Page[] = ["Overview", "Projects", "Claude", "Previews", "Git", "Scheduler", "Tasks", "Calendar", "Analytics", "Knowledge", "Discovery", "Settings"];
-const NAV: { group: string; items: { id: Page; label: string; icon: React.ReactNode }[] }[] = [
-  { group: "COMMAND", items: [{ id: "Overview", label: "Command Center", icon: <LayoutDashboard size={16} /> }, { id: "Projects", label: "Projects", icon: <Folder size={16} /> }, { id: "Claude", label: "Claude Code", icon: <Bot size={16} /> }] },
-  { group: "BUILD", items: [{ id: "Previews", label: "Previews", icon: <Globe size={16} /> }, { id: "Git", label: "Git Tracker", icon: <GitBranch size={16} /> }, { id: "Scheduler", label: "Prompt Scheduler", icon: <CalendarClock size={16} /> }] },
-  { group: "PERSONAL", items: [{ id: "Tasks", label: "Tasks & Notes", icon: <ListChecks size={16} /> }, { id: "Calendar", label: "Calendar", icon: <CalendarDays size={16} /> }] },
-  { group: "INSIGHT", items: [{ id: "Analytics", label: "Analytics", icon: <BarChart3 size={16} /> }, { id: "Knowledge", label: "Knowledge", icon: <BookOpen size={16} /> }, { id: "Discovery", label: "Discovery", icon: <FolderSearch size={16} /> }] },
+/** The seven V1 destinations. Project Workspace is reached through Projects. */
+type Page = "Projects" | "Git" | "Scheduler" | "Tasks" | "Calendar" | "Analytics" | "Settings";
+const NAV: { id: Page; label: string; icon: React.ReactNode }[] = [
+  { id: "Projects", label: "Projects", icon: <Folder size={17} /> },
+  { id: "Git", label: "Git Tracker", icon: <GitBranch size={17} /> },
+  { id: "Scheduler", label: "Prompt Scheduler", icon: <CalendarClock size={17} /> },
+  { id: "Tasks", label: "Notes & Tasks", icon: <ListChecks size={17} /> },
+  { id: "Calendar", label: "Calendar", icon: <CalendarDays size={17} /> },
+  { id: "Analytics", label: "Analytics", icon: <BarChart3 size={17} /> },
+  { id: "Settings", label: "Settings", icon: <Settings2 size={17} /> },
 ];
-const PORTALS: Portal[] = [
-  { id: "Overview", label: "Overview", desc: "Portfolio, activity, recommended actions", icon: <LayoutDashboard size={22} />, color: "var(--accent)" },
-  { id: "Projects", label: "Projects", desc: "Every project and its workspace", icon: <Folder size={22} />, color: "var(--accent)" },
-  { id: "Previews", label: "Previews", desc: "Dev servers and deployed sites", icon: <Globe size={22} />, color: "var(--accent)" },
-  { id: "Git", label: "Git", desc: "Repositories, diffs, branches", icon: <GitBranch size={22} />, color: "var(--accent)" },
-  { id: "Scheduler", label: "Prompt Scheduler", desc: "Scheduled Claude prompts and approvals", icon: <CalendarClock size={22} />, color: "var(--accent)" },
-  { id: "Tasks", label: "Tasks & Notes", desc: "Tasks, notes, scratchpad", icon: <ListChecks size={22} />, color: "var(--accent)" },
-  { id: "Calendar", label: "Calendar", desc: "Events, deadlines, reminders", icon: <CalendarDays size={22} />, color: "var(--accent)" },
-  { id: "Analytics", label: "Analytics", desc: "Recorded activity and health", icon: <BarChart3 size={22} />, color: "var(--accent)" },
-  { id: "Settings", label: "Settings", desc: "Appearance, tools, data", icon: <Settings2 size={22} />, color: "var(--accent)" },
-];
-const PREF_KEYS = ["ui.theme", "ui.nav_mode", "ui.motion", "ui.close_to_tray", "terminal.default_shell", "terminal.font_size", "notify.muted", "notify.toasts"];
-const emptyStats: DashboardStats = { total: 0, active: 0, paused: 0, completed: 0, openTasks: 0, blockedTasks: 0, overdueTasks: 0, recentlyUpdated: [] };
+const PAGES = NAV.map(n => n.id);
+const DESCRIPTIONS: Record<Page, string> = {
+  Projects: "Every project, most recently worked first", Git: "Repositories, commits, diffs, branches", Scheduler: "Scheduled Claude prompts and approvals",
+  Tasks: "Personal notes, tasks and scratchpad", Calendar: "What happened and what is planned", Analytics: "Recorded development activity", Settings: "Integrations, environment, data, appearance",
+};
+const PORTALS: Portal[] = NAV.map(n => ({ id: n.id, label: n.label, desc: DESCRIPTIONS[n.id], icon: n.icon, color: "var(--accent)" }));
+/** Older destinations (tray, notifications, saved links) map onto where that function lives now. */
+const LEGACY: Record<string, { page: Page; section?: string }> = {
+  Overview: { page: "Projects" }, Previews: { page: "Projects" }, Knowledge: { page: "Projects" }, Automations: { page: "Scheduler" },
+  Claude: { page: "Settings", section: "AI & agents" }, Discovery: { page: "Settings", section: "Projects" },
+};
+const resolveDestination = (p: string): { page: Page; section?: string } | null =>
+  (PAGES as string[]).includes(p) ? { page: p as Page } : LEGACY[p] ?? null;
+const PREF_KEYS = ["ui.theme", "ui.nav_mode", "ui.motion", "ui.sidebar", "ui.close_to_tray", "terminal.default_shell", "terminal.font_size", "notify.muted", "notify.toasts"];
 
 function useAppearance(prefs: Prefs) {
   useEffect(() => {
@@ -73,11 +71,11 @@ export default function App() {
 }
 
 function Shell() {
-  const [page, setPage] = useState<Page>("Overview");
+  const [page, setPage] = useState<Page>("Projects");
+  const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined);
   const [projects, setProjects] = useState<Project[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
-  const [stats, setStats] = useState<DashboardStats>(emptyStats);
   const [workspaceId, setWorkspaceId] = useState("");
   const [selected, setSelected] = useState<{ id: string; tab?: string } | null>(null);
   const [modal, setModal] = useState<{ project: Project | null } | null>(null);
@@ -99,8 +97,8 @@ function Shell() {
   const refresh = useCallback(async () => {
     if (!desktopAvailable) { setLoading(false); return; }
     try {
-      const [p, w, d, s, jobs] = await Promise.all([api.listProjects(), api.listWorkspaces(), api.listDomains(), api.dashboardStats(todayISO()), api.listJobs(null)]);
-      setProjects(p); setWorkspaces(w); setDomains(d); setStats(s); setScheduled(jobs.filter(j => j.status === "scheduled").length); setError("");
+      const [p, w, d, jobs] = await Promise.all([api.listProjects(), api.listWorkspaces(), api.listDomains(), api.listJobs(null)]);
+      setProjects(p); setWorkspaces(w); setDomains(d); setScheduled(jobs.filter(j => j.status === "scheduled").length); setError("");
     } catch (e) { setError(errorMessage(e)); } finally { setLoading(false); }
   }, []);
   useEffect(() => {
@@ -113,7 +111,7 @@ function Shell() {
       if (p["ui.nav_mode"] === "gateway") setGateway(true);
     }).catch(e => { setPrefs({}); setError(errorMessage(e)); });
     void initTerminals().catch(e => setError(errorMessage(e)));
-    const un = listen<string>("navigate", ({ payload }) => { if (PAGES.includes(payload as Page)) { setPage(payload as Page); setSelected(null); setGateway(false); } });
+    const un = listen<string>("navigate", ({ payload }) => { const d = resolveDestination(payload); if (d) { setPage(d.page); setSettingsSection(d.section); setSelected(null); setGateway(false); } });
     return () => { void un.then(f => f()); };
   }, [refresh]);
   useAppearance(prefs ?? {});
@@ -130,11 +128,9 @@ function Shell() {
 
   const activeWs = workspaces.find(w => w.id === workspaceId)?.id ?? "";
   const scoped = useMemo(() => (activeWs ? projects.filter(p => p.workspaceId === activeWs) : projects), [projects, activeWs]);
-  const scopedStats: DashboardStats = { ...stats, total: scoped.length, active: scoped.filter(p => p.status === "active").length, paused: scoped.filter(p => p.status === "paused").length,
-    completed: scoped.filter(p => p.status === "completed").length, recentlyUpdated: scoped.slice(0, 5) };
   const project = projects.find(p => p.id === selected?.id) ?? null;
 
-  const go = useCallback((p: string) => { if (PAGES.includes(p as Page)) { setPage(p as Page); setSelected(null); } }, []);
+  const go = useCallback((p: string) => { const d = resolveDestination(p); if (d) { setPage(d.page); setSettingsSection(d.section); setSelected(null); } }, []);
   const openProject = useCallback((id: string, tab?: string) => { if (id) setSelected({ id, tab }); }, []);
   const switchWorkspace = (id: string) => { setWorkspaceId(id); setSelected(null); api.setSetting("ui.workspace", id).catch(e => setError(errorMessage(e))); };
   const setPref = useCallback(async (key: string, value: string) => { await api.setSetting(key, value); setPrefs(p => ({ ...(p ?? {}), [key]: value })); }, []);
@@ -145,6 +141,7 @@ function Shell() {
     resume: (pid, sid) => void terminals.claude(pid, sid).then(() => setDockOpen(true)).catch(e => setError(errorMessage(e))),
     terminal: pid => void terminals.shell(defaultShell, pid).then(() => setDockOpen(true)).catch(e => setError(errorMessage(e))),
     intent: (p, action) => { if (action === "new-project") setModal({ project: null }); else { go(p); setIntent({ action, at: Date.now() }); } },
+    capture: pid => { setNotice("Capturing preview…"); api.capturePreview(pid).then(c => c.isValid ? setNotice(`Preview captured: ${c.sourceDescription}`) : setError(`Capture failed: ${c.error ?? "unknown reason"}`)).catch(e => setError(errorMessage(e))); },
   }), [go, openProject, startTimer, defaultShell]);
 
   async function save(input: ProjectInput) {
@@ -160,10 +157,10 @@ function Shell() {
     </div></div>
   );
 
-  const nav = (p: Page, icon: React.ReactNode, label: string, count?: number) => (
-    <button key={p} className={page === p && !project ? "nav-item active" : "nav-item"} aria-current={page === p && !project ? "page" : undefined} onClick={() => go(p)}>{icon} {label}{count !== undefined && <span className="nav-count">{count}</span>}</button>);
+  const collapsed = prefs?.["ui.sidebar"] === "collapsed";
   const running = terms.filter(t => t.running).length;
   const theme = prefs?.["ui.theme"] || "dark";
+  const here = NAV.find(n => n.id === page) ?? NAV[0];
   const projectTabs = (p: Project) => [
     { id: "terminal", label: "Terminal", render: () => <ProjectTerminals project={p} onError={onError} /> },
     { id: "git", label: "Git", render: () => <GitPanel project={p} onError={onError} onNotice={setNotice} /> },
@@ -171,22 +168,25 @@ function Shell() {
   ];
 
   return (
-    <div className="app-shell">
+    <div className={collapsed ? "app-shell collapsed" : "app-shell"}>
       <aside className="sidebar">
-        <div className="brand"><div className="brand-mark"><Command size={19} /></div><div><strong>Project OS</strong><small>DEVELOPER COMMAND CENTER</small></div></div>
-        <nav aria-label="Primary">
-          {NAV.map(g => <div key={g.group}><div className="nav-group">{g.group}</div>{g.items.map(i => nav(i.id, i.icon, i.label, i.id === "Projects" ? scoped.length : undefined))}</div>)}
+        <div className="brand"><div className="brand-mark"><Command size={19} /></div><div className="brand-text"><strong>Project OS</strong><small>DEVELOPER WORKSPACE</small></div></div>
+        <nav aria-label="Primary" className="nav-main">
+          {NAV.map(n => {
+            const active = page === n.id && (!project || n.id === "Projects");
+            return <button key={n.id} className={active ? "nav-item active" : "nav-item"} aria-current={active ? "page" : undefined} title={collapsed ? n.label : undefined} aria-label={n.label} onClick={() => go(n.id)}>
+              {n.icon}<span className="nav-label">{n.label}</span>{n.id === "Projects" && <span className="nav-count nav-label">{scoped.length}</span>}</button>;
+          })}
         </nav>
         <div className="sidebar-bottom">
-          <div className="agent-card" aria-label="Background status">
-            <strong><span className={`dot ${running ? "ok live" : ""}`} /> Background</strong>
-            <span>{running} terminal{running === 1 ? "" : "s"} running</span>
-            <span>{scheduled} scheduled prompt{scheduled === 1 ? "" : "s"} (Task Scheduler)</span>
+          <div className="agent-card" aria-label="Background status" title={`${running} terminal(s) running · ${scheduled} scheduled prompt(s)`}>
+            <strong><span className={`dot ${running ? "ok live" : ""}`} /><span className="nav-label">Background</span></strong>
+            <span className="nav-label">{running} terminal{running === 1 ? "" : "s"} running</span>
+            <span className="nav-label">{scheduled} scheduled prompt{scheduled === 1 ? "" : "s"}</span>
           </div>
-          <nav aria-label="Secondary" style={{ display: "grid", gap: 2 }}>
-            <button className="nav-item" onClick={() => setGateway(true)}><DoorOpen size={16} /> Gateway <kbd>Ctrl G</kbd></button>
-            {nav("Settings", <Settings2 size={16} />, "Settings")}
-          </nav>
+          <button className="nav-item" onClick={() => setGateway(true)} title={collapsed ? "Gateway (Ctrl+G)" : undefined} aria-label="Gateway"><DoorOpen size={17} /><span className="nav-label">Gateway</span><kbd className="nav-label">Ctrl G</kbd></button>
+          <button className="nav-item" onClick={() => void setPref("ui.sidebar", collapsed ? "expanded" : "collapsed").catch(e => setError(errorMessage(e)))} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : undefined}>
+            {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}<span className="nav-label">Collapse</span></button>
         </div>
       </aside>
       <main className="main">
@@ -195,62 +195,46 @@ function Shell() {
             <select className="ws-select" style={{ margin: 0 }} value={activeWs} onChange={e => switchWorkspace(e.target.value)} aria-label="Workspace">
               <option value="">All workspaces</option>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name} ({w.projectCount})</option>)}
             </select>
-            {project ? <span className="context-pill" title={project.primaryPath ?? ""}><Folder size={12} /><strong>{project.name}</strong></span> : <strong>{NAV.flatMap(g => g.items).find(i => i.id === page)?.label ?? page}</strong>}
+            <strong className="topbar-title">{project ? "Projects" : here.label}</strong>
+            {project && <span className="context-pill" title={project.primaryPath ?? ""}><Folder size={12} /><strong>{project.name}</strong></span>}
           </div>
           <div className="top-actions">
-            <button className="launcher" onClick={() => setPalette(true)} aria-label="Search and commands"><Search size={14} /> Search or run a command… <kbd>Ctrl K</kbd></button>
-            <button className="primary-btn small" onClick={() => setModal({ project: null })}><Plus size={15} /> New project</button>
+            <button className="launcher" onClick={() => setPalette(true)} aria-label="Search and commands"><Search size={14} /><span className="launcher-text">Search or run a command…</span><kbd>Ctrl K</kbd></button>
+            <button className={scheduled ? "status-chip on" : "status-chip"} onClick={() => go("Scheduler")} title="Prompts waiting in Windows Task Scheduler" aria-label={`${scheduled} scheduled prompts`}><CalendarClock size={13} /> {scheduled} scheduled</button>
             <TimerPill projects={projects} onError={onError} onNotice={setNotice} version={timerVersion} />
             <button className="top-icon" aria-label="Terminals" title="Terminals (Ctrl+`)" onClick={() => setDockOpen(o => !o)}><SquareTerminal size={16} />{running > 0 && <span className="badge" style={{ background: "var(--ok)" }}>{running}</span>}</button>
             <NotificationCenter items={notifications.items} refresh={() => void notifications.poll()} onError={onError}
-              onNavigate={t => t.startsWith("project:") ? openProject(t.slice(8)) : go(t === "Automations" ? "Scheduler" : t)} />
-            <button className="top-icon" aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} onClick={() => void setPref("ui.theme", theme === "light" ? "dark" : "light").catch(e => setError(errorMessage(e)))}>{theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</button>
+              onNavigate={t => t.startsWith("project:") ? openProject(t.slice(8)) : go(t)} />
+            <button className="top-icon" aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`} title="Theme" onClick={() => void setPref("ui.theme", theme === "light" ? "dark" : "light").catch(e => setError(errorMessage(e)))}>{theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</button>
+            <button className="top-icon" aria-label="Settings" title="Settings" onClick={() => go("Settings")}><Settings2 size={16} /></button>
           </div>
         </header>
         {error && <div className="error-banner" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError("")}><X size={14} /></button></div>}
         {notice && <div className="notice-banner" role="status">{notice}<button aria-label="Dismiss notice" onClick={() => setNotice("")}><X size={14} /></button></div>}
-        <div className="main-scroll" key={`${entered}-${project ? "p" : page}`} >
-          <div className={entered ? "page-enter" : undefined}>
+        <div className="main-scroll" key={`${entered}-${project ? `p-${project.id}` : page}-${settingsSection ?? ""}`}>
+          <div className={entered ? "page-enter" : "page-wrap"}>
           {project
             ? <ProjectDetail key={project.id} project={project} initialTab={selected?.tab} workspaceName={workspaces.find(w => w.id === project.workspaceId)?.name ?? "No workspace"}
                 onBack={() => setSelected(null)} onEdit={() => setModal({ project })} onChanged={refresh} onError={onError} extraTabs={projectTabs(project)}
                 overviewExtra={(data, reload) => <><LaunchBar project={project} onError={onError} onNotice={setNotice} onTimer={() => void startTimer(project.id)} /><ProgressPanel project={project} progress={data.progress} onChanged={() => void reload()} onError={onError} /></>} />
-            : page === "Overview" ? <CommandCenterPage stats={scopedStats} projects={scoped} openProject={openProject} go={go} onNew={() => setModal({ project: null })} onError={onError} resume={actions.resume} />
             : page === "Projects" ? <ProjectsPage projects={scoped} onOpen={id => openProject(id)} onNew={() => setModal({ project: null })} onDiscover={() => go("Discovery")} onChanged={refresh} onError={onError} />
-            : page === "Previews" ? <PreviewsPage projects={scoped} onOpenProject={openProject} onError={onError} />
             : page === "Git" ? <GitPage projects={scoped} initialProjectId={null} onError={onError} onNotice={setNotice} />
             : page === "Scheduler" ? <AutomationsPage projects={projects} onError={onError} onNotice={setNotice} newJobAt={intent?.action === "new-job" ? intent.at : 0} />
             : page === "Tasks" ? <TasksNotesPage projects={scoped} intent={intent} onOpenProject={id => openProject(id)} onError={onError} onNotice={setNotice} />
             : page === "Calendar" ? <CalendarPage projects={scoped} onOpenProject={id => openProject(id)} onError={onError} />
             : page === "Analytics" ? <AnalyticsV2 projects={scoped} onOpenProject={id => openProject(id)} onError={onError} onNotice={setNotice} />
-            : page === "Knowledge" ? <KnowledgePage projects={scoped} onOpenProject={id => openProject(id)} onError={onError} />
-            : page === "Claude" ? <ClaudePage projects={projects} onError={onError} onNotice={setNotice} />
-            : page === "Discovery" ? <Discovery workspaces={workspaces} activeWorkspaceId={activeWs || null} onAdded={refresh} onError={onError} />
-            : <Settings workspaces={workspaces} domains={domains} prefs={prefs ?? {}} setPref={setPref} onChanged={refresh} onError={onError} onNotice={setNotice} onOpen={go} />}
+            : <Settings workspaces={workspaces} domains={domains} prefs={prefs ?? {}} setPref={setPref} onChanged={refresh} onError={onError} onNotice={setNotice} onOpen={go}
+                projects={projects} activeWorkspaceId={activeWs || null} initialSection={settingsSection} />}
           </div>
         </div>
         <TerminalDock projects={projects} contextProjectId={project?.id ?? null} defaultShell={defaultShell} open={dockOpen} setOpen={setDockOpen} onError={onError} />
       </main>
       {modal && <ProjectModal initial={modal.project} workspaces={workspaces} domains={domains} defaultWorkspaceId={activeWs || null} onClose={() => setModal(null)} onSave={save} />}
-      {palette && <CommandPalette pages={PAGES.map(id => ({ id, label: NAV.flatMap(g => g.items).find(i => i.id === id)?.label ?? id, icon: NAV.flatMap(g => g.items).find(i => i.id === id)?.icon ?? <Settings2 size={15} /> }))}
-        projects={scoped} contextProjectId={project?.id ?? null} actions={actions} onClose={() => setPalette(false)} />}
-      {gateway && <Gateway portals={PORTALS} initial={project ? "Projects" : page} flat={document.documentElement.dataset.motion !== "full"}
+      {palette && <CommandPalette pages={NAV} projects={scoped} contextProjectId={project?.id ?? null} actions={actions} onClose={() => setPalette(false)} />}
+      {gateway && <Gateway portals={PORTALS} initial={page} flat={document.documentElement.dataset.motion !== "full"}
         onEnter={id => { go(id); setGateway(false); setEntered(n => n + 1); }}
         onSidebar={() => { setGateway(false); if (prefs?.["ui.nav_mode"] === "gateway") void setPref("ui.nav_mode", "sidebar").then(() => setNotice("Sidebar navigation remembered. Reopen the gateway any time with Ctrl+G.")).catch(e => setError(errorMessage(e))); }} />}
       {loading && <div className="loading"><span /> Loading workspace…</div>}
     </div>
   );
-}
-
-/** Dashboard; its extra data (analytics, Git status of active repos) is only loaded while this page is open. */
-function CommandCenterPage({ stats, projects, openProject, go, onNew, onError, resume }: { stats: DashboardStats; projects: Project[]; openProject: (id: string, tab?: string) => void; go: (p: string) => void; onNew: () => void; onError: (s: string) => void; resume: (projectId: string, sessionId: string) => void }) {
-  const cc = useCommandCenter(projects, onError);
-  return <Overview stats={stats} projects={projects} onOpen={p => openProject(p.id)} onOpenId={id => openProject(id)} onNew={onNew} onBrowse={() => go("Projects")} onError={onError}
-    extraWidgets={[
-      { id: "kpis", title: "Portfolio metrics", wide: true, first: true, render: () => <PortfolioKpis cc={cc} projects={projects} go={go} /> },
-      { id: "actions", title: "Recommended actions", first: true, render: () => <RecommendedActions cc={cc} projects={projects} goProject={openProject} go={go} /> },
-      { id: "feed", title: "Recent activity", first: true, render: () => <ActivityFeed cc={cc} projects={projects} goProject={openProject} resume={resume} /> },
-      { id: "activity", title: "Engineering activity", render: () => <LiveActivityWidget projects={projects} onOpenId={id => openProject(id)} onError={onError} /> },
-      { id: "intel", title: "Engineering intelligence", render: () => <InsightsWidget projects={projects} onOpenId={id => openProject(id)} onError={onError} /> },
-      { id: "automation", title: "Automation", render: () => <ApprovalsWidget projects={projects} onOpenAutomations={() => go("Scheduler")} onError={onError} /> }]} />;
 }

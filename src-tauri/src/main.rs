@@ -462,7 +462,7 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let menu = Menu::with_items(app, &[
         &item("show", "Open Project OS")?, &item("hide", "Hide window")?, &PredefinedMenuItem::separator(app)?,
-        &item("nav:Scheduler", "Prompt Scheduler")?, &item("nav:Tasks", "Tasks & Notes")?, &item("nav:Previews", "Previews")?,
+        &item("nav:Projects", "Projects")?, &item("nav:Scheduler", "Prompt Scheduler")?, &item("nav:Tasks", "Notes & Tasks")?,
         &PredefinedMenuItem::separator(app)?, &item("quit", "Quit (stops terminals and dev servers)")?,
     ])?;
     let mut b = TrayIconBuilder::with_id("main").tooltip("Project OS").menu(&menu).show_menu_on_left_click(false)

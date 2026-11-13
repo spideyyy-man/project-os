@@ -1,6 +1,6 @@
 ﻿@import "tailwindcss";
 :root{--display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--text:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-family:var(--text);color:var(--text-1);background:var(--surface-0);font-synthesis:none;text-rendering:optimizeLegibility;font-optical-sizing:auto;font-size:13px;font-weight:400;font-variant-numeric:tabular-nums}
-*{box-sizing:border-box}body{margin:0;min-width:1050px;min-height:100vh}button,input,textarea,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}
+*{box-sizing:border-box}body{margin:0;min-width:860px;min-height:100vh}button,input,textarea,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}
 .app-shell{display:flex;min-height:100vh;background:radial-gradient(ellipse at 75% -20%,var(--border) 0,transparent 45%),var(--surface-0)}
 .sidebar{width:238px;flex-shrink:0;border-right:1px solid var(--border);padding:24px 16px 16px;display:flex;flex-direction:column;min-height:100vh;background:var(--surface-0)}
 .brand{display:flex;align-items:center;gap:11px;padding:0 8px 34px}.brand-mark{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,var(--accent-strong),var(--accent));display:grid;place-items:center;color:white;box-shadow:0 5px 20px color-mix(in srgb, var(--accent) 29%, transparent)}.brand strong{font:800 15px var(--display);display:block;letter-spacing:-.4px}.brand small{font-size:10.5px;letter-spacing:1.5px;color:var(--text-3);display:block;margin-top:3px}

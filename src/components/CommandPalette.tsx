@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, CalendarClock, CheckSquare, Folder, GitBranch, Globe, ListPlus, Play, Search, SquareTerminal, StickyNote, Timer } from "lucide-react";
+import { Bot, Camera, CalendarClock, CheckSquare, Folder, GitBranch, Globe, ListPlus, Play, Search, SquareTerminal, StickyNote, Timer } from "lucide-react";
 import { api } from "../api";
 import type { Project, SearchHit, Session } from "../types";
 import { timeAgo } from "../lib";
@@ -11,6 +11,7 @@ export interface PaletteActions {
   terminal: (projectId: string | null) => void;
   intent: (page: string, action: string) => void;
   startTimer: (projectId: string) => void;
+  capture: (projectId: string) => void;
 }
 interface Item { id: string; section: string; label: string; hint?: string; icon: React.ReactNode; run: () => void; keywords?: string }
 
@@ -49,6 +50,7 @@ export function CommandPalette({ pages, projects, contextProjectId, actions, onC
         { id: "ctx-term", section: `In ${ctx.name}`, label: "Open terminal here", icon: <SquareTerminal size={15} />, run: () => actions.terminal(ctx.id) },
         { id: "ctx-git", section: `In ${ctx.name}`, label: "Open Git", icon: <GitBranch size={15} />, run: () => actions.openProject(ctx.id, "git") },
         { id: "ctx-prev", section: `In ${ctx.name}`, label: "Open preview", icon: <Globe size={15} />, run: () => actions.openProject(ctx.id, "preview") },
+        { id: "ctx-cap", section: `In ${ctx.name}`, label: "Capture preview", hint: "real screenshot of what it is doing now", icon: <Camera size={15} />, run: () => actions.capture(ctx.id), keywords: "screenshot thumbnail" },
         { id: "ctx-timer", section: `In ${ctx.name}`, label: "Start timer", icon: <Timer size={15} />, run: () => actions.startTimer(ctx.id) });
     }
     out.push(
@@ -60,6 +62,7 @@ export function CommandPalette({ pages, projects, contextProjectId, actions, onC
     );
     pages.forEach(p => out.push({ id: `nav-${p.id}`, section: "Go to", label: p.label, icon: p.icon, run: () => actions.go(p.id), keywords: "page navigate" }));
     projects.forEach(p => out.push({ id: `p-${p.id}`, section: "Projects", label: p.name, hint: p.primaryPath ?? p.status, icon: <Folder size={15} />, run: () => actions.openProject(p.id), keywords: `${p.techStack} ${p.tags.join(" ")} project` }));
+    projects.filter(p => p.primaryPath).forEach(p => out.push({ id: `c-${p.id}`, section: "Capture preview", label: `Capture preview — ${p.name}`, icon: <Camera size={15} />, run: () => actions.capture(p.id), keywords: "screenshot thumbnail" }));
     projects.filter(p => p.primaryPath).forEach(p => out.push({ id: `g-${p.id}`, section: "Git repositories", label: `${p.name} — Git`, hint: p.primaryPath ?? "", icon: <GitBranch size={15} />, run: () => actions.openProject(p.id, "git"), keywords: "repo branch commit" }));
     sessions.forEach(s => {
       const pid = linked(s);
@@ -67,13 +70,16 @@ export function CommandPalette({ pages, projects, contextProjectId, actions, onC
       out.push({ id: `s-${s.id}`, section: "Claude sessions", label: (s.summary || s.firstPrompt || s.id).slice(0, 80), hint: `${pname ?? "unlinked"} · ${s.endedAt ? timeAgo(s.endedAt) : ""}`, icon: <Play size={15} />,
         run: () => (pid ? actions.resume(pid, s.id) : actions.go("Claude")), keywords: "resume session claude" });
     });
-    hits.forEach(h => out.push({ id: `h-${h.kind}-${h.id}`, section: "Search results", label: h.title, hint: h.subtitle, icon: <Search size={15} />, run: () => actions.openProject(h.projectId, h.kind === "task" ? "tasks" : undefined) }));
+    const hitRun = (h: SearchHit) => h.kind === "note" ? () => actions.intent("Tasks", "show-notes") : h.kind === "personal" ? () => actions.intent("Tasks", "show-personal")
+      : h.kind === "job" ? () => actions.go("Scheduler") : () => actions.openProject(h.projectId, h.kind === "task" ? "tasks" : undefined);
+    const hitIcon = (k: string) => k === "note" ? <StickyNote size={15} /> : k === "personal" ? <CheckSquare size={15} /> : k === "job" ? <CalendarClock size={15} /> : <Search size={15} />;
+    hits.forEach(h => out.push({ id: `h-${h.kind}-${h.id}`, section: "Search results", label: h.title, hint: h.subtitle, icon: hitIcon(h.kind), run: hitRun(h) }));
     return out;
   }, [pages, projects, sessions, hits, contextProjectId, actions]);
 
   const shown = useMemo(() => {
     const f = filterItems(items, q);
-    return q ? f.slice(0, 60) : f.filter(i => !i.section.startsWith("Git") && i.section !== "Claude sessions").slice(0, 40).concat(f.filter(i => i.section === "Claude sessions").slice(0, 5));
+    return q ? f.slice(0, 60) : f.filter(i => !i.section.startsWith("Git") && i.section !== "Claude sessions" && i.section !== "Capture preview").slice(0, 40).concat(f.filter(i => i.section === "Claude sessions").slice(0, 5));
   }, [items, q]);
   useEffect(() => setSel(0), [q]);
   useEffect(() => { listRef.current?.querySelector<HTMLElement>("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }); }, [sel]);

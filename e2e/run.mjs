@@ -43,7 +43,8 @@ async function launch() {
   await page.waitForSelector(".sidebar", { timeout: 20000 });
 }
 async function quit() { try { await browser.close(); } catch {} app.kill(); await new Promise(r => setTimeout(r, 1500)); }
-const nav = name => page.locator("nav").getByRole("button", { name }).click();
+const nav = name => page.locator('nav[aria-label="Primary"]').getByRole("button", { name, exact: true }).click();
+const settingsSection = async name => { await nav("Settings"); await page.locator(".settings-nav").getByRole("button", { name, exact: true }).click(); };
 const tab = name => page.getByRole("tab", { name, exact: true }).click();
 const noError = async () => { const b = page.locator(".error-banner"); if (await b.count()) { const t = await b.first().textContent(); await page.getByLabel("Dismiss error").click().catch(() => {}); throw new Error(`error banner: ${t}`); } };
 const formWith = label => page.locator("form", { has: page.getByLabel(label, { exact: true }) });
@@ -61,8 +62,10 @@ const expectText = async (text, timeout = 8000) => page.getByText(text, { exact:
 await launch();
 let taskShort = "";
 
-await step("1. Command Center loads with honest empty state", async () => {
-  await expectText("Your next project starts here");
+await step("1. Opens on Projects with an honest empty state and the seven destinations", async () => {
+  await expectText("No projects yet");
+  const items = await page.locator('nav[aria-label="Primary"] .nav-item').evaluateAll(els => els.map(e => e.getAttribute("aria-label")));
+  if (items.join("|") !== "Projects|Git Tracker|Prompt Scheduler|Notes & Tasks|Calendar|Analytics|Settings") throw new Error(`unexpected navigation: ${items.join(", ")}`);
   await page.screenshot({ path: path.join(shots, "01-empty.png") });
 });
 
@@ -79,6 +82,7 @@ await step("2. Settings: create workspace, configure integrations", async () => 
 });
 
 await step("3. New project: validation then create", async () => {
+  await nav("Projects");
   await page.getByRole("button", { name: "New project" }).first().click();
   await page.getByRole("button", { name: "Create project" }).last().click();
   await expectText("Project name is required");
@@ -177,8 +181,8 @@ await step("9. Health + knowledge + decision + debt + report", async () => {
   await page.screenshot({ path: path.join(shots, "09-project.png") });
 });
 
-await step("10. Discovery: approve root, scan, add other repo", async () => {
-  await nav("Discovery");
+await step("10. Discovery (Settings → Projects): approve root, scan, add other repo", async () => {
+  await settingsSection("Projects");
   await page.getByLabel("Folder to approve for scanning").fill(root);
   await page.getByRole("button", { name: "Approve folder" }).click();
   await page.getByRole("button", { name: /^Scan$/ }).click();
@@ -188,8 +192,8 @@ await step("10. Discovery: approve root, scan, add other repo", async () => {
   await expectText("Scan history");
 });
 
-await step("11. Claude Code: discover sessions, auto-linked by folder", async () => {
-  await nav("Claude Code");
+await step("11. Claude sessions (Settings → AI & agents): discover, auto-linked by folder", async () => {
+  await settingsSection("AI & agents");
   await page.getByRole("button", { name: /Discover sessions/ }).click();
   await page.locator(".session-row", { hasText: "Refactor the auth module" }).locator(".link-confirmed", { hasText: "Demo App" }).waitFor(); await noError();
 });
@@ -213,7 +217,7 @@ await step("13. Automations: job → run → result approval → completed", asy
   await nav("Prompt Scheduler");
   await page.getByRole("button", { name: "New job" }).click();
   await page.getByLabel("Name").fill("Risk review");
-  await page.getByLabel("Prompt").fill("Summarise risks. Do not modify files.");
+  await page.getByLabel("Prompt", { exact: true }).fill("Summarise risks. Do not modify files.");
   await page.getByRole("button", { name: "Save as draft" }).click();
   await expectText("Job created as draft"); await noError();
   await page.getByRole("button", { name: "Run now" }).click();
@@ -231,19 +235,21 @@ await step("13. Automations: job → run → result approval → completed", asy
   await expectText("approval.approve");
 });
 
-await step("14. Search + dashboard widgets + backup", async () => {
-  await nav("Command Center");
-  await expectText("Next up"); await expectText("Engineering activity"); await expectText("Engineering intelligence");
-  await page.screenshot({ path: path.join(shots, "14-dashboard.png"), fullPage: true });
-  await nav("Settings");
-  await page.locator(".settings-nav").getByRole("button", { name: "Storage" }).click();
+await step("14. Collapsible rail + scheduler chip + backup", async () => {
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await page.getByRole("button", { name: "Expand sidebar" }).waitFor();
+  await page.screenshot({ path: path.join(shots, "14-collapsed.png") });
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  await page.locator(".status-chip").click();
+  await page.locator(".page-heading h1").first().waitFor();
+  await settingsSection("Storage");
   await page.getByRole("button", { name: "Create backup now" }).click();
   await expectText("Backup written to"); await noError();
 });
 
 
 await step("16. Gateway: 3D entrance, keyboard travel, back to sidebar", async () => {
-  await nav("Command Center");
+  await nav("Projects");
   await page.keyboard.press("Control+g");
   await expectText("Where are we going?");
   await page.locator(".portal").first().waitFor({ state: "visible" }); await page.waitForTimeout(1200); // let the portals settle
@@ -251,7 +257,7 @@ await step("16. Gateway: 3D entrance, keyboard travel, back to sidebar", async (
   await page.screenshot({ path: path.join(shots, "16-gateway.png") });
   await page.keyboard.press("ArrowRight"); await page.keyboard.press("Enter");
   await page.locator(".gateway").waitFor({ state: "detached" });
-  await page.locator(".page-heading h1", { hasText: "Projects" }).waitFor(); await noError();
+  await page.locator(".page-heading h1", { hasText: "Repositories" }).waitFor(); await noError(); // Projects → right → Git Tracker
 });
 
 await step("17. Command palette searches real data and runs actions", async () => {
@@ -334,7 +340,7 @@ await step("20. Preview: approval required, start server, health check, stop", a
 });
 
 await step("21. Tasks & notes: personal task, note autosave, scratchpad", async () => {
-  await nav("Tasks & Notes");
+  await nav("Notes & Tasks");
   await page.getByRole("tab", { name: "Personal tasks" }).click();
   await page.getByLabel("New personal task").fill("Buy coffee beans");
   await page.getByLabel("New personal task").press("Enter");
@@ -348,6 +354,13 @@ await step("21. Tasks & notes: personal task, note autosave, scratchpad", async 
   await page.getByRole("tab", { name: "Scratchpad" }).click();
   await page.getByLabel("Scratchpad").fill("remember to call the bank");
   await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  // The palette searches personal notes and tasks too (the scratchpad is not a note).
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Command", { exact: true }).fill("checklist");
+  await page.locator(".palette-item", { hasText: "Release checklist" }).waitFor();
+  await page.getByLabel("Command", { exact: true }).fill("coffee");
+  await page.locator(".palette-item", { hasText: "Buy coffee beans" }).waitFor();
+  await page.keyboard.press("Escape");
 });
 
 await step("22. Calendar: personal event in week view", async () => {
@@ -391,7 +404,7 @@ await step("25. Restart: everything persists", async () => {
   await page.locator(".progress-strip", { hasText: "2 of 2 tasks" }).waitFor();
   await nav("Prompt Scheduler");
   await expectText("Risk review");
-  await nav("Tasks & Notes");
+  await nav("Notes & Tasks");
   await page.getByRole("tab", { name: "Notes" }).click();
   await expectText("Release checklist");
   await page.getByRole("button", { name: /Notifications, \d+ unread/ }).waitFor({ timeout: 40000 }); // the reminder due today

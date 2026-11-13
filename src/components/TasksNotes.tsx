@@ -167,7 +167,7 @@ function Scratchpad({ onError, onNotice }: { onError: (s: string) => void; onNot
 
 export function TasksNotesPage({ projects, intent, onOpenProject, onError, onNotice }: { projects: Project[]; intent: { action: string; at: number } | null; onOpenProject: (id: string) => void; onError: (s: string) => void; onNotice: (s: string) => void }) {
   const [tab, setTab] = useState<"project" | "personal" | "notes" | "scratch">("project");
-  useEffect(() => { if (intent?.action === "new-task") setTab("personal"); if (intent?.action === "new-note") setTab("notes"); }, [intent]);
+  useEffect(() => { if (intent?.action === "new-task" || intent?.action === "show-personal") setTab("personal"); if (intent?.action === "new-note" || intent?.action === "show-notes") setTab("notes"); }, [intent]);
   return (
     <div className="page-wrap">
       <div className="page-heading"><div><div className="eyebrow">TASKS & NOTES</div><h1>Everything to do and remember</h1><p>Project tasks, personal tasks, notes and a scratchpad. All of it works offline.</p></div></div>

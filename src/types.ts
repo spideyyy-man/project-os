@@ -29,7 +29,7 @@ export interface DashboardStats {
   openTasks: number; blockedTasks: number; overdueTasks: number; recentlyUpdated: Project[];
 }
 export interface ProjectEvent { id: number; projectId: string; eventType: string; message: string; createdAt: number }
-export interface SearchHit { kind: "project" | "task"; id: string; projectId: string; title: string; subtitle: string }
+export interface SearchHit { kind: "project" | "task" | "note" | "personal" | "job"; id: string; projectId: string; title: string; subtitle: string }
 
 export interface Phase { id: string; projectId: string; name: string; position: number; weight: number }
 export interface Task {

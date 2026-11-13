@@ -322,3 +322,31 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .motion-depth-in{animation:depth-in var(--dur-slow) var(--ease-out) both}
 .motion-fade-in{animation:fade var(--dur) var(--ease) both}
 :focus-visible{outline:2px solid var(--accent-strong);outline-offset:2px}
+
+/* ---------- v3 shell: seven destinations, collapsible rail ---------- */
+.nav-main{display:grid;gap:3px;margin-top:6px}
+.nav-item{display:flex;align-items:center;gap:11px;min-height:36px}
+.nav-item .nav-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar-title{font:600 var(--fs-md) var(--display);color:var(--text-1);white-space:nowrap}
+.status-chip{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:20px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-3);font:600 var(--fs-xs) var(--mono);white-space:nowrap}
+.status-chip.on{color:var(--accent-text);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.status-chip:hover{border-color:var(--accent)}
+.settings-embed{margin-top:var(--s-4)}.settings-embed .page-heading{margin-top:0}.settings-embed .page-heading h1{font-size:var(--fs-xl)}
+.app-shell.collapsed{--sidebar-w:68px}
+.app-shell.collapsed .sidebar{padding:16px 10px}
+.app-shell.collapsed .brand{justify-content:center;padding:4px 0 18px}
+.app-shell.collapsed .brand-text,.app-shell.collapsed .nav-label{display:none}
+.app-shell.collapsed .nav-item{justify-content:center;padding:9px 0}
+.app-shell.collapsed .nav-item.active{box-shadow:none;background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.app-shell.collapsed .agent-card{padding:10px 0;display:grid;place-items:center}
+/* Narrow windows: the rail collapses automatically and the launcher shrinks to an icon. */
+@media (max-width:1180px){
+  .app-shell{--sidebar-w:68px}
+  .app-shell .sidebar{padding:16px 10px}
+  .app-shell .brand{justify-content:center;padding:4px 0 18px}
+  .app-shell .brand-text,.app-shell .nav-label{display:none}
+  .app-shell .nav-item{justify-content:center;padding:9px 0}
+  .app-shell .agent-card{padding:10px 0;display:grid;place-items:center}
+  .launcher{width:auto}.launcher-text,.launcher kbd{display:none}
+}
+.primary-btn,.secondary-btn,.status-chip,.chip{white-space:nowrap}
