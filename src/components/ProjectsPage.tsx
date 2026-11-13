@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Bot, Flag, Folder, FolderSearch, LayoutGrid, List, Plus, Search, SquareKanban } from "lucide-react";
+import { Bot, Flag, Folder, FolderSearch, LayoutGrid, List, Plus, Search, SquareKanban, Layers } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Milestone, Project, ProjectStatus, Session } from "../types";
 import { initials, timeAgo, toInput, todayISO } from "../lib";
@@ -47,7 +47,7 @@ function Card({ p, x, onOpen }: { p: Project; x: Extra; onOpen: () => void }) {
   );
 }
 
-export function ProjectsPage({ projects, onOpen, onNew, onDiscover, onChanged, onError }: { projects: Project[]; onOpen: (id: string) => void; onNew: () => void; onDiscover: () => void; onChanged: () => void; onError: (s: string) => void }) {
+export function ProjectsPage({ projects, onOpen, onNew, onDiscover, onDepth, onChanged, onError }: { projects: Project[]; onOpen: (id: string) => void; onNew: () => void; onDiscover: () => void; onDepth: () => void; onChanged: () => void; onError: (s: string) => void }) {
   const [view, setView] = useState<"grid" | "list" | "kanban">(() => { try { return (localStorage.getItem("projects.view") as "grid") || "grid"; } catch { return "grid"; } });
   const [f, setF] = useState<Filters>({ q: "", status: "", priority: "", type: "", stack: "", tag: "", sort: "updated" });
   const [x, setX] = useState<Extra>({ progress: {}, nextMilestone: {}, session: {} });
@@ -75,7 +75,7 @@ export function ProjectsPage({ projects, onOpen, onNew, onDiscover, onChanged, o
   return (
     <div className="page-wrap">
       <div className="page-heading"><div><div className="eyebrow">PORTFOLIO</div><h1>Projects</h1><p>Status is your call; progress is calculated from tasks and milestones.</p></div>
-        <div className="btn-row"><button className="secondary-btn" onClick={onDiscover}><FolderSearch size={15} /> Discover folders</button><button className="primary-btn" onClick={onNew}><Plus size={16} /> New project</button></div></div>
+        <div className="btn-row"><button className="secondary-btn" onClick={onDepth}><Layers size={15} /> Depth view</button><button className="secondary-btn" onClick={onDiscover}><FolderSearch size={15} /> Discover folders</button><button className="primary-btn" onClick={onNew}><Plus size={16} /> New project</button></div></div>
       <div className="toolbar-row">
         <div className="search-box" style={{ minWidth: 220 }}><Search size={15} /><input value={f.q} onChange={e => setF({ ...f, q: e.target.value })} placeholder="Search name, tag, stack, folder…" aria-label="Filter projects" /></div>
         {sel("status", "Any status", STATUSES.map(s => [s, STATUS_LABEL[s]]))}

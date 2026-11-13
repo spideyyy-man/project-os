@@ -44,6 +44,15 @@ async function launch() {
 }
 async function quit() { try { await browser.close(); } catch {} app.kill(); await new Promise(r => setTimeout(r, 1500)); }
 const nav = name => page.locator('nav[aria-label="Primary"]').getByRole("button", { name, exact: true }).click();
+// Projects open from the depth view: search brings the card into focus, then it is clicked once the camera has arrived.
+const openProject = async name => {
+  await nav("Projects");
+  await page.getByLabel("Find a project").fill(name);
+  await page.locator(".depth-results button", { hasText: name }).first().click();
+  await page.waitForTimeout(1400);
+  await page.getByRole("button", { name: `Open ${name}`, exact: true }).click(); // a real pointer click: the card must be hit-testable in 3D
+  await page.locator(".workspace-bar").waitFor();
+};
 const settingsSection = async name => { await nav("Settings"); await page.locator(".settings-nav").getByRole("button", { name, exact: true }).click(); };
 const tab = name => page.getByRole("tab", { name, exact: true }).click();
 const noError = async () => { const b = page.locator(".error-banner"); if (await b.count()) { const t = await b.first().textContent(); await page.getByLabel("Dismiss error").click().catch(() => {}); throw new Error(`error banner: ${t}`); } };
@@ -52,7 +61,7 @@ async function step(name, fn) {
   try { await fn(); results.push({ name, ok: true }); console.log(`PASS  ${name}`); }
   catch (e) {
     results.push({ name, ok: false, error: String(e.message ?? e).split("\n")[0] });
-    console.log(`FAIL  ${name}: ${String(e.message ?? e).split("\n")[0]}`);
+    console.log(`FAIL  ${name}: ${String(e.message ?? e).split("\n").filter(l => l.trim()).slice(0, 3).join(" | ")}`);
     await page.screenshot({ path: path.join(shots, `fail-${results.length}.png`) }).catch(() => {});
   }
 }
@@ -270,8 +279,7 @@ await step("17. Command palette searches real data and runs actions", async () =
 });
 
 await step("18. Integrated terminal: PTY output, survives page change, stop", async () => {
-  await nav("Projects");
-  await page.locator(".project-card", { hasText: "Demo App" }).click();
+  await openProject("Demo App");
   await tab("Terminal");
   await page.getByRole("button", { name: "PowerShell" }).click();
   await page.locator(".term-host .xterm").first().waitFor();
@@ -309,8 +317,7 @@ await step("19. Git: stage, diff, commit from the app", async () => {
 
 const freePort = await new Promise(r => { const srv = net.createServer().listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => r(p)); }); });
 await step("20. Preview: approval required, start server, health check, stop", async () => {
-  await nav("Projects");
-  await page.locator(".project-card", { hasText: "Demo App" }).click();
+  await openProject("Demo App");
   await tab("Preview");
   await page.getByRole("button", { name: "Run configuration" }).click();
   const m = page.locator("form.modal");
@@ -398,9 +405,21 @@ await step("25. Restart: everything persists", async () => {
   await quit();
   await launch();
   await nav("Projects");
-  await page.locator(".project-card", { hasText: "Demo App" }).waitFor();
-  await page.locator(".project-card", { hasText: "other-lib" }).waitFor();
-  await page.locator(".project-card", { hasText: "Demo App" }).click();
+  // Depth view: ordered by recorded activity (Demo App has commits, sessions, terminals), keyboard travel, honest counter.
+  await page.locator('.depth-card[aria-label="Open Demo App"]').waitFor({ state: "attached" });
+  await page.locator('.depth-card[aria-label="Open other-lib"]').waitFor({ state: "attached" });
+  const order = await page.locator(".depth-card").evaluateAll(els => els.map(e => e.getAttribute("aria-label")));
+  if (order[0] !== "Open Demo App") throw new Error(`unexpected order: ${order.join(", ")}`);
+  await page.locator(".depth-hint", { hasText: "1 / 2" }).waitFor();
+  await page.locator(".depth-card").first().hover(); await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(shots, "25-depth-hover.png") });
+  await page.locator(".depth-stage").focus(); await page.keyboard.press("ArrowUp");
+  await page.locator(".depth-hint", { hasText: "2 / 2" }).waitFor();
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: path.join(shots, "25-depth.png") });
+  await openProject("Demo App");
+  if (!(await page.getByRole("button", { name: "Capture preview" }).count())) throw new Error("workspace actions missing");
+  await page.screenshot({ path: path.join(shots, "25-workspace.png") });
   await page.locator(".progress-strip", { hasText: "2 of 2 tasks" }).waitFor();
   await nav("Prompt Scheduler");
   await expectText("Risk review");

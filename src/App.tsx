@@ -11,6 +11,7 @@ import { Settings, type Prefs } from "./components/Settings";
 import { AutomationsPage } from "./components/Automation";
 import { CalendarPage } from "./components/CalendarPage";
 import { ProjectsPage } from "./components/ProjectsPage";
+import { ProjectsDepth } from "./components/ProjectsDepth";
 import { GitPage, GitPanel } from "./components/GitPage";
 import { ProjectPreviews } from "./components/PreviewsPage";
 import { TasksNotesPage } from "./components/TasksNotes";
@@ -19,7 +20,7 @@ import { Gateway, type Portal } from "./components/Gateway";
 import { CommandPalette, type PaletteActions } from "./components/CommandPalette";
 import { NotificationCenter, TimerPill, useNotifications } from "./components/ShellExtras";
 import { TerminalDock, useTerminals } from "./components/TerminalDock";
-import { LaunchBar, ProgressPanel, ProjectTerminals } from "./components/Workspace";
+import { LaunchBar, ProgressPanel, ProjectTerminals, WorkspaceBar } from "./components/Workspace";
 import { ConfirmProvider } from "./components/ui";
 
 /** The seven V1 destinations. Project Workspace is reached through Projects. */
@@ -73,6 +74,9 @@ export default function App() {
 function Shell() {
   const [page, setPage] = useState<Page>("Projects");
   const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined);
+  // Per-viewer convenience: which Projects view was last used. Falls back to the depth view if storage is unavailable.
+  const [projectsView, setProjectsView] = useState<"depth" | "list">(() => { try { return localStorage.getItem("projects.view") === "list" ? "list" : "depth"; } catch { return "depth"; } });
+  const chooseView = (v: "depth" | "list") => { setProjectsView(v); try { localStorage.setItem("projects.view", v); } catch { /* storage unavailable: the choice lasts this session only */ } };
   const [projects, setProjects] = useState<Project[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
@@ -216,8 +220,11 @@ function Shell() {
           {project
             ? <ProjectDetail key={project.id} project={project} initialTab={selected?.tab} workspaceName={workspaces.find(w => w.id === project.workspaceId)?.name ?? "No workspace"}
                 onBack={() => setSelected(null)} onEdit={() => setModal({ project })} onChanged={refresh} onError={onError} extraTabs={projectTabs(project)}
+                headerExtra={goTab => <WorkspaceBar project={project} goTab={goTab} onError={onError} onNotice={setNotice} />}
                 overviewExtra={(data, reload) => <><LaunchBar project={project} onError={onError} onNotice={setNotice} onTimer={() => void startTimer(project.id)} /><ProgressPanel project={project} progress={data.progress} onChanged={() => void reload()} onError={onError} /></>} />
-            : page === "Projects" ? <ProjectsPage projects={scoped} onOpen={id => openProject(id)} onNew={() => setModal({ project: null })} onDiscover={() => go("Discovery")} onChanged={refresh} onError={onError} />
+            : page === "Projects" ? (projectsView === "depth"
+              ? <ProjectsDepth projects={scoped} onOpen={id => openProject(id)} onNew={() => setModal({ project: null })} onDiscover={() => go("Discovery")} onList={() => chooseView("list")} onError={onError} />
+              : <ProjectsPage projects={scoped} onOpen={id => openProject(id)} onNew={() => setModal({ project: null })} onDiscover={() => go("Discovery")} onDepth={() => chooseView("depth")} onChanged={refresh} onError={onError} />)
             : page === "Git" ? <GitPage projects={scoped} initialProjectId={null} onError={onError} onNotice={setNotice} />
             : page === "Scheduler" ? <AutomationsPage projects={projects} onError={onError} onNotice={setNotice} newJobAt={intent?.action === "new-job" ? intent.at : 0} />
             : page === "Tasks" ? <TasksNotesPage projects={scoped} intent={intent} onOpenProject={id => openProject(id)} onError={onError} onNotice={setNotice} />

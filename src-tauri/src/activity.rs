@@ -292,3 +292,102 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+// ---------- v3: project summaries for the Projects page ----------
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSummary {
+    pub project_id: String,
+    /// Newest recorded activity of any kind, and which kind it was. None = nothing recorded.
+    pub last_activity: Option<i64>, pub last_activity_kind: Option<String>,
+    pub folder_exists: bool, pub branch: Option<String>, pub progress: Option<f64>,
+    pub claude_last: Option<i64>, pub claude_summary: Option<String>,
+    /// A linked transcript was written in the last 10 minutes.
+    pub claude_active: bool,
+    pub last_commit: Option<i64>,
+    /// Outcome of the newest capture attempt (None = never captured).
+    pub last_capture_ok: Option<bool>,
+}
+
+/// Current branch from `.git/HEAD` without starting a process; a detached HEAD shows its short hash.
+pub fn read_branch(dir: &std::path::Path) -> Option<String> {
+    let dotgit = dir.join(".git");
+    let gitdir = if dotgit.is_dir() { dotgit } else {
+        // worktrees/submodules: ".git" is a file containing "gitdir: <path>"
+        let s = std::fs::read_to_string(&dotgit).ok()?;
+        let p = std::path::PathBuf::from(s.strip_prefix("gitdir:")?.trim());
+        if p.is_absolute() { p } else { dir.join(p) }
+    };
+    let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    let head = head.trim();
+    match head.strip_prefix("ref: refs/heads/") { Some(b) => Some(b.to_string()), None => (head.len() >= 7 && head.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("detached @ {}", &head[..7])) }
+}
+
+/// Every project with its activity evidence, ordered: an active Claude session first, then the newest recorded activity.
+pub fn project_summaries(conn: &Connection, only: Option<&str>) -> R<Vec<ProjectSummary>> {
+    let now = now();
+    let mut s = conn.prepare(
+        "SELECT p.id, p.updated_at, l.path,
+           (SELECT MAX(MAX(COALESCE(c.ended_at,0), c.file_mtime)) FROM claude_sessions c JOIN session_project_links k ON k.session_id=c.id AND k.status='confirmed' WHERE k.project_id=p.id),
+           (SELECT c.summary || char(31) || c.first_prompt FROM claude_sessions c JOIN session_project_links k ON k.session_id=c.id AND k.status='confirmed' WHERE k.project_id=p.id ORDER BY MAX(COALESCE(c.ended_at,0), c.file_mtime) DESC LIMIT 1),
+           (SELECT MAX(committed_at) FROM git_events WHERE project_id=p.id),
+           (SELECT MAX(created_at) FROM project_events WHERE project_id=p.id),
+           (SELECT MAX(MAX(started_at, COALESCE(ended_at,0))) FROM terminal_log WHERE project_id=p.id),
+           (SELECT is_valid FROM preview_captures WHERE project_id=p.id ORDER BY captured_at DESC, rowid DESC LIMIT 1)
+         FROM projects p LEFT JOIN project_locations l ON l.project_id=p.id AND l.is_primary=1 WHERE ?1 IS NULL OR p.id=?1").map_err(e)?;
+    type Row = (String, i64, Option<String>, Option<i64>, Option<String>, Option<i64>, Option<i64>, Option<i64>, Option<i64>);
+    let rows: Vec<Row> = s.query_map([only], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))).map_err(e)?
+        .collect::<rusqlite::Result<_>>().map_err(e)?;
+    let mut out: Vec<(ProjectSummary, i64)> = Vec::new();
+    for (id, updated, path, claude, claude_text, commit, event, term, capture) in rows {
+        let dir = path.map(std::path::PathBuf::from);
+        let folder_exists = dir.as_ref().is_some_and(|d| d.is_dir());
+        let candidates = [(claude, "Claude session"), (commit, "Git commit"), (event, "Project event"), (term, "Terminal")];
+        let (last_activity, last_activity_kind) = candidates.iter().filter_map(|(t, k)| t.filter(|t| *t > 0).map(|t| (t, *k)))
+            .max_by_key(|(t, _)| *t).map_or((None, None), |(t, k)| (Some(t), Some(k.to_string())));
+        let claude_summary = claude_text.map(|t| { let (sum, first) = t.split_once('\x1f').unwrap_or((&t, "")); if sum.trim().is_empty() { first.chars().take(120).collect() } else { sum.to_string() } }).filter(|s| !s.trim().is_empty());
+        let progress = crate::tasks::project_progress(conn, &id).ok().and_then(|p| p.percent);
+        out.push((ProjectSummary {
+            branch: if folder_exists { dir.as_deref().and_then(read_branch) } else { None },
+            project_id: id, last_activity, last_activity_kind, folder_exists, progress,
+            claude_active: claude.is_some_and(|t| now - t <= 600), claude_last: claude.filter(|t| *t > 0), claude_summary, last_commit: commit,
+            last_capture_ok: capture.map(|v| v == 1),
+        }, updated));
+    }
+    out.sort_by(|(a, au), (b, bu)| b.claude_active.cmp(&a.claude_active).then(b.last_activity.cmp(&a.last_activity)).then(bu.cmp(au)));
+    Ok(out.into_iter().map(|(s, _)| s).collect())
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+    use crate::db::memory;
+    use crate::projects::{create_project, tests_input};
+
+    #[test]
+    fn summaries_order_by_real_activity_and_read_branch() {
+        let c = memory();
+        let dir = std::env::temp_dir().join(format!("projos-sum-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/feature/x\n").unwrap();
+        let mut i = tests_input("Repo"); i.path = Some(dir.to_string_lossy().into());
+        let repo = create_project(&c, &i).unwrap();
+        let quiet = create_project(&c, &tests_input("Quiet")).unwrap();
+        let busy = create_project(&c, &tests_input("Claude")).unwrap();
+        let t = now();
+        c.execute("INSERT INTO git_events(project_id,hash,author,committed_at,subject) VALUES(?1,'abc1234','me',?2,'x')", params![repo.id, t + 5]).unwrap(); // newer than the 'created' events
+        c.execute("INSERT INTO claude_sessions(id,file_path,first_prompt,file_mtime,discovered_at) VALUES('s1','f','Fix the parser',?1,?1)", [t - 60]).unwrap();
+        c.execute("INSERT INTO session_project_links(session_id,project_id,status,method) VALUES('s1',?1,'confirmed','folder')", [&busy.id]).unwrap();
+        let s = project_summaries(&c, None).unwrap();
+        assert_eq!(project_summaries(&c, Some(&repo.id)).unwrap().len(), 1);
+        let ids: Vec<&str> = s.iter().map(|x| x.project_id.as_str()).collect();
+        assert_eq!(&ids[..2], &[busy.id.as_str(), repo.id.as_str()]);
+        assert!(s[0].claude_active && s[0].claude_summary.as_deref() == Some("Fix the parser"));
+        assert_eq!((s[1].branch.as_deref(), s[1].last_activity_kind.as_deref(), s[1].folder_exists), (Some("feature/x"), Some("Git commit"), true));
+        let q = s.iter().find(|x| x.project_id == quiet.id).unwrap();
+        assert_eq!((q.last_activity_kind.as_deref(), q.branch.as_deref()), (Some("Project event"), None)); // only its creation is recorded
+        std::fs::write(dir.join(".git/HEAD"), "0123456789abcdef0123456789abcdef01234567\n").unwrap();
+        assert_eq!(read_branch(&dir).as_deref(), Some("detached @ 0123456"));
+    }
+}
