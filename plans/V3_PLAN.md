@@ -73,7 +73,14 @@ Decisions:
     - Expand board (button or Ctrl+B, Esc closes): the board lifts with translateZ 45px and scale 1.02 over 0.55s; the veil and workbench blur 8px, dim to .65 and scale .985; notes regrid to 3 columns (2 below 1024px) with Run / Edit / Reschedule / Schedule / Cancel / Delete.
     - Workbench (60%): date picker, project-free/busy status, live desk clock (seconds, AM/PM, pointer tilt only in Immersive), and a paper composer (title, prompt, project required, repository optional, repeat, explicit permissions, result review) → "Pin & Schedule" (create, then register; a draft that could not be scheduled is removed) or "Pin to board" (on demand).
   - Approvals, run history (shows the session used), audit and policy are kept as tabs.
-- [ ] 7. Notes & Tasks desk (migration: category/archived/position).
+- [x] **7. Notes & Tasks desk.**
+  - v11: `archived` and `pos_x`/`pos_y`; `folder` is reused as the category. `move_note` doesn't touch `updated_at`; positions are validated.
+  - `NotesDesk`: a felt desk mat (distinct from the scheduler's cork) with tinted paper sheets by category, folded corners and hand-placed angles. Drag with the pointer, or arrow keys (Shift for bigger steps), with positions clamped to the desk and persisted. Search, category filters, an archive view, and an editor sheet (autosave, Markdown preview, category with custom values, pin, archive/restore, delete with confirmation).
+  - No project link: personal notes are separate. Tabs: Desk / Personal tasks / Scratchpad / Project tasks.
+  - Bugs found by e2e and fixed:
+    - Closing the editor inside the 700ms autosave window lost the text; closing now flushes, and a failed flush keeps the sheet open.
+    - A palette "create note" request reopened a blank editor every time the desk was shown.
+    - The filter and editor shared the accessible name "Category".
 - [ ] 8. Calendar warp + daily history aggregation.
 - [ ] 9. Analytics four-node space (no hours/tokens).
 - [ ] 10. Settings categories + diagnostics.

@@ -10,23 +10,27 @@ fn e<T: ToString>(x: T) -> String { x.to_string() }
 // ---------- notes + scratchpad ----------
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Note { pub id: String, pub title: String, pub body: String, pub folder: String, pub tags: String, pub pinned: bool, pub project_id: Option<String>, pub created_at: i64, pub updated_at: i64 }
+pub struct Note {
+    pub id: String, pub title: String, pub body: String, pub folder: String, pub tags: String, pub pinned: bool, pub project_id: Option<String>, pub created_at: i64, pub updated_at: i64,
+    pub archived: bool, pub pos_x: Option<f64>, pub pos_y: Option<f64>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NoteInput { pub title: String, pub body: String, pub folder: String, pub tags: String, pub pinned: bool, pub project_id: Option<String> }
+pub struct NoteInput { pub title: String, pub body: String, pub folder: String, pub tags: String, pub pinned: bool, pub project_id: Option<String>, #[serde(default)] pub archived: bool }
 
 pub const SCRATCHPAD: &str = "scratchpad";
-const NOTE_COLS: &str = "id,title,body,folder,tags,pinned,project_id,created_at,updated_at";
+const NOTE_COLS: &str = "id,title,body,folder,tags,pinned,project_id,created_at,updated_at,archived,pos_x,pos_y";
 fn read_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
-    Ok(Note { id: r.get(0)?, title: r.get(1)?, body: r.get(2)?, folder: r.get(3)?, tags: r.get(4)?, pinned: r.get::<_, i64>(5)? == 1, project_id: r.get(6)?, created_at: r.get(7)?, updated_at: r.get(8)? })
+    Ok(Note { id: r.get(0)?, title: r.get(1)?, body: r.get(2)?, folder: r.get(3)?, tags: r.get(4)?, pinned: r.get::<_, i64>(5)? == 1, project_id: r.get(6)?, created_at: r.get(7)?, updated_at: r.get(8)?,
+        archived: r.get::<_, i64>(9)? == 1, pos_x: r.get(10)?, pos_y: r.get(11)? })
 }
 
 /// Notes (the scratchpad excluded), pinned first. `query` matches title, body and tags.
-pub fn list_notes(conn: &Connection, query: &str) -> R<Vec<Note>> {
+pub fn list_notes(conn: &Connection, query: &str, archived: bool) -> R<Vec<Note>> {
     let q = format!("%{}%", query.trim().replace('%', "\\%").replace('_', "\\_"));
-    let mut s = conn.prepare(&format!("SELECT {NOTE_COLS} FROM notes WHERE id<>'{SCRATCHPAD}' AND (title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\') ORDER BY pinned DESC, updated_at DESC LIMIT 500")).map_err(e)?;
-    let rows = s.query_map([q], read_note).map_err(e)?;
+    let mut s = conn.prepare(&format!("SELECT {NOTE_COLS} FROM notes WHERE id<>'{SCRATCHPAD}' AND (title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\') AND archived=?2 ORDER BY pinned DESC, updated_at DESC LIMIT 500")).map_err(e)?;
+    let rows = s.query_map(params![q, archived as i64], read_note).map_err(e)?;
     rows.collect::<rusqlite::Result<_>>().map_err(e)
 }
 
@@ -40,10 +44,18 @@ pub fn save_note(conn: &Connection, id: Option<&str>, i: &NoteInput) -> R<Note> 
     check_note(i)?;
     let id = id.map(String::from).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let t = now();
-    conn.execute("INSERT INTO notes(id,title,body,folder,tags,pinned,project_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)
-        ON CONFLICT(id) DO UPDATE SET title=?2,body=?3,folder=?4,tags=?5,pinned=?6,project_id=?7,updated_at=?8",
-        params![id, i.title.trim(), i.body, i.folder.trim(), i.tags.trim(), i.pinned as i64, i.project_id, t]).map_err(e)?;
+    conn.execute("INSERT INTO notes(id,title,body,folder,tags,pinned,project_id,created_at,updated_at,archived) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)
+        ON CONFLICT(id) DO UPDATE SET title=?2,body=?3,folder=?4,tags=?5,pinned=?6,project_id=?7,updated_at=?8,archived=?9",
+        params![id, i.title.trim(), i.body, i.folder.trim(), i.tags.trim(), i.pinned as i64, i.project_id, t, i.archived as i64]).map_err(e)?;
     conn.query_row(&format!("SELECT {NOTE_COLS} FROM notes WHERE id=?1"), [&id], read_note).map_err(e)
+}
+
+/// Places a note on the desk. Moving is not an edit, so `updated_at` is left alone.
+pub fn move_note(conn: &Connection, id: &str, x: f64, y: f64) -> R<()> {
+    if !x.is_finite() || !y.is_finite() || !(0.0..=20_000.0).contains(&x) || !(0.0..=20_000.0).contains(&y) { return Err("Invalid position".into()); }
+    if id == SCRATCHPAD { return Err("The scratchpad is not on the desk".into()); }
+    if conn.execute("UPDATE notes SET pos_x=?1, pos_y=?2 WHERE id=?3", params![x, y, id]).map_err(e)? == 0 { return Err("Note not found".into()); }
+    Ok(())
 }
 
 pub fn delete_note(conn: &Connection, id: &str) -> R<()> { conn.execute("DELETE FROM notes WHERE id=?1", [id]).map_err(e)?; Ok(()) }
@@ -53,7 +65,7 @@ pub fn scratchpad(conn: &Connection) -> R<String> {
 }
 
 pub fn save_scratchpad(conn: &Connection, body: &str) -> R<()> {
-    save_note(conn, Some(SCRATCHPAD), &NoteInput { title: "Scratchpad".into(), body: body.into(), folder: String::new(), tags: String::new(), pinned: false, project_id: None }).map(|_| ())
+    save_note(conn, Some(SCRATCHPAD), &NoteInput { title: "Scratchpad".into(), body: body.into(), folder: String::new(), tags: String::new(), pinned: false, project_id: None, archived: false }).map(|_| ())
 }
 
 // ---------- personal tasks ----------
@@ -263,14 +275,22 @@ mod tests {
     #[test]
     fn notes_save_search_and_scratchpad_is_separate() {
         let c = memory();
-        let n = save_note(&c, None, &NoteInput { title: "Deploy steps".into(), body: "run cargo build".into(), folder: "ops".into(), tags: "release".into(), pinned: true, project_id: None }).unwrap();
+        let n = save_note(&c, None, &NoteInput { title: "Deploy steps".into(), body: "run cargo build".into(), archived: false, folder: "ops".into(), tags: "release".into(), pinned: true, project_id: None }).unwrap();
         save_scratchpad(&c, "quick thought").unwrap();
-        assert_eq!(list_notes(&c, "cargo").unwrap().len(), 1);
-        assert_eq!(list_notes(&c, "").unwrap().len(), 1); // scratchpad not listed
+        assert_eq!(list_notes(&c, "cargo", false).unwrap().len(), 1);
+        assert_eq!(list_notes(&c, "", false).unwrap().len(), 1); // scratchpad not listed
         assert_eq!(scratchpad(&c).unwrap(), "quick thought");
-        assert_eq!(list_notes(&c, "100%").unwrap().len(), 0); // LIKE wildcards escaped
-        save_note(&c, Some(&n.id), &NoteInput { title: "Deploy".into(), body: "".into(), folder: "".into(), tags: "".into(), pinned: false, project_id: None }).unwrap();
-        assert_eq!(list_notes(&c, "").unwrap()[0].title, "Deploy");
+        assert_eq!(list_notes(&c, "100%", false).unwrap().len(), 0); // LIKE wildcards escaped
+        save_note(&c, Some(&n.id), &NoteInput { title: "Deploy".into(), body: "".into(), folder: "".into(), tags: "".into(), pinned: false, project_id: None, archived: false }).unwrap();
+        assert_eq!(list_notes(&c, "", false).unwrap()[0].title, "Deploy");
+        // v3 desk: moving keeps the edit date; archiving moves it out of the desk list; bad positions are refused
+        c.execute("UPDATE notes SET updated_at=1 WHERE id=?1", [&n.id]).unwrap();
+        move_note(&c, &n.id, 120.5, 64.0).unwrap();
+        let moved = &list_notes(&c, "", false).unwrap()[0];
+        assert_eq!((moved.pos_x, moved.pos_y, moved.updated_at), (Some(120.5), Some(64.0), 1));
+        assert!(move_note(&c, &n.id, f64::NAN, 0.0).is_err() && move_note(&c, &n.id, -5.0, 0.0).is_err() && move_note(&c, SCRATCHPAD, 1.0, 1.0).is_err());
+        save_note(&c, Some(&n.id), &NoteInput { title: "Deploy".into(), body: "".into(), folder: "Ideas".into(), tags: "".into(), pinned: false, project_id: None, archived: true }).unwrap();
+        assert_eq!((list_notes(&c, "", false).unwrap().len(), list_notes(&c, "", true).unwrap().len()), (0, 1));
     }
 
     #[test]
