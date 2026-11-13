@@ -88,7 +88,19 @@ Decisions:
   - Day view: recorded and planned items in time order, "in progress" for live sessions, an overview, repositories with commit subjects, "still to come today", and a read-only notice for past days (no launch, resume or Git actions). Future days offer Add event.
   - The v2 planner (month/week/day/agenda, blocks, reminders) is kept as the "Planner" mode.
   - CSS collisions found in screenshots and fixed: the phase class `tt-month` doubled a border, and the planner's `.k-*` kind classes tinted timeline rows (now `tk-*`).
-- [ ] 9. Analytics four-node space (no hours/tokens).
+- [x] **9. Analytics space.**
+  - `AnalyticsSpace`: you are at the centre (beacon and platform), with four bounded destinations: Projects left, Repositories right, Development insights top, Claude sessions bottom. Arrow keys look around, scroll steps through the four (no wrap), Enter or click opens with a short zoom. Each node shows a live summary.
+  - Detail views:
+    - Projects: activity-ordered table (last activity and kind, branch, Claude, progress) that opens the workspace.
+    - Repositories: commits per repo with a per-day sparkline and the latest commit.
+    - Sessions: recent list plus counts per project.
+    - Insights: commits, sessions, prompt runs (completed/failed), tasks, a per-day bar chart, and a numbers-only CSV.
+  - No new backend: built from `calendar_history` (local days, no double counting) and `project_summaries`. Pure aggregation is in `insights.ts` (tested).
+  - Hours worked, tokens and scores are left out by design; the time-tracking backend and the v2 `AnalyticsV2` component remain (cleanup is Phase 11).
+  - Bugs found and fixed:
+    - The world plane swallowed node clicks (keyboard worked, mouse didn't), so it is now `pointer-events:none`.
+    - Hover turned the space and moved the node out from under the cursor; hover now only highlights.
+    - A nested `.page-wrap` shrank to its content; page wrappers are now full width.
 - [ ] 10. Settings categories + diagnostics.
 - [ ] 11. Migration upgrade tests, e2e for every page, packaging. Clean up now-unused v2 components (`Overview`, `CommandCenter`, `PreviewsPage` page part, `KnowledgePage`, widgets) once their parts have new homes.
 
