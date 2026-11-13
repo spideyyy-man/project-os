@@ -266,7 +266,7 @@ await step("16. Gateway: 3D entrance, keyboard travel, back to sidebar", async (
   await page.screenshot({ path: path.join(shots, "16-gateway.png") });
   await page.keyboard.press("ArrowRight"); await page.keyboard.press("Enter");
   await page.locator(".gateway").waitFor({ state: "detached" });
-  await page.locator(".page-heading h1", { hasText: "Repositories" }).waitFor(); await noError(); // Projects → right → Git Tracker
+  await page.locator("h1", { hasText: "Repositories" }).waitFor(); await noError(); // Projects → right → Git Tracker
 });
 
 await step("17. Command palette searches real data and runs actions", async () => {
@@ -299,7 +299,14 @@ await step("18. Integrated terminal: PTY output, survives page change, stop", as
 await step("19. Git: stage, diff, commit from the app", async () => {
   fs.writeFileSync(path.join(repo, "notes.txt"), "hello from e2e\n");
   await nav("Git Tracker");
-  await page.locator("tr", { hasText: "Demo App" }).click();
+  await page.locator(".gate-label", { hasText: "Demo App" }).waitFor();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(shots, "19-gates.png") });
+  await page.getByLabel("Find a repository").fill("Demo");
+  await page.locator(".depth-results button", { hasText: "Demo App" }).first().click();
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "Open repository Demo App" }).click(); // short portal fly-through, then the repository opens
+  await page.getByLabel("Current branch").waitFor();
   await page.locator(".file-row", { hasText: "notes.txt" }).click();
   await page.locator(".diff", { hasText: "hello from e2e" }).waitFor();
   await page.getByRole("button", { name: "Stage all" }).click();
@@ -311,7 +318,14 @@ await step("19. Git: stage, diff, commit from the app", async () => {
   const head = git("log", "-1", "--pretty=%s");
   if (!head.includes("Add notes from e2e")) throw new Error(`commit not in repo; HEAD is "${head.trim()}"`);
   await page.getByRole("tab", { name: "history" }).click();
-  await expectText("Add notes from e2e");
+  await page.getByRole("radio", { name: "Today" }).click();
+  const row = page.locator(".commit-summary", { hasText: "Add notes from e2e" });
+  await row.waitFor();
+  if (!(await row.textContent()).includes("1 file")) throw new Error(`file count missing: ${await row.textContent()}`);
+  await row.click();
+  await page.getByRole("button", { name: "Copy full commit hash" }).waitFor();
+  await page.locator(".commit-file", { hasText: "notes.txt" }).click();
+  await page.locator(".commit-diff .diff", { hasText: "hello from e2e" }).waitFor(); await noError();
   await page.screenshot({ path: path.join(shots, "19-git.png") });
 });
 

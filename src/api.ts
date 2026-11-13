@@ -3,7 +3,7 @@ import type {
   Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanRoot,
   SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult, Knowledge, KnowledgeInput, Revision, Decision, DecisionInput, Debt, Health, Insight, Job, JobInput, Execution, Approval, AuditEntry, Block, Conflict, Reminder,
   TermInfo, RepoStatus, OpResult, Branch, LogEntry, RunConfig, RunConfigInput, Tool, Agent, Note, NoteInput, PersonalTask, CalEvent, EventInput,
-  AppNotification, Timer, Analytics, Priority, Recurrence, Capture, CaptureHints, ProjectSummary,
+  AppNotification, Timer, Analytics, Priority, Recurrence, Capture, CaptureHints, ProjectSummary, HistoryEntry, CommitDetail,
 } from "./types";
 
 export const desktopAvailable = isTauri();
@@ -150,6 +150,10 @@ export const api = {
   gitLog: (projectId: string, rev: string | null, limit: number) => call<LogEntry[]>("git_log", { projectId, rev, limit }),
   gitShow: (projectId: string, hash: string) => call<string>("git_show", { projectId, hash }),
   gitCompare: (projectId: string, a: string, b: string) => call<[string, string]>("git_compare", { projectId, a, b }),
+  gitHistory: (projectId: string, since: number | null, limit = 500) => call<HistoryEntry[]>("git_history", { projectId, since, limit }),
+  gitCommitDetail: (projectId: string, hash: string) => call<CommitDetail>("git_commit_detail", { projectId, hash }),
+  gitCommitFileDiff: (projectId: string, hash: string, path: string) => call<string>("git_commit_file_diff", { projectId, hash, path }),
+  gitDeleteBranch: (projectId: string, name: string) => call<OpResult>("git_delete_branch", { projectId, name }),
   gitAddRemote: (projectId: string, name: string, url: string) => call<OpResult>("git_add_remote", { projectId, name, url }),
   gitPull: (projectId: string) => call<OpResult>("git_pull", { projectId }),
   gitPush: (projectId: string) => call<OpResult>("git_push", { projectId }),

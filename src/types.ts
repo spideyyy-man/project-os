@@ -97,6 +97,9 @@ export interface RepoStatus { branch: string | null; upstream: string | null; ah
 export interface OpResult { ok: boolean; output: string }
 export interface Branch { name: string; remote: boolean; upstream: string; committedAt: number; current: boolean }
 export interface LogEntry { hash: string; author: string; at: number; subject: string; refs: string }
+export interface HistoryEntry extends LogEntry { files: number; insertions: number; deletions: number }
+export interface CommitFile { path: string; insertions: number | null; deletions: number | null }
+export interface CommitDetail { hash: string; author: string; email: string; authoredAt: number; committedAt: number; parents: string[]; message: string; files: CommitFile[] }
 export interface RunConfigInput { name: string; program: string; args: string[]; cwd: string; env: [string, string][]; port: number | null; healthUrl: string | null; previewUrl: string | null }
 export interface RunConfig extends RunConfigInput { id: string; projectId: string; approved: boolean }
 export interface Capture {

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, GitBranch, GitCommit, GitMerge, GitPullRequestArrow, Minus, Plus, RefreshCw, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, GitBranch, GitCommit, GitMerge, GitPullRequestArrow, Minus, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { Branch, LogEntry, OpResult, Project, RepoStatus } from "../types";
+import type { Branch, OpResult, Project, RepoStatus } from "../types";
 import { timeAgo } from "../lib";
-import { Empty, Kpi, Skeleton, useConfirm } from "./ui";
+import { Empty, Skeleton, useConfirm } from "./ui";
+import { CommitTimeline } from "./CommitTimeline";
+import { GitGates } from "./GitGates";
 
 // ---------- diff parsing (pure, tested) ----------
 export interface DiffLine { kind: "add" | "del" | "ctx" | "hunk" | "meta"; text: string; old: number | null; new: number | null }
@@ -84,13 +86,11 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
   const [status, setStatus] = useState<RepoStatus | null>(null);
   const [unavailable, setUnavailable] = useState("");
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [log, setLog] = useState<LogEntry[]>([]);
   const [sel, setSel] = useState<{ path: string; staged: boolean } | null>(null);
   const [diff, setDiff] = useState("");
   const [mode, setMode] = useState<"unified" | "split">("unified");
   const [msg, setMsg] = useState("");
   const [view, setView] = useState<"changes" | "history" | "branches">("changes");
-  const [commit, setCommit] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [out, setOut] = useState<OpResult | null>(null);
   const [newBranch, setNewBranch] = useState("");
@@ -101,8 +101,7 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
     try {
       const s = await api.gitStatus(project.id);
       setStatus(s); setUnavailable("");
-      const [b, l] = await Promise.all([api.gitBranches(project.id), api.gitLog(project.id, null, 150)]);
-      setBranches(b); setLog(l);
+      setBranches(await api.gitBranches(project.id));
     } catch (e) { setUnavailable(errorMessage(e)); }
   }, [project.id]);
   useEffect(() => { void load(); }, [load]);
@@ -110,12 +109,17 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
     if (!sel) { setDiff(""); return; }
     api.gitDiff(project.id, sel.path, sel.staged).then(setDiff).catch(e => setDiff(String(errorMessage(e))));
   }, [sel, project.id, status]);
-  useEffect(() => { if (commit) api.gitShow(project.id, commit).then(setDiff).catch(e => onError(errorMessage(e))); }, [commit, project.id, onError]);
 
   const op = async (label: string, fn: () => Promise<OpResult>, ok: string) => {
     setBusy(label); setOut(null);
     try { const r = await fn(); setOut(r); if (r.ok) onNotice(ok); await load(); }
     catch (e) { onError(errorMessage(e)); } finally { setBusy(""); }
+  };
+
+  const switchTo = async (name: string) => {
+    if (!name || name === status?.branch) return;
+    if (!status?.files.length || await confirm({ title: `Switch to ${name}?`, body: "You have uncommitted changes. Git carries them over if they don't conflict and refuses otherwise — nothing is discarded." }))
+      await op("checkout", () => api.gitCheckout(project.id, name), `Switched to ${name}`);
   };
 
   if (unavailable) return <Empty icon={<GitBranch size={20} />} title="Git is not available for this project" body={unavailable} />;
@@ -125,27 +129,30 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
   const conflicts = status.files.filter(f => f.conflict);
   const local = branches.filter(b => !b.remote);
   const fileList = (files: typeof status.files, isStaged: boolean) => files.map(f => (
-    <div key={`${isStaged}-${f.path}`} className={`file-row${sel?.path === f.path && sel.staged === isStaged && !commit ? " active" : ""}`} role="button" tabIndex={0}
-      onClick={() => { setCommit(null); setSel({ path: f.path, staged: isStaged }); }} onKeyDown={e => e.key === "Enter" && (e.currentTarget as HTMLElement).click()}>
+    <div key={`${isStaged}-${f.path}`} className={`file-row${sel?.path === f.path && sel.staged === isStaged ? " active" : ""}`} role="button" tabIndex={0}
+      onClick={() => setSel({ path: f.path, staged: isStaged })} onKeyDown={e => e.key === "Enter" && (e.currentTarget as HTMLElement).click()}>
       <span className={`st st-${statusChar(f, isStaged)}`}>{statusChar(f, isStaged)}</span><span className="path" title={f.path}>{f.path}</span>
       <button className="act" aria-label={isStaged ? `Unstage ${f.path}` : `Stage ${f.path}`} onClick={e => { e.stopPropagation(); void op("stage", () => (isStaged ? api.gitUnstage : api.gitStage)(project.id, [f.path]), isStaged ? "Unstaged" : "Staged"); }}>{isStaged ? <Minus size={10} /> : <Plus size={10} />}</button>
     </div>));
 
   return (
     <div>
-      <div className="kpi-grid">
-        <Kpi label="Branch" value={<span style={{ fontSize: 15 }}>{status.branch ?? "detached"}</span>} sub={status.upstream ? `tracks ${status.upstream}` : "no upstream"} />
-        <Kpi label="Changes" value={status.files.length} sub={`${staged.length} staged`} tone={status.files.length ? "warn" : undefined} />
-        <Kpi label="Ahead / behind" value={`${status.ahead} / ${status.behind}`} sub={status.upstream ? "vs upstream (last fetch)" : "—"} tone={status.behind ? "warn" : undefined} />
-        <Kpi label="Commits" value={log.length >= 150 ? "150+" : log.length} sub={status.lastCommit ? `last ${timeAgo(status.lastCommit[2])}` : "none yet"} />
-        <Kpi label="Remotes" value={status.remotes.length} sub={status.remotes[0]?.[1] ?? "none"} />
-        <Kpi label="Health" value={<span style={{ fontSize: 15 }}>{conflicts.length ? "Conflicts" : status.merging ? "Merging" : status.files.length ? "Uncommitted" : "Clean"}</span>} tone={conflicts.length ? "bad" : status.merging || status.files.length ? "warn" : "ok"} sub={conflicts.length ? `${conflicts.length} file(s)` : status.files.length ? `${status.files.length} changed file(s)` : "nothing pending"} />
+      <div className="repo-head" aria-label="Repository status">
+        <label className="repo-branch"><GitBranch size={14} /><span className="sr-only">Current branch</span>
+          <select value={status.branch ?? ""} aria-label="Current branch" disabled={!!busy || status.merging} onChange={e => void switchTo(e.target.value)}>
+            {!status.branch && <option value="">detached HEAD</option>}
+            {local.map(b => <option key={b.name} value={b.name}>{b.name}</option>)}
+          </select></label>
+        <span className="repo-fact"><small>REMOTE</small><b className="mono">{status.upstream ?? (status.remotes[0] ? `${status.remotes[0][0]} (not tracked)` : "No remote")}</b></span>
+        <span className="repo-fact"><small>SYNC</small><b>{status.upstream ? (status.ahead || status.behind ? `↑ ${status.ahead}  ↓ ${status.behind}` : "Up to date") : "—"}</b><em>{status.upstream ? "as of the last fetch" : ""}</em></span>
+        <span className="repo-fact"><small>LOCAL</small><b><span className={`chip ${conflicts.length ? "bad" : status.merging || status.files.length ? "warn" : "ok"}`}>{conflicts.length ? `${conflicts.length} conflicted` : status.merging ? "Merging" : status.files.length ? `${status.files.length} changed · ${staged.length} staged` : "Clean"}</span></b></span>
+        <span className="repo-fact"><small>LAST COMMIT</small><b>{status.lastCommit ? `${status.lastCommit[1].slice(0, 48)} · ${timeAgo(status.lastCommit[2])}` : "No commits yet"}</b></span>
       </div>
       {(status.merging || conflicts.length > 0) && <div className="unavailable" style={{ display: "flex", gap: 8, alignItems: "center" }}><TriangleAlert size={14} />
         {conflicts.length ? `${conflicts.length} conflicted file(s). Resolve them in your editor, stage, and commit — or abort the merge.` : "A merge is in progress."}
         <button className="secondary-btn tiny" style={{ marginLeft: "auto" }} onClick={async () => { if (await confirm({ title: "Abort the merge?", body: "Restores the branch to its state before the merge started. Changes made while resolving conflicts are discarded.", danger: true, confirmLabel: "Abort merge" })) void op("abort", () => api.gitMergeAbort(project.id), "Merge aborted"); }}>Abort merge</button></div>}
       <div className="toolbar-row">
-        <div className="view-switch" role="tablist">{(["changes", "history", "branches"] as const).map(v => <button key={v} role="tab" aria-selected={view === v} className={view === v ? "active" : ""} onClick={() => { setView(v); setCommit(null); }}>{v}</button>)}</div>
+        <div className="view-switch" role="tablist">{(["changes", "history", "branches"] as const).map(v => <button key={v} role="tab" aria-selected={view === v} className={view === v ? "active" : ""} onClick={() => setView(v)}>{v}</button>)}</div>
         <button className="secondary-btn tiny" onClick={() => void load()}><RefreshCw size={12} /> Refresh</button>
         <button className="secondary-btn tiny" disabled={!!busy} onClick={() => void op("fetch", () => api.gitFetch(project.id), "Fetched")}><RefreshCw size={12} /> Fetch</button>
         <button className="secondary-btn tiny" disabled={!!busy || !status.upstream} title={status.upstream ? "Fast-forward only; never creates merge commits or discards work" : "No upstream branch"} onClick={() => void op("pull", () => api.gitPull(project.id), "Pulled")}><ArrowDown size={12} /> Pull</button>
@@ -176,23 +183,16 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
         </div>
       </div>}
 
-      {view === "history" && <div className="git-grid" style={{ marginTop: 10 }}>
-        <div className="panel list-pane" style={{ padding: 0 }}>
-          {log.length === 0 && <div className="panel-empty" style={{ padding: 14 }}>No commits yet.</div>}
-          {log.map(c => <button key={c.hash} className="commit-row" style={commit === c.hash ? { background: "var(--surface-3)" } : undefined} onClick={() => setCommit(c.hash)}>
-            <code>{c.hash.slice(0, 7)}</code><strong>{c.subject}</strong>{c.refs && <span className="chip accent">{c.refs.replace("HEAD -> ", "")}</span>}<small>{c.author} · {timeAgo(c.at)}</small></button>)}
-        </div>
-        <div className="panel">{commit ? <><div className="panel-heading"><div><h3>Commit {commit.slice(0, 10)}</h3></div><div className="segmented">{(["unified", "split"] as const).map(m => <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)}>{m === "split" ? "Side by side" : "Unified"}</button>)}</div></div>
-          <pre className="report" style={{ maxHeight: 140 }}>{diff.split("\ndiff --git")[0]}</pre><DiffView raw={diff.slice(diff.indexOf("diff --git"))} mode={mode} /></> : <div className="panel-empty">Select a commit to see its details.</div>}</div>
-      </div>}
+      {view === "history" && <div style={{ marginTop: 10 }}><CommitTimeline projectId={project.id} refreshKey={status} onError={onError} onNotice={onNotice} /></div>}
 
       {view === "branches" && <div className="git-grid" style={{ marginTop: 10 }}>
         <div className="panel">
           <div className="panel-heading"><div><h3>Branches</h3><p>{local.length} local · {branches.length - local.length} remote</p></div></div>
           {branches.map(b => <div key={b.name} className="attn-row"><span><GitBranch size={12} /> <span className="mono">{b.name}</span>{b.current && <span className="chip ok">current</span>}{b.remote && <span className="chip">remote</span>}<small>{b.upstream ? ` → ${b.upstream}` : ""} · {timeAgo(b.committedAt)}</small></span>
             {!b.current && <span className="row-actions">
-              <button className="secondary-btn tiny" onClick={async () => { if (!status.files.length || await confirm({ title: `Switch to ${b.name}?`, body: "You have uncommitted changes. Git carries them over if they don't conflict and refuses otherwise — nothing is discarded." })) void op("checkout", () => api.gitCheckout(project.id, b.name), `Switched to ${b.name}`); }}>Checkout</button>
+              <button className="secondary-btn tiny" onClick={() => void switchTo(b.name)}>Checkout</button>
               <button className="secondary-btn tiny" onClick={async () => { if (await confirm({ title: `Merge ${b.name} into ${status.branch}?`, body: "Creates a merge commit if needed. If there are conflicts you can resolve them or abort the merge.", confirmLabel: "Merge" })) void op("merge", () => api.gitMerge(project.id, b.name), "Merged"); }}><GitMerge size={12} /> Merge</button>
+              {!b.remote && <button className="secondary-btn tiny" aria-label={`Delete branch ${b.name}`} onClick={async () => { if (await confirm({ title: `Delete branch ${b.name}?`, body: "Git deletes it only if it is fully merged. An unmerged branch is refused, so no commits can be lost.", confirmLabel: "Delete branch" })) void op("delete", () => api.gitDeleteBranch(project.id, b.name), `Deleted ${b.name}`); }}><Trash2 size={12} /> Delete</button>}
             </span>}</div>)}
           <form className="task-add" style={{ marginTop: 12 }} onSubmit={e => { e.preventDefault(); void op("branch", () => api.gitCreateBranch(project.id, newBranch.trim(), true), `Created ${newBranch}`).then(() => setNewBranch("")); }}>
             <input value={newBranch} onChange={e => setNewBranch(e.target.value)} placeholder="new-branch-name" aria-label="New branch name" />
@@ -225,29 +225,15 @@ function AddRemote({ onAdd }: { onAdd: (name: string, url: string) => void }) {
 
 /** Git Tracker page: every registered repository at a glance, then one repository in detail. */
 export function GitPage({ projects, initialProjectId, onError, onNotice }: { projects: Project[]; initialProjectId: string | null; onError: (s: string) => void; onNotice: (s: string) => void }) {
-  const repos = projects.filter(p => p.primaryPath);
+  const repos = useMemo(() => projects.filter(p => p.primaryPath), [projects]);
   const [sel, setSel] = useState<string | null>(initialProjectId);
-  const [summary, setSummary] = useState<Record<string, RepoStatus | string>>({});
-  useEffect(() => {
-    let alive = true;
-    (async () => { for (const p of repos) { const s = await api.gitStatus(p.id).catch(e => errorMessage(e)); if (!alive) return; setSummary(m => ({ ...m, [p.id]: s })); } })();
-    return () => { alive = false; };
-  }, [repos.length]);
   const current = repos.find(p => p.id === sel);
+  if (!current) return <GitGates repos={repos} onOpen={setSel} onError={onError} />;
   return (
-    <div className="page-wrap">
-      <div className="page-heading"><div><div className="eyebrow">GIT TRACKER</div><h1>{current ? current.name : "Repositories"}</h1><p>{current ? current.primaryPath : "Status of every registered repository. Commit counts and activity describe Git history, not productivity."}</p></div>
-        {current && <button className="secondary-btn" onClick={() => setSel(null)}>All repositories</button>}</div>
-      {current ? <GitPanel key={current.id} project={current} onError={onError} onNotice={onNotice} />
-        : repos.length === 0 ? <Empty icon={<GitBranch size={20} />} title="No repositories yet" body="Register a project with a local folder (or discover existing folders) to track its Git repository." />
-        : <div className="panel" style={{ padding: 0 }}><table className="data-table"><thead><tr><th>Repository</th><th>Branch</th><th>Changes</th><th>Ahead/behind</th><th>Last commit</th><th>Remote</th></tr></thead><tbody>
-            {repos.map(p => { const s = summary[p.id]; const ok = s && typeof s !== "string";
-              return <tr key={p.id} className="clickable" onClick={() => setSel(p.id)}><td><strong>{p.name}</strong><div className="hint mono">{p.primaryPath}</div></td>
-                {!s ? <td colSpan={5}><span className="hint">Checking…</span></td> : !ok ? <td colSpan={5}><span className="hint">{s as string}</span></td> : <>
-                  <td className="mono">{s.branch ?? "detached"}</td><td>{s.files.length ? <span className="chip warn">{s.files.length}</span> : <span className="chip ok">clean</span>}{s.files.some(f => f.conflict) && <span className="chip bad">conflicts</span>}</td>
-                  <td>{s.upstream ? `${s.ahead} / ${s.behind}` : <span className="hint">no upstream</span>}</td><td>{s.lastCommit ? <>{s.lastCommit[1].slice(0, 50)} <span className="hint">· {timeAgo(s.lastCommit[2])}</span></> : "—"}</td><td className="hint mono">{s.remotes[0]?.[0] ?? "none"}</td></>}
-              </tr>; })}
-          </tbody></table></div>}
+    <div className="page-wrap motion-depth-in">
+      <button className="back-btn" onClick={() => setSel(null)}>← All repositories</button>
+      <div className="page-heading"><div><div className="eyebrow">GIT TRACKER</div><h1>{current.name}</h1><p className="mono">{current.primaryPath}</p></div></div>
+      <GitPanel key={current.id} project={current} onError={onError} onNotice={onNotice} />
     </div>
   );
 }

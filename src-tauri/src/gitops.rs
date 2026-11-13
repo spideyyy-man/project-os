@@ -233,6 +233,89 @@ pub fn add_remote(conn: &Connection, project_id: &str, name: &str, url: &str) ->
     op(conn, project_id, "remote-add", &dir, &["remote", "add", name, url])
 }
 
+// ---------- v3: commit timeline for Git Tracker and the project workspace ----------
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry { pub hash: String, pub author: String, pub at: i64, pub subject: String, pub refs: String, pub files: i64, pub insertions: i64, pub deletions: i64 }
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+/// `insertions`/`deletions` are None for binary files (Git reports "-").
+pub struct CommitFile { pub path: String, pub insertions: Option<i64>, pub deletions: Option<i64> }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDetail { pub hash: String, pub author: String, pub email: String, pub authored_at: i64, pub committed_at: i64, pub parents: Vec<String>, pub message: String, pub files: Vec<CommitFile> }
+
+/// " 3 files changed, 10 insertions(+), 2 deletions(-)" → (3, 10, 2); missing parts are 0.
+pub fn parse_shortstat(line: &str) -> (i64, i64, i64) {
+    let num = |key: &str| line.split(',').find(|p| p.contains(key)).and_then(|p| p.trim().split(' ').next()?.parse().ok()).unwrap_or(0);
+    (num("changed"), num("insertion"), num("deletion"))
+}
+
+/// Newest first; `since` (unix seconds) limits to commits at or after it, as Git itself filters.
+pub fn history(conn: &Connection, project_id: &str, since: Option<i64>, limit: i64) -> R<Vec<HistoryEntry>> {
+    let dir = repo(conn, project_id)?;
+    let n = limit.clamp(1, 2000).to_string();
+    let since_arg = since.map(|s| format!("--since=@{}", s.max(0)));
+    let mut args = vec!["log", "-n", &n, "--shortstat", "--no-ext-diff", "--pretty=format:%x1e%H%x1f%an%x1f%at%x1f%s%x1f%D"];
+    if let Some(s) = since_arg.as_deref() { args.push(s); }
+    let raw = match read(&dir, &args) { Ok(r) => r, Err(e) if e.contains("does not have any commits") => String::new(), Err(e) => return Err(e) };
+    Ok(raw.split('\x1e').filter(|r| !r.trim().is_empty()).filter_map(|rec| {
+        let mut lines = rec.lines();
+        let f: Vec<&str> = lines.next()?.split('\x1f').collect();
+        if f.len() < 5 { return None; }
+        let (files, insertions, deletions) = lines.find(|l| l.contains("changed")).map(parse_shortstat).unwrap_or((0, 0, 0));
+        Some(HistoryEntry { hash: f[0].into(), author: f[1].into(), at: f[2].trim().parse().unwrap_or(0), subject: f[3].into(), refs: f[4].into(), files, insertions, deletions })
+    }).collect())
+}
+
+fn valid_hash(hash: &str) -> R<()> {
+    if hash.len() < 7 || hash.len() > 40 || !hash.chars().all(|c| c.is_ascii_hexdigit()) { return Err("Invalid commit hash".into()); }
+    Ok(())
+}
+
+/// The path a numstat rename entry ends at: "a => b" → b, "src/{a => b}/x.rs" → "src/b/x.rs".
+pub fn rename_target(path: &str) -> String {
+    if let (Some(o), Some(c)) = (path.find('{'), path.find('}')) {
+        if let Some((_, to)) = path[o + 1..c].split_once(" => ") { return format!("{}{}{}", &path[..o], to, &path[c + 1..]).replace("//", "/"); }
+    }
+    path.split_once(" => ").map_or(path.to_string(), |(_, to)| to.to_string())
+}
+
+pub fn commit_detail(conn: &Connection, project_id: &str, hash: &str) -> R<CommitDetail> {
+    valid_hash(hash)?;
+    let dir = repo(conn, project_id)?;
+    let raw = read(&dir, &["show", "--numstat", "--no-ext-diff", "--no-textconv", "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%ct%x1f%P%x1f%B%x1e", hash])?;
+    let (head, stats) = raw.split_once('\x1e').ok_or("Unexpected git output")?;
+    let f: Vec<&str> = head.splitn(7, '\x1f').collect();
+    if f.len() < 7 { return Err("Unexpected git output".into()); }
+    let files = stats.lines().filter_map(|l| {
+        let mut p = l.splitn(3, '\t');
+        let (a, d, path) = (p.next()?, p.next()?, p.next()?);
+        Some(CommitFile { path: rename_target(path), insertions: a.parse().ok(), deletions: d.parse().ok() })
+    }).collect();
+    Ok(CommitDetail { hash: f[0].into(), author: f[1].into(), email: f[2].into(), authored_at: f[3].parse().unwrap_or(0), committed_at: f[4].parse().unwrap_or(0),
+        parents: f[5].split_whitespace().map(String::from).collect(), message: f[6].trim_end().to_string(), files })
+}
+
+/// One file's change in one commit (repo-relative path only).
+pub fn commit_file_diff(conn: &Connection, project_id: &str, hash: &str, path: &str) -> R<String> {
+    valid_hash(hash)?;
+    let path = safe_rel(path)?;
+    let dir = repo(conn, project_id)?;
+    read(&dir, &["show", "--no-ext-diff", "--no-textconv", "--format=", hash, "--", path])
+}
+
+/// `git branch -d`: Git itself refuses to delete a branch that is not fully merged, so no work can be lost.
+pub fn delete_branch(conn: &Connection, project_id: &str, name: &str) -> R<OpResult> {
+    let dir = repo(conn, project_id)?;
+    valid_branch(&dir, name)?;
+    if read(&dir, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim() == name { return Err("This is the current branch. Switch to another branch before deleting it.".into()); }
+    op(conn, project_id, "branch-delete", &dir, &["branch", "-d", name])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,5 +367,45 @@ mod tests {
         assert!(branches(&c, &p.id).unwrap().iter().any(|b| b.name == "feature/x" && !b.current));
         let audited: i64 = c.query_row("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'git.%'", [], |r| r.get(0)).unwrap();
         assert!(audited >= 4);
+
+        // v3 timeline: counts, filters, details, per-file diff, safe branch delete
+        std::fs::write(dir.join("a.txt"), "one
+two
+three
+").unwrap();
+        std::fs::write(dir.join("b.bin"), [0u8, 1, 2, 0, 255]).unwrap();
+        stage(&c, &p.id, &["a.txt".into(), "b.bin".into()]).unwrap();
+        assert!(commit(&c, &p.id, "second
+
+longer body").unwrap().ok);
+        let h = history(&c, &p.id, None, 50).unwrap();
+        assert_eq!((h.len(), h[0].subject.as_str(), h[0].files, h[0].insertions), (2, "second", 2, 2));
+        assert_eq!(history(&c, &p.id, Some(crate::util::now() + 3600), 50).unwrap().len(), 0); // nothing after the future
+        let d = commit_detail(&c, &p.id, &h[0].hash).unwrap();
+        assert_eq!(d.message, "second
+
+longer body");
+        assert_eq!(d.parents.len(), 1);
+        assert!(d.files.contains(&CommitFile { path: "a.txt".into(), insertions: Some(2), deletions: Some(0) }));
+        assert!(d.files.contains(&CommitFile { path: "b.bin".into(), insertions: None, deletions: None }));
+        assert!(commit_file_diff(&c, &p.id, &h[0].hash, "a.txt").unwrap().contains("+three"));
+        assert!(commit_file_diff(&c, &p.id, &h[0].hash, "../x").is_err());
+        assert!(commit_detail(&c, &p.id, "--evil").is_err());
+        assert!(delete_branch(&c, &p.id, "main").is_err()); // current branch
+        create_branch(&c, &p.id, "unmerged", true).unwrap();
+        std::fs::write(dir.join("c.txt"), "x").unwrap(); stage(&c, &p.id, &["c.txt".into()]).unwrap(); commit(&c, &p.id, "on unmerged").unwrap();
+        checkout(&c, &p.id, "main").unwrap();
+        assert!(!delete_branch(&c, &p.id, "unmerged").unwrap().ok); // git -d refuses: the work survives
+        assert!(branches(&c, &p.id).unwrap().iter().any(|b| b.name == "unmerged"));
+    }
+
+    #[test]
+    fn shortstat_and_renames() {
+        assert_eq!(parse_shortstat(" 3 files changed, 10 insertions(+), 2 deletions(-)"), (3, 10, 2));
+        assert_eq!(parse_shortstat(" 1 file changed, 1 deletion(-)"), (1, 0, 1));
+        assert_eq!(rename_target("old.rs => new.rs"), "new.rs");
+        assert_eq!(rename_target("src/{a => b}/x.rs"), "src/b/x.rs");
+        assert_eq!(rename_target("src/{ => sub}/x.rs"), "src/sub/x.rs");
+        assert_eq!(rename_target("plain.rs"), "plain.rs");
     }
 }
