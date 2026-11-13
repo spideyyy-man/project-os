@@ -254,7 +254,8 @@ async fn network_op(path: PathBuf, project_id: String, f: fn(&Connection, &str) 
 #[tauri::command] fn open_url(url: String) -> R<()> { devenv::open_url(&url) }
 
 // ---------- v2: notes, personal tasks, events, notifications, timer ----------
-#[tauri::command] fn list_notes(query: String, db: State<Db>) -> R<Vec<productivity::Note>> { with(&db, |c| productivity::list_notes(c, &query)) }
+#[tauri::command] fn list_notes(query: String, archived: Option<bool>, db: State<Db>) -> R<Vec<productivity::Note>> { with(&db, |c| productivity::list_notes(c, &query, archived.unwrap_or(false))) }
+#[tauri::command] fn move_note(id: String, x: f64, y: f64, db: State<Db>) -> R<()> { with(&db, |c| productivity::move_note(c, &id, x, y)) }
 #[tauri::command] fn save_note(id: Option<String>, input: productivity::NoteInput, db: State<Db>) -> R<productivity::Note> { with(&db, |c| productivity::save_note(c, id.as_deref(), &input)) }
 #[tauri::command] fn delete_note(id: String, db: State<Db>) -> R<()> { with(&db, |c| productivity::delete_note(c, &id)) }
 #[tauri::command] fn get_scratchpad(db: State<Db>) -> R<String> { with(&db, productivity::scratchpad) }
@@ -445,7 +446,7 @@ fn main() {
             git_log, git_show, git_compare, git_add_remote, git_pull, git_push, git_fetch,
             list_run_configs, save_run_config, delete_run_config, approve_run_config, suggest_run_configs, preview_health, port_in_use,
             detect_tools, open_with, list_agents, idle_seconds, open_url,
-            list_notes, save_note, delete_note, get_scratchpad, save_scratchpad, list_personal, add_personal, set_personal_done, delete_personal,
+            list_notes, save_note, delete_note, move_note, get_scratchpad, save_scratchpad, list_personal, add_personal, set_personal_done, delete_personal,
             list_events, save_event, delete_event, mark_notifications, notifications_poll, timer_get, timer_start, timer_pause, timer_stop,
             get_analytics, write_export, list_backups, restore_backup, data_location,
             capture_preview, list_previews, latest_previews, preview_image, project_summaries,

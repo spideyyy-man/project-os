@@ -178,7 +178,8 @@ export const api = {
   idleSeconds: () => call<number>("idle_seconds"),
   openUrl: (url: string) => call<void>("open_url", { url }),
   // notes, personal tasks, events, notifications, timer
-  listNotes: (query: string) => call<Note[]>("list_notes", { query }),
+  listNotes: (query: string, archived = false) => call<Note[]>("list_notes", { query, archived }),
+  moveNote: (id: string, x: number, y: number) => call<void>("move_note", { id, x, y }),
   saveNote: (id: string | null, input: NoteInput) => call<Note>("save_note", { id, input }),
   deleteNote: (id: string) => call<void>("delete_note", { id }),
   getScratchpad: () => call<string>("get_scratchpad"),

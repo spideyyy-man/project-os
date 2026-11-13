@@ -113,8 +113,8 @@ export interface ProjectSummary {
 export interface CaptureHints { url?: string; file?: string; windowTitle?: string }
 export interface Tool { id: string; name: string; kind: "ide" | "terminal"; path: string }
 export interface Agent { id: string; name: string; installed: boolean; path: string | null; integrated: boolean; capabilities: string[]; note: string }
-export interface Note { id: string; title: string; body: string; folder: string; tags: string; pinned: boolean; projectId: string | null; createdAt: number; updatedAt: number }
-export interface NoteInput { title: string; body: string; folder: string; tags: string; pinned: boolean; projectId: string | null }
+export interface Note { id: string; title: string; body: string; folder: string; tags: string; pinned: boolean; projectId: string | null; createdAt: number; updatedAt: number; archived: boolean; posX: number | null; posY: number | null }
+export interface NoteInput { title: string; body: string; folder: string; tags: string; pinned: boolean; projectId: string | null; archived?: boolean }
 export type Recurrence = "none" | "daily" | "weekly" | "monthly";
 export interface PersonalTask { id: number; title: string; priority: Priority; dueDate: string | null; labels: string; recurrence: Recurrence; done: boolean; completedAt: number | null }
 export interface CalEvent { id: number; title: string; day: string; startTime: string | null; minutes: number; projectId: string | null; notes: string; recurrence: Recurrence }

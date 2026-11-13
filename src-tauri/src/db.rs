@@ -309,7 +309,14 @@ ALTER TABLE scheduled_jobs ADD COLUMN repo_path TEXT;
 ALTER TABLE job_executions ADD COLUMN session_used TEXT;
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
+/// v3 notes desk: archiving and a free position on the desk. `folder` keeps serving as the note's category.
+const V11: &str = "
+ALTER TABLE notes ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE notes ADD COLUMN pos_x REAL;
+ALTER TABLE notes ADD COLUMN pos_y REAL;
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;

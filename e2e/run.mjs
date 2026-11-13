@@ -377,12 +377,42 @@ await step("21. Tasks & notes: personal task, note autosave, scratchpad", async 
   await page.getByLabel("New personal task").fill("Buy coffee beans");
   await page.getByLabel("New personal task").press("Enter");
   await expectText("Buy coffee beans"); await noError();
-  await page.getByRole("tab", { name: "Notes" }).click();
-  await page.getByRole("button", { name: "Note", exact: true }).click();
+  await page.getByRole("tab", { name: "Desk" }).click();
+  await page.getByRole("button", { name: "New note" }).click();
   await page.getByLabel("Note title").fill("Release checklist");
+  await page.getByLabel("Category", { exact: true }).fill("Learning");
   await page.getByLabel("Note body").fill("- bump version\n- **build** installer");
   await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
-  await page.locator(".list-item", { hasText: "Release checklist" }).waitFor(); await noError();
+  await page.getByRole("button", { name: "Close note" }).click();
+  const note = page.locator(".desk-note", { hasText: "Release checklist" });
+  await note.waitFor(); await noError();
+  if (!(await note.getAttribute("class")).includes("cat-learning")) throw new Error("category tint missing");
+  // Drag it across the desk; the position is saved and survives leaving the page.
+  const box = await note.boundingBox();
+  await page.mouse.move(box.x + 40, box.y + 30); await page.mouse.down();
+  await page.mouse.move(box.x + 140, box.y + 90, { steps: 8 }); await page.mouse.move(box.x + 240, box.y + 150, { steps: 8 }); await page.mouse.up();
+  await page.waitForTimeout(400);
+  const placedAt = await note.evaluate(el => [el.style.left, el.style.top].join(","));
+  await page.getByRole("tab", { name: "Personal tasks" }).click(); await page.getByRole("tab", { name: "Desk" }).click();
+  const afterReturn = await page.locator(".desk-note", { hasText: "Release checklist" }).evaluate(el => [el.style.left, el.style.top].join(","));
+  if (placedAt !== afterReturn || afterReturn === `${Math.round(box.x)}px`) throw new Error(`position not kept: ${placedAt} vs ${afterReturn}`);
+  await page.keyboard.press("Control+Backquote"); await page.waitForTimeout(300); // hide the terminal dock for a clear view
+  await page.locator(".desk-note", { hasText: "Release checklist" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(shots, "21-desk.png") });
+  await page.keyboard.press("Control+Backquote");
+  // Archive, find it in the archive, restore it.
+  await page.locator(".desk-note", { hasText: "Release checklist" }).click();
+  await page.getByRole("button", { name: "Archive note" }).click();
+  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  await page.getByRole("button", { name: "Close note" }).click();
+  await page.locator(".desk-note", { hasText: "Release checklist" }).waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await page.locator(".desk-note", { hasText: "Release checklist" }).click();
+  await page.getByRole("button", { name: "Restore from archive" }).click();
+  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  await page.getByRole("button", { name: "Close note" }).click();
+  await page.getByRole("button", { name: "Showing archive" }).click();
+  await page.locator(".desk-note", { hasText: "Release checklist" }).waitFor(); await noError();
   await page.getByRole("tab", { name: "Scratchpad" }).click();
   await page.getByLabel("Scratchpad").fill("remember to call the bank");
   await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
@@ -449,8 +479,8 @@ await step("25. Restart: everything persists", async () => {
   await nav("Prompt Scheduler");
   await expectText("Risk review");
   await nav("Notes & Tasks");
-  await page.getByRole("tab", { name: "Notes" }).click();
-  await expectText("Release checklist");
+  await page.getByRole("tab", { name: "Desk" }).click();
+  await page.locator(".desk-note", { hasText: "Release checklist" }).waitFor();
   await page.getByRole("button", { name: /Notifications, \d+ unread/ }).waitFor({ timeout: 40000 }); // the reminder due today
 });
 
