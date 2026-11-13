@@ -1,14 +1,20 @@
-﻿# Project OS
+# Project OS
 
-A local-first project management workspace for tracking software projects, plans, milestones and Claude Code activity.
+A local-first developer workspace for software projects, Claude Code sessions, Git, scheduled prompts, personal notes and recorded activity.
 
-## What it does
+## What it does (v3)
 
-- Portfolio: workspaces, domains, tags, projects, approved-folder discovery
-- Planning: phases with weights, milestones, tasks, subtasks and dependencies; list, board and calendar views; explained next-task suggestions
-- Activity: read-only Git import, Claude Code session discovery and launch/resume, evidence with verified/inferred/unverified classification
-- Intelligence: knowledge with provenance and revisions, decision records, tech debt, composite health with reasons, insights, Markdown reports
-- Calendar and automation: time blocks with conflict detection, reminders, Claude prompts scheduled through Windows Task Scheduler, a permission policy, approvals and an audit log
+Seven destinations:
+- **Projects**: a 3D depth sequence of your projects. They are ordered by real recorded activity, and each card shows a real preview screenshot. A list/board view with filters is one click away.
+- **Project workspace**: location, branch and last activity, plus the actions that apply to the project: run its approved dev server, resume or start Claude, terminal, capture preview, open folder, open latest render, Git. Tabs cover the roadmap, tasks, time, Git activity, sessions, evidence, health, knowledge, terminals, Git and previews.
+- **Git Tracker**: repository gates in depth. Inside, a branch selector, sync status, a commit timeline (today, 7 days, 30 days, this month, all time) with per-file diffs, stage/commit, branches (deleting only merged ones), fetch/pull/push and merge.
+- **Prompt Scheduler**: a pinboard of scheduled Claude prompts and a workbench with a live desk clock. Prompts run through Windows Task Scheduler even when the app is closed. Only one prompt per project can be active (enforced by the database), with approvals and an audit log.
+- **Notes & Tasks**: a desk of freely arranged notes by category, an archive, personal tasks and a scratchpad.
+- **Calendar**: travel into any day. Past days are a read-only record of what was actually recorded, and future days show what is planned. The planner keeps events, time blocks and reminders.
+- **Analytics**: four destinations around you (projects, repositories, Claude sessions, insights), built from recorded data only.
+- **Settings**: integrations, project environment, scheduler, data and storage, appearance, and read-only diagnostics.
+
+Preview capture takes a real screenshot of what a project is doing: its running local app, its own window, a recent render, or its output. It is also available to Claude Code through `.claude/skills/project-preview-capture` and `project-os.exe --capture`.
 
 See `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md` and `progress.md`.
 
@@ -54,4 +60,4 @@ No existing project folders are modified by Project OS.
 
 ## Roadmap
 
-Stages 0–5 are implemented; follow-ups are in `plans/ROADMAP.md`.
+v1 (stages 0–5), v2 and v3 are implemented. The v3 checklist and deferred V2 items are in `plans/V3_PLAN.md`; older follow-ups are in `plans/ROADMAP.md`.

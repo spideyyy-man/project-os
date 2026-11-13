@@ -1,6 +1,24 @@
 ﻿# Progress
 
-## v2 — Developer Command Center (2026-11-12, uncommitted)
+## VERSION 3.0.0 — immersive UI and preview intelligence (2026-11-13)
+
+**Bottom line:** all 11 phases of `plans/V3_PLAN.md` are built, committed phase by phase, and pass the real-app e2e.
+
+| Check | Result |
+|---|---|
+| `cargo test` | 93 passed (5 manual `--ignored`), including the v2 → v3 database upgrade |
+| `cargo check`, `npm run typecheck` | clean |
+| `npm test` | 34 passed |
+| `npm run e2e` (real app, debug build) | 24/24 |
+
+**Installer:** `src-tauri/target/release/bundle/nsis/Project OS_3.0.0_x64-setup.exe` (3.72 MiB).
+
+Known limits:
+- In one of three runs, e2e step 20's automatic headless-Edge capture didn't appear within 60 s. It passed on the rerun.
+- The main JS chunk is still 729 KB.
+- Not done: "create remote repository" in the Git Tracker, and an accent-colour setting (by decision).
+
+## v2 — Developer Command Center (2026-11-12)
 
 **Bottom line:** everything in the v2 action column of `plans/V2_PLAN.md` is built and passes the real-app e2e. A security review found nothing critical or high; all 7 medium and low findings are fixed. The work is not committed yet.
 

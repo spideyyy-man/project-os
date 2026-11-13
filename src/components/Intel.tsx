@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, Check, Copy, FileText, Gauge, History, Lightbulb, Plus, RotateCcw, Scale, X } from "lucide-react";
+import { BookOpen, Check, Copy, History, Lightbulb, Plus, RotateCcw, Scale, X } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { Debt, Decision, Health, Insight, Knowledge, KnowledgeInput, Milestone, Project, Reliability, Revision, Task } from "../types";
+import type { Debt, Decision, Health, Knowledge, KnowledgeInput, Milestone, Project, Reliability, Revision, Task } from "../types";
 import { HEALTH_LABEL, formatDate, todayISO } from "../lib";
 import { ClassBadge } from "./Engineering";
 
@@ -197,100 +197,3 @@ export function ReportModal({ project, onClose, onError }: { project: Project; o
 }
 
 // ---------- Knowledge page (all projects) ----------
-export function KnowledgePage({ projects, onOpenProject, onError }: { projects: Project[]; onOpenProject: (id: string) => void; onError: OnError }) {
-  const [items, setItems] = useState<Knowledge[]>([]);
-  const [decisions, setDecisions] = useState<Decision[]>([]);
-  const [q, setQ] = useState("");
-  const [rel, setRel] = useState("");
-  useEffect(() => { Promise.all([api.listKnowledge(null), api.listDecisions(null)]).then(([k, d]) => { setItems(k); setDecisions(d); }).catch(e => onError(errorMessage(e))); }, [onError]);
-  const scope = new Set(projects.map(p => p.id));
-  const name = (id: string) => projects.find(p => p.id === id)?.name ?? "";
-  const match = (s: string) => s.toLowerCase().includes(q.toLowerCase());
-  const ks = items.filter(k => scope.has(k.projectId) && (!rel || k.reliability === rel) && (match(k.title) || match(k.body)));
-  const ds = decisions.filter(d => scope.has(d.projectId) && (match(d.title) || match(d.selected) || match(d.reasoning)));
-  return (
-    <div className="page-wrap">
-      <div className="page-heading"><div><div className="eyebrow">KNOWLEDGE</div><h1>Engineering knowledge</h1><p>Knowledge and decisions across projects, with how reliable each entry is.</p></div></div>
-      <div className="toolbar">
-        <div className="search-box"><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search knowledge and decisions…" aria-label="Search knowledge" /></div>
-        <select value={rel} onChange={e => setRel(e.target.value)} aria-label="Reliability"><option value="">Any reliability</option><option value="verified">Verified</option><option value="inferred">Inferred</option><option value="unverified">Unverified</option><option value="outdated">Outdated</option></select>
-      </div>
-      <div className="detail-grid">
-        <div className="panel"><div className="panel-heading"><div><h3>Knowledge ({ks.length})</h3></div></div>
-          {ks.length === 0 ? <div className="panel-empty">Nothing found. Add knowledge from a project's Knowledge tab.</div> : ks.map(k => (
-            <button className="rec-row" key={k.id} onClick={() => onOpenProject(k.projectId)}><div><strong>{k.title}</strong><small><ClassBadge c={k.reliability} /> {k.kind} · {name(k.projectId)} · {k.source}</small></div></button>))}
-        </div>
-        <div className="panel"><div className="panel-heading"><div><h3>Decisions ({ds.length})</h3></div></div>
-          {ds.length === 0 ? <div className="panel-empty">No decisions found.</div> : ds.map(d => (
-            <button className="rec-row" key={d.id} onClick={() => onOpenProject(d.projectId)}><div><strong>{d.title}</strong><small>{name(d.projectId)} · {d.decidedOn}{d.status === "superseded" ? " · superseded" : ""} · {d.selected}</small></div></button>))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---------- Analytics page + dashboard widget ----------
-export function AnalyticsPage({ projects, onOpenProject, onError }: { projects: Project[]; onOpenProject: (id: string) => void; onError: OnError }) {
-  const [health, setHealth] = useState<Health[]>([]);
-  const [insights, setInsights] = useState<Insight[]>([]);
-  const [open, setOpen] = useState<Record<string, number>>({});
-  useEffect(() => {
-    const t = todayISO();
-    Promise.all([api.portfolioHealth(t), api.insights(t), api.listAllTasks()]).then(([h, i, tasks]) => {
-      setHealth(h); setInsights(i);
-      const c: Record<string, number> = {};
-      for (const x of tasks) if (x.status !== "completed" && x.status !== "cancelled") c[x.projectId] = (c[x.projectId] ?? 0) + 1;
-      setOpen(c);
-    }).catch(e => onError(errorMessage(e)));
-  }, [onError]);
-  const scope = new Set(projects.map(p => p.id));
-  const name = (id: string | null) => projects.find(p => p.id === id)?.name ?? "";
-  const rows = health.filter(h => scope.has(h.projectId));
-  const max = Math.max(1, ...Object.values(open));
-  return (
-    <div className="page-wrap">
-      <div className="page-heading"><div><div className="eyebrow">ANALYTICS</div><h1>Portfolio health</h1><p>Composite scores with their reasons. Unknown means not enough recorded data.</p></div></div>
-      <div className="panel">
-        <table className="health-table">
-          <thead><tr><th>Project</th><th>Status</th>{["Delivery", "Engineering", "Execution"].map(d => <th key={d}>{d}</th>)}<th>Open tasks</th></tr></thead>
-          <tbody>{rows.map(h => (
-            <tr key={h.projectId} onClick={() => onOpenProject(h.projectId)}>
-              <td><button className="link-btn">{name(h.projectId)}</button></td><td><HealthPill h={h} /></td>
-              {h.dimensions.map(d => <td key={d.name} title={d.factors.map(f => `${f.label} (${f.impact})`).join("\n") || d.missing.join("; ")}>{d.score ?? "—"}</td>)}
-              <td><div className="bar"><i style={{ width: `${(open[h.projectId] ?? 0) / max * 100}%` }} /><span>{open[h.projectId] ?? 0}</span></div></td>
-            </tr>))}</tbody>
-        </table>
-        {rows.length === 0 && <div className="panel-empty">No projects in this workspace.</div>}
-      </div>
-      <div className="panel" style={{ marginTop: 12 }}>
-        <div className="panel-heading"><div><h3>Engineering intelligence</h3><p>Patterns detected from recorded data. Suggestions only.</p></div><Gauge size={17} /></div>
-        <InsightList insights={insights.filter(i => !i.projectId || scope.has(i.projectId))} name={name} onOpenProject={onOpenProject} />
-      </div>
-    </div>
-  );
-}
-
-function InsightList({ insights, name, onOpenProject }: { insights: Insight[]; name: (id: string | null) => string; onOpenProject: (id: string) => void }) {
-  if (insights.length === 0) return <div className="panel-empty">No stalled projects, repeated blockers or outdated plans detected.</div>;
-  return <>{insights.map((i, n) => (
-    <button className="rec-row" key={n} onClick={() => i.projectId && onOpenProject(i.projectId)}>
-      <span className={`sev sev-${i.severity}`}>{i.severity}</span><div><strong>{i.title}</strong><small>{i.explanation}{i.projectId ? ` · ${name(i.projectId)}` : ""}</small></div>
-    </button>))}</>;
-}
-
-export function InsightsWidget({ projects, onOpenId, onError }: { projects: Project[]; onOpenId: (id: string) => void; onError: OnError }) {
-  const [insights, setInsights] = useState<Insight[]>([]);
-  const [health, setHealth] = useState<Health[]>([]);
-  useEffect(() => { const t = todayISO(); Promise.all([api.insights(t), api.portfolioHealth(t)]).then(([i, h]) => { setInsights(i); setHealth(h); }).catch(e => onError(errorMessage(e))); }, [onError]);
-  const scope = new Set(projects.map(p => p.id));
-  const scoped = health.filter(h => scope.has(h.projectId) && h.status !== "not_active");
-  const count = (s: string) => scoped.filter(h => h.status === s).length;
-  const name = (id: string | null) => projects.find(p => p.id === id)?.name ?? "";
-  return (
-    <div className="panel">
-      <div className="panel-heading"><div><h3>Engineering intelligence</h3><p>Health of active projects and detected risks</p></div><FileText size={17} /></div>
-      <div className="health-counts">{(["healthy", "attention", "at_risk", "critical", "insufficient_data"] as const).map(s => <span key={s} className={`health h-${s}`}>{HEALTH_LABEL[s]} · {count(s)}</span>)}</div>
-      <InsightList insights={insights.filter(i => !i.projectId || scope.has(i.projectId)).slice(0, 5)} name={name} onOpenProject={onOpenId} />
-    </div>
-  );
-}

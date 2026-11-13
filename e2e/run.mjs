@@ -292,6 +292,8 @@ await step("17. Command palette searches real data and runs actions", async () =
   await page.getByLabel("Command", { exact: true }).fill("create note");
   await page.keyboard.press("Enter");
   await page.getByLabel("Note title").waitFor(); await noError();
+  await page.keyboard.press("Escape"); // the editor is modal; an empty draft closes without saving
+  await page.locator(".desk-sheet").waitFor({ state: "detached" });
 });
 
 await step("18. Integrated terminal: PTY output, survives page change, stop", async () => {

@@ -1,7 +1,7 @@
 ---
 name: project-preview-capture
 description: Capture a real screenshot of what a project is doing right now (running web app, its desktop window, a rendered video frame, a generated image, terminal output, docs) and register it as the project's preview in Project OS. Use when asked to capture, refresh or update a project preview or thumbnail, after starting a dev server or app, after a render/generation finishes, or when a Project OS card shows no preview.
-allowed-tools: Bash(*project-os.exe --capture*), Bash(netstat *), Bash(tasklist *)
+allowed-tools: Bash(netstat *), Bash(tasklist *)
 ---
 
 # Project preview capture
@@ -24,13 +24,13 @@ Ask: *what is this project, and what does its current working state look like?* 
 |---|---|
 | A local web server for this project is answering (`netstat -ano` shows its port listening, or you just started it) | `--url http://localhost:<port>/<route>`, with the most representative route (the app's main screen, not a 404 or login wall) |
 | The project's own desktop app, emulator or editor window is open | `--window-title "<part of the title>"`. Restore it first if it is minimized. |
-| A render or generation just finished (video, image, chart, PDF/HTML report) | `--file <path relative to project root>` |
+| A render or generation just finished (video or image, e.g. a chart exported as PNG) | `--file <path relative to project root>` |
 | A script just ran and its result is a file (cleaned folder report, output image, notebook export) | `--file <that output>` |
 | None of the above | no hint: the app falls back to terminal output, then README, then the folder layout |
 
 Rules for hints:
 - URLs must be `localhost` or the project's registered live URL.
-- Files must be inside the project folder (video, image, HTML, SVG or PDF).
+- Files must be inside the project folder and be a video or an image. HTML, SVG and PDF are refused, because a browser rendering repository markup could pull in other local files.
 - Windows must belong to the project: started from a Project OS terminal of this project, an executable inside the project folder, or the capture application set for the project in Settings (`preview.apps`).
 - Anything else is refused. That is deliberate, so don't work around it.
 

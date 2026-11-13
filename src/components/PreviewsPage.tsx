@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Camera, Check, ExternalLink, Globe, Maximize2, Minimize2, Pencil, Play, Plus, RotateCw, ShieldCheck, Square, Trash2, Wand2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Capture, Project, RunConfig, RunConfigInput, TermInfo } from "../types";
-import { initials, stamp } from "../lib";
+import { stamp } from "../lib";
 import { terminals } from "../terminals";
 import { useTerminals } from "./TerminalDock";
 import { Empty, useConfirm } from "./ui";
@@ -17,8 +17,6 @@ export function parseEnv(s: string): [string, string][] {
 }
 const blank = (): RunConfigInput => ({ name: "", program: "npm", args: ["run", "dev"], cwd: "", env: [], port: null, healthUrl: null, previewUrl: null });
 const commandText = (c: RunConfigInput) => `${c.program} ${joinArgs(c.args)}`.trim();
-// One restrained identity for every project: no per-project random colours.
-const color = (_id: string) => "var(--accent)";
 
 type Health = Record<string, number | "down" | undefined>;
 
@@ -185,49 +183,6 @@ export function ProjectPreviews({ project, onError, onNotice }: { project: Proje
       })}
       {browse && <div style={{ marginTop: 12 }}><PreviewBrowser url={browse} onClose={() => setBrowse(null)} onError={onError} /></div>}
       {editing && <ConfigModal project={project} initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => void load()} />}
-    </div>
-  );
-}
-
-/** Gallery: running previews, local development configurations, deployed sites and completed projects. */
-export function PreviewsPage({ projects, onOpenProject, onError }: { projects: Project[]; onOpenProject: (id: string, tab?: string) => void; onError: (s: string) => void }) {
-  const [configs, setConfigs] = useState<RunConfig[]>([]);
-  const [browse, setBrowse] = useState<string | null>(null);
-  const terms = useTerminals();
-  useEffect(() => { api.listRunConfigs(null).then(setConfigs).catch(e => onError(errorMessage(e))); }, [onError]);
-  const running = terms.filter(t => t.kind === "preview" && t.running);
-  const groups: [string, Project[]][] = [
-    ["Running now", projects.filter(p => running.some(t => t.projectId === p.id))],
-    ["Local development", projects.filter(p => configs.some(c => c.projectId === p.id) && !running.some(t => t.projectId === p.id))],
-    ["Deployed", projects.filter(p => p.liveUrl)],
-    ["Completed", projects.filter(p => p.status === "completed")],
-  ];
-  const card = (p: Project) => {
-    const cfg = configs.filter(c => c.projectId === p.id);
-    const live = running.find(t => t.projectId === p.id);
-    const url = cfg.find(c => c.previewUrl)?.previewUrl ?? null;
-    return (
-      <div className="preview-card" key={p.id} style={{ ["--p" as string]: color(p.id) }}>
-        <div className="preview-thumb">{live && url ? <iframe src={url} title={`${p.name} preview`} tabIndex={-1} sandbox="allow-scripts allow-same-origin" /> : initials(p.name)}</div>
-        <div className="preview-body">
-          <h3>{p.name} {live ? <span className="chip ok"><span className="dot ok live" /> running</span> : cfg.length ? <span className="chip">stopped</span> : null}</h3>
-          <p>{p.description || "No description"}</p>
-          {p.techStack && <div className="card-stack">{p.techStack.split(/[,;]/).filter(Boolean).slice(0, 4).map(s => <span key={s} className="chip">{s.trim()}</span>)}</div>}
-          {url && <small className="mono hint">Local: {url}</small>}{p.liveUrl && <small className="mono hint">Deployed: {p.liveUrl}</small>}
-          <div className="btn-row" style={{ marginTop: 4 }}>
-            {url && <button className="secondary-btn tiny" onClick={() => setBrowse(url)}><Globe size={12} /> Local preview</button>}
-            {p.liveUrl && <button className="secondary-btn tiny" onClick={() => setBrowse(p.liveUrl)}><ExternalLink size={12} /> Deployed</button>}
-            <button className="secondary-btn tiny" onClick={() => onOpenProject(p.id, "preview")}>Manage</button>
-          </div>
-        </div>
-      </div>);
-  };
-  return (
-    <div className="page-wrap">
-      <div className="page-heading"><div><div className="eyebrow">PREVIEWS</div><h1>Project gallery</h1><p>Start dev servers, check their health and preview them here. Commands run only after you approve them.</p></div></div>
-      {browse && <div style={{ marginBottom: 16 }}><PreviewBrowser url={browse} onClose={() => setBrowse(null)} onError={onError} /></div>}
-      {groups.every(([, l]) => l.length === 0) && <Empty icon={<Globe size={20} />} title="Nothing to preview yet" body="Open a project, add a run configuration on its Preview tab, or set a deployment URL on the project." />}
-      {groups.filter(([, l]) => l.length).map(([title, list]) => <section key={title} style={{ marginBottom: 22 }}><div className="section-row"><div><h2>{title}</h2><p>{list.length} project(s)</p></div></div><div className="preview-grid">{list.map(card)}</div></section>)}
     </div>
   );
 }

@@ -175,8 +175,8 @@ pub fn plan(conn: &Connection, project_id: &str, hints: &Hints, live: &Live) -> 
         let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().to_string();
         if MEDIA_VIDEO.contains(&x.as_str()) { return Ok(mk(Target::Video(path), "video-frame", "ffmpeg", format!("Frame from {rel}"))); }
         if MEDIA_IMAGE.contains(&x.as_str()) { return Ok(mk(Target::Image(path), "generated-image", "", format!("Image {rel}"))); }
-        if x == "html" || x == "htm" || x == "pdf" || x == "svg" { return Ok(mk(Target::Web(format!("file:///{}", plain_str(&path))), "document", "Microsoft Edge (headless)", format!("Rendered {rel}"))); }
-        return Err("Hint file must be a video, image, HTML, SVG or PDF".into());
+        // HTML/SVG/PDF are not accepted: rendered by the browser, repository markup could embed other local files.
+        return Err("Hint file must be a video or an image".into());
     }
     let windows = project_windows(conn, &p.id, &dir, &live.terminal_pids);
     if let Some(t) = hints.window_title.as_deref().filter(|t| !t.trim().is_empty()) {
@@ -205,7 +205,7 @@ pub fn plan(conn: &Connection, project_id: &str, hints: &Hints, live: &Live) -> 
         return Ok(mk(Target::Text { title: format!("{} — terminal output", p.name), body: redact(&t) }, "terminal-output", "Project OS terminal", "Latest terminal output".into()));
     }
     for name in ["README.md", "readme.md", "README.txt", "README"] {
-        if let Ok(s) = std::fs::read_to_string(dir.join(name)) {
+        if let Some(s) = read_plain_file(&dir.join(name), 64 * 1024) {
             let body: String = s.lines().take(70).collect::<Vec<_>>().join("\n");
             return Ok(mk(Target::Text { title: format!("{} — {name}", p.name), body: redact(&body) }, "documentation", "", format!("{name} (fallback: nothing running or recently generated)")));
         }
@@ -213,7 +213,14 @@ pub fn plan(conn: &Connection, project_id: &str, hints: &Hints, live: &Live) -> 
     Ok(mk(Target::Text { title: format!("{} — project folder", p.name), body: structure(&dir, &excludes) }, "project-structure", "", "Folder layout (fallback: nothing running or recently generated)".into()))
 }
 
-fn plain_str(p: &Path) -> String { crate::devenv::plain(p.to_path_buf()).to_string_lossy().replace('\\', "/") }
+/// Reads up to `max` bytes of a regular file. Symlinks (which could point anywhere on the disk) are refused.
+fn read_plain_file(path: &Path, max: u64) -> Option<String> {
+    if !std::fs::symlink_metadata(path).ok()?.is_file() { return None; }
+    let mut buf = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path).ok()?, max), &mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
 
 // ---------- windows owned by the project ----------
 
@@ -393,7 +400,7 @@ fn video_frame(src: &Path, out: &Path) -> R<()> {
     let ff = ffmpeg().ok_or("Video previews need ffmpeg on PATH (winget install Gyan.FFmpeg)")?;
     for at in ["1", "0"] { // a clip shorter than 1 s has no frame at 1 s
         let mut c = std::process::Command::new(&ff);
-        c.args(["-y", "-loglevel", "error", "-ss", at, "-i"]).arg(src).args(["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2"]).arg(out);
+        c.args(["-y", "-loglevel", "error", "-protocol_whitelist", "file", "-ss", at, "-i"]).arg(src).args(["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2"]).arg(out);
         if run_with_timeout(c, 30, "ffmpeg").is_ok() && out.is_file() { return Ok(()); }
     }
     Err("ffmpeg could not read a frame from this video".into())
@@ -403,7 +410,7 @@ fn image_to_png(src: &Path, out: &Path) -> R<()> {
     if ext(src) == "png" { std::fs::copy(src, out).map_err(|e| e.to_string())?; return Ok(()); }
     let ff = ffmpeg().ok_or("Previews of non-PNG images need ffmpeg on PATH")?;
     let mut c = std::process::Command::new(&ff);
-    c.args(["-y", "-loglevel", "error", "-i"]).arg(src).args(["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2"]).arg(out);
+    c.args(["-y", "-loglevel", "error", "-protocol_whitelist", "file", "-i"]).arg(src).args(["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2"]).arg(out);
     run_with_timeout(c, 30, "ffmpeg")
 }
 
@@ -419,6 +426,8 @@ pub fn read_png(path: &Path) -> R<(u32, u32, Vec<u8>)> {
     let mut dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?));
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16); // palette/16-bit → 8-bit
     let mut reader = dec.read_info().map_err(|e| format!("Not a valid PNG: {e}"))?;
+    let (iw, ih) = (reader.info().width as u64, reader.info().height as u64);
+    if iw * ih > 64_000_000 { return Err(format!("Image is too large to preview ({iw}×{ih})")); } // checked before allocating
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).map_err(|e| format!("Not a valid PNG: {e}"))?;
     buf.truncate(info.buffer_size());
@@ -632,6 +641,23 @@ mod tests {
         std::fs::write(dir.join("shot.png"), b"x").unwrap();
         assert_eq!(plan(&c, &id, &Hints { file: Some("shot.png".into()), ..Default::default() }, &Live::default()).unwrap().capture_type, "generated-image");
         assert!(plan(&c, &id, &Hints { file: Some("README.exe".into()), ..Default::default() }, &Live::default()).is_err());
+        std::fs::write(dir.join("page.html"), "<iframe src='file:///C:/Windows/win.ini'>").unwrap();
+        assert!(plan(&c, &id, &Hints { file: Some("page.html".into()), ..Default::default() }, &Live::default()).unwrap_err().contains("video or an image"));
+    }
+
+    #[test]
+    fn huge_png_is_refused_before_allocating() {
+        let dir = tmp("huge");
+        let f = dir.join("huge.png");
+        {
+            let mut enc = png::Encoder::new(std::fs::File::create(&f).unwrap(), 60_000, 60_000);
+            enc.set_color(png::ColorType::Rgba);
+            let _ = enc.write_header(); // header only: claims 3.6 gigapixels
+        }
+        assert!(read_png(&f).is_err()); // refused by the decoder limit or our own dimension check, never allocated
+        assert_eq!(read_plain_file(&dir.join("missing"), 10), None);
+        std::fs::write(dir.join("r.md"), "x".repeat(100)).unwrap();
+        assert_eq!(read_plain_file(&dir.join("r.md"), 10).unwrap().len(), 10);
     }
 
     #[test]

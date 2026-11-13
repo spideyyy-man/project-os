@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Ban, CalendarClock, Check, Maximize2, Minimize2, Pin, Play, RotateCcw, ShieldAlert, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Approval, AuditEntry, Execution, Job, JobInput, Policy, Project, Session } from "../types";
-import { formatDate, stamp, timeAgo, todayISO } from "../lib";
+import { formatDate, stamp, todayISO } from "../lib";
 import { useMotionLevel } from "../motion";
 import { jobState, STATE_LABEL, type JobState } from "../jobState";
 import { useConfirm } from "./ui";
@@ -313,21 +313,6 @@ function ExecutionMode({ f, setF }: { f: JobInput; setF: (f: JobInput) => void }
       <label>Repository<select value={f.repoPath ?? ""} onChange={e => setF({ ...f, repoPath: e.target.value || null })}>
         <option value="">Project folder</option>{repos.filter(Boolean).map(r => <option key={r} value={r}>{r}</option>)}</select></label>
       <label>Automatic retries<input type="number" min={0} max={5} value={f.maxRetries} onChange={e => setF({ ...f, maxRetries: Math.max(0, Math.min(5, Number(e.target.value) || 0)) })} /></label>
-    </div>
-  );
-}
-
-export function ApprovalsWidget({ projects, onOpenAutomations, onError }: { projects: Project[]; onOpenAutomations: () => void; onError: OnError }) {
-  const [pending, setPending] = useState<Approval[]>([]);
-  const [execs, setExecs] = useState<Execution[]>([]);
-  useEffect(() => { Promise.all([api.listApprovals(true), api.listExecutions(null)]).then(([a, x]) => { setPending(a); setExecs(x.slice(0, 5)); }).catch(e => onError(errorMessage(e))); }, [onError]);
-  const name = (id: string | null) => projects.find(p => p.id === id)?.name ?? "";
-  return (
-    <div className="panel">
-      <div className="panel-heading"><div><h3>Automation</h3><p>Pending approvals and recent runs</p></div><CalendarClock size={17} /></div>
-      {pending.length === 0 && execs.length === 0 && <div className="panel-empty">No automation runs yet.</div>}
-      {pending.map(a => <button className="recent-row" key={a.id} onClick={onOpenAutomations}><ShieldAlert size={14} /><div className="recent-info"><strong>{a.summary}</strong><small>{name(a.projectId)} · waiting for you</small></div></button>)}
-      {execs.map(x => <button className="recent-row" key={x.id} onClick={onOpenAutomations}><span className={`xs xs-${x.status}`}>{x.status.replace("_", " ")}</span><div className="recent-info"><strong>Run #{x.id}</strong><small>{x.trigger} · {timeAgo(x.createdAt)}</small></div></button>)}
     </div>
   );
 }
