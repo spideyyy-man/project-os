@@ -22,7 +22,7 @@
   /* motion */
   --dur-fast:120ms;--dur:200ms;--dur-slow:520ms;--dur-cinematic:900ms;
   --ease:cubic-bezier(.2,.75,.2,1);--ease-out:cubic-bezier(.16,1,.3,1);--ease-in-out:cubic-bezier(.65,0,.35,1);
-  --sidebar-w:232px;--topbar-h:58px;--dock-h:300px;
+  --topbar-h:58px;--dock-h:300px;
   color-scheme:dark;
 }
 :root[data-theme=light]{
@@ -47,17 +47,8 @@ html,body{background:var(--bg)}
 @keyframes shimmer{from{background-position:-200px 0}to{background-position:200px 0}}
 
 /* ---------- shell ---------- */
-.app-shell{display:grid;grid-template-columns:var(--sidebar-w) minmax(0,1fr);height:100vh;min-height:0;background:radial-gradient(1100px 480px at 85% -12%,color-mix(in srgb,var(--accent) 7%,transparent),transparent 62%),var(--bg)}
-.sidebar{width:auto;min-height:0;height:100vh;padding:16px 12px;overflow-y:auto;background:var(--glass);backdrop-filter:blur(14px);border-right:1px solid var(--glass-border)}
+.app-shell{display:grid;grid-template-columns:minmax(0,1fr);height:100vh;min-height:0;background:radial-gradient(1100px 480px at 85% -12%,color-mix(in srgb,var(--accent) 7%,transparent),transparent 62%),var(--bg)}
 .brand{padding:4px 8px 18px}.brand-mark{background:var(--grad-accent);box-shadow:0 6px 22px color-mix(in srgb,var(--accent) 45%,transparent)}
-.nav-group{font-size:10.5px;font-weight:700;letter-spacing:1.6px;color:var(--text-4);padding:14px 12px 6px}
-.sidebar nav{gap:2px}
-.nav-item{padding:8px 11px;border-radius:var(--r-md);transition:background var(--dur-fast),color var(--dur-fast);position:relative}
-.nav-item.active{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent-text);box-shadow:inset 2px 0 var(--accent-strong)}
-.nav-item kbd{margin-left:auto;font:10.5px var(--mono);color:var(--text-4)}
-.sidebar-bottom{margin-top:auto;padding-top:14px;display:grid;gap:8px}
-.agent-card{border:1px solid var(--border);border-radius:var(--r-lg);padding:10px 12px;background:var(--surface-1);font-size:11.5px;color:var(--text-3);display:grid;gap:5px}
-.agent-card strong{color:var(--text-1);font-size:12.5px;display:flex;align-items:center;gap:6px}
 .dot{width:7px;height:7px;border-radius:50%;display:inline-block;background:var(--text-4);flex-shrink:0}.dot.ok{background:var(--ok);box-shadow:0 0 8px color-mix(in srgb,var(--ok) 70%,transparent)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad-strong)}.dot.live{animation:pulse 1.6s infinite}
 .main{display:flex;flex-direction:column;min-height:0;height:100vh;overflow:hidden}
 .main-scroll{flex:1;min-height:0;overflow-y:auto;position:relative}
@@ -296,14 +287,11 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .kanban-card{cursor:grab}
 /* print / "Save as PDF" report */
 @media print{
-  .sidebar,.topbar,.dock,.no-print,.error-banner,.notice-banner,.loading{display:none!important}
+  .topbar,.dock,.no-print,.error-banner,.notice-banner,.loading{display:none!important}
   .app-shell{display:block;background:#fff}.main,.main-scroll{height:auto;overflow:visible}
   :root{--bg:#fff;--surface-0:#fff;--surface-1:#fff;--surface-2:#f6f7fb;--surface-3:#eceef5;--border:#dfe3eb;--text-1:#141824;--text-2:#3c4558;--text-3:#5f697d;--text-4:#8a93a5}
   .panel,.kpi{box-shadow:none;break-inside:avoid}
 }
-.nav-group{padding:10px 12px 4px}.nav-item{padding:7px 11px}.brand{padding:2px 8px 10px}
-.agent-card{padding:8px 10px;gap:3px}
-@media (max-height:760px){.nav-group{padding:6px 12px 2px}.nav-item{padding:6px 11px}}
 
 .top-actions .primary-btn{white-space:nowrap}
 @media (max-width:1250px){.launcher{width:210px}.launcher kbd{display:none}}
@@ -326,30 +314,17 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .motion-fade-in{animation:fade var(--dur) var(--ease) both}
 :focus-visible{outline:2px solid var(--accent-strong);outline-offset:2px}
 
-/* ---------- v3 shell: seven destinations, collapsible rail ---------- */
-.nav-main{display:grid;gap:3px;margin-top:6px}
-.nav-item{display:flex;align-items:center;gap:11px;min-height:36px}
-.nav-item .nav-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* ---------- shell: no sidebar; the gates (Ctrl+G) and the command palette navigate ---------- */
+.gates-btn{display:flex;align-items:center;gap:7px;height:32px;padding:0 12px 0 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-1);font-weight:600;font-size:var(--fs-sm);white-space:nowrap}
+.gates-btn:hover{border-color:var(--accent);color:var(--accent-text)}
+.gates-btn kbd{font:10.5px var(--mono);color:var(--text-4)}
 .topbar-title{font:600 var(--fs-md) var(--display);color:var(--text-1);white-space:nowrap}
 .status-chip{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:20px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-3);font:600 var(--fs-xs) var(--mono);white-space:nowrap}
 .status-chip.on{color:var(--accent-text);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
 .status-chip:hover{border-color:var(--accent)}
 .settings-embed{margin-top:var(--s-4)}.settings-embed .page-heading{margin-top:0}.settings-embed .page-heading h1{font-size:var(--fs-xl)}
-.app-shell.collapsed{--sidebar-w:68px}
-.app-shell.collapsed .sidebar{padding:16px 10px}
-.app-shell.collapsed .brand{justify-content:center;padding:4px 0 18px}
-.app-shell.collapsed .brand-text,.app-shell.collapsed .nav-label{display:none}
-.app-shell.collapsed .nav-item{justify-content:center;padding:9px 0}
-.app-shell.collapsed .nav-item.active{box-shadow:none;background:color-mix(in srgb,var(--accent) 18%,transparent)}
-.app-shell.collapsed .agent-card{padding:10px 0;display:grid;place-items:center}
-/* Narrow windows: the rail collapses automatically and the launcher shrinks to an icon. */
+/* Narrow windows: the launcher shrinks to an icon. */
 @media (max-width:1180px){
-  .app-shell{--sidebar-w:68px}
-  .app-shell .sidebar{padding:16px 10px}
-  .app-shell .brand{justify-content:center;padding:4px 0 18px}
-  .app-shell .brand-text,.app-shell .nav-label{display:none}
-  .app-shell .nav-item{justify-content:center;padding:9px 0}
-  .app-shell .agent-card{padding:10px 0;display:grid;place-items:center}
   .launcher{width:auto}.launcher-text,.launcher kbd{display:none}
 }
 .primary-btn,.secondary-btn,.status-chip,.chip{white-space:nowrap}
@@ -408,6 +383,15 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .depth-progress i{height:4px;border-radius:2px;background:rgba(255,255,255,.14);overflow:hidden;display:block}
 .depth-progress em{display:block;height:100%;background:var(--accent)}
 .depth-progress b{font:600 var(--fs-xs) var(--mono)}
+/* Git Tracker: the repositories by name down the left (where the sidebar used to be). */
+.repo-list{position:absolute;left:24px;top:170px;bottom:118px;z-index:21;width:min(270px,28vw);overflow-y:auto;display:grid;align-content:start;gap:2px;padding:8px;border-radius:var(--r-lg);border:1px solid var(--glass-border);background:color-mix(in srgb,var(--surface-1) 55%,transparent);backdrop-filter:blur(12px)}
+.repo-list button{display:grid;grid-template-columns:8px minmax(0,1fr);column-gap:10px;row-gap:1px;align-items:center;text-align:left;padding:7px 10px;border:0;border-radius:var(--r-md);background:none;color:var(--text-2);transition:background var(--dur-fast)}
+.repo-list button:hover{background:color-mix(in srgb,var(--text-1) 6%,transparent)}
+.repo-list button.active{background:color-mix(in srgb,var(--repo) 15%,transparent);box-shadow:inset 2px 0 0 var(--repo)}
+.repo-dot{width:8px;height:8px;border-radius:50%;background:var(--repo);grid-row:span 2;box-shadow:0 0 8px color-mix(in srgb,var(--repo) 60%,transparent)}
+.repo-name{font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.repo-list small{grid-column:2;font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.repo-list .mono{color:var(--repo)}
 .depth-rail{position:absolute;right:22px;top:50%;transform:translateY(-50%);display:grid;gap:7px;z-index:2000}
 .depth-rail button{width:8px;height:8px;border-radius:50%;border:1px solid var(--border-strong);background:var(--surface-3);padding:0;transition:transform var(--dur-fast),background var(--dur-fast)}
 .depth-rail button.active{background:var(--accent);border-color:var(--accent);transform:scale(1.4)}
@@ -762,10 +746,15 @@ button.kpi:hover{border-color:var(--accent);transform:translateY(-1px)}
 .gw-chip{display:flex;align-items:center;gap:7px;padding:8px 13px;border-radius:999px;border:1px solid var(--glass-border);background:color-mix(in srgb,var(--surface-1) 60%,transparent);backdrop-filter:blur(12px);color:var(--text-2);font-size:var(--fs-sm);transition:all var(--dur-fast)}
 .gw-chip svg{width:15px;height:15px}
 .gw-chip:hover{color:var(--text-1);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
-.gw-chip.active{color:var(--accent-text);border-color:color-mix(in srgb,var(--accent) 70%,transparent);box-shadow:0 0 24px color-mix(in srgb,var(--accent) 30%,transparent);background:color-mix(in srgb,var(--accent-bg) 70%,transparent)}
+.gw-chip.active{color:color-mix(in srgb,var(--p,var(--accent)) 70%,var(--text-1));border-color:color-mix(in srgb,var(--p,var(--accent)) 70%,transparent);box-shadow:0 0 24px color-mix(in srgb,var(--p,var(--accent)) 30%,transparent);background:color-mix(in srgb,var(--p,var(--accent)) 14%,color-mix(in srgb,var(--surface-1) 60%,transparent));transition:color .4s,border-color .4s,box-shadow .4s,background .4s}
+/* Gateway hand-over: the flight takes 1.5 s, so the screen fills with the gate's colour only in its last stretch. */
+/* Going through: the HUD steps aside so the flight owns the screen. */
+.gw-going :is(.gateway-head,.gw-chips,.gateway-foot,.gw-hint){opacity:0;pointer-events:none;transition:opacity .4s ease}
+@keyframes gw-out{0%,80%{opacity:0}100%{opacity:1}}
+.scene-flash.gw-flash{animation:gw-out 1.5s cubic-bezier(.65,0,.35,1) forwards;background:radial-gradient(circle at 50% 50%,color-mix(in srgb,var(--gate,var(--scene-key)) 45%,var(--scene-bg)),color-mix(in srgb,var(--gate,var(--scene-key)) 12%,var(--scene-bg)) 75%)}
 .gateway-3d .gateway-foot{position:absolute;left:0;right:0;bottom:32px;z-index:5}
 .gateway-3d .gateway-head{padding-top:30px}
-.gw-hint{position:absolute;left:0;right:0;bottom:198px;z-index:5;text-align:center;margin:0;font-size:var(--fs-sm);color:var(--text-3);pointer-events:none}
+.gw-hint{position:absolute;left:0;right:0;bottom:10px;z-index:5;text-align:center;margin:0;font-size:var(--fs-sm);color:var(--text-3);pointer-events:none}
 .tt-tunnel .scene-fill{z-index:0}.tt-tunnel span{position:relative;z-index:1}
 .scan-all-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
 .scan-all-row .check-row{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--text-2)}

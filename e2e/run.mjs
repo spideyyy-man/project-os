@@ -11,7 +11,7 @@ import path from "node:path";
 const exe = path.resolve(process.env.E2E_EXE ?? "src-tauri/target/debug/project-os.exe");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "projos-e2e-"));
 const dataDir = path.join(tmp, "data"), root = path.join(tmp, "dev"), repo = path.join(root, "demo-app"), lib = path.join(root, "other-lib");
-const shots = path.resolve(".playwright-mcp/e2e"); fs.mkdirSync(shots, { recursive: true });
+const shots = path.resolve(".playwright-mcp/e2e"); fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, "app-stderr.log"), "");
 const PORT = 9333;
 const results = [];
 let app, browser, page, consoleErrors = [];
@@ -31,7 +31,8 @@ fs.writeFileSync(path.join(transcripts, "projects", "demo", "s.jsonl"),
 
 // ---------- helpers ----------
 async function launch() {
-  app = spawn(exe, [], { env: { ...process.env, PROJECT_OS_EXPORT_DIR: path.join(home, "Downloads"), WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, "webview"), PROJECT_OS_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: "ignore" });
+  // CLAUDE_CONFIG_DIR: the session watcher starts with the app, before step 2 sets the transcript folder; without this it reads the developer's real sessions.
+  app = spawn(exe, [], { env: { ...process.env, CLAUDE_CONFIG_DIR: path.join(home, ".claude"), PROJECT_OS_EXPORT_DIR: path.join(home, "Downloads"), WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, "webview"), PROJECT_OS_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: ["ignore", "ignore", fs.openSync(path.join(shots, "app-stderr.log"), "a")] }); // keep backend diagnostics (eprintln) for failed runs
   for (let i = 0; i < 60; i++) {
     try { const r = await fetch(`http://127.0.0.1:${PORT}/json/version`); if (r.ok) break; } catch {}
     await new Promise(r => setTimeout(r, 500));
@@ -40,10 +41,17 @@ async function launch() {
   page = browser.contexts()[0].pages()[0];
   page.on("console", m => { if (m.type() === "error") consoleErrors.push(m.text()); });
   page.on("dialog", d => d.accept());
-  await page.waitForSelector(".sidebar", { timeout: 20000 });
+  await page.waitForSelector(".topbar", { timeout: 20000 });
 }
 async function quit() { try { await browser.close(); } catch {} app.kill(); await new Promise(r => setTimeout(r, 1500)); }
-const nav = name => page.locator('nav[aria-label="Primary"]').getByRole("button", { name, exact: true }).click();
+// No sidebar: destinations are reached through the command palette's "Go to" entries (or the gates).
+const nav = async name => {
+  // The header button, not Ctrl+K: a focused terminal keeps Ctrl+K for the shell.
+  await page.getByRole("button", { name: "Search and commands" }).click();
+  await page.getByLabel("Command", { exact: true }).fill(name);
+  const exact = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  await page.locator(".palette-item").filter({ has: page.locator("span", { hasText: exact }) }).first().click();
+};
 // Projects open from the depth view: search brings the card into focus, then it is clicked once the camera has arrived.
 const openProject = async name => {
   await nav("Projects");
@@ -71,11 +79,17 @@ const expectText = async (text, timeout = 8000) => page.getByText(text, { exact:
 await launch();
 let taskShort = "";
 
-await step("1. Opens on Projects with an honest empty state and the seven destinations", async () => {
+await step("1. Opens on Projects with an honest empty state and the seven gates", async () => {
   await expectText("No projects yet");
-  const items = await page.locator('nav[aria-label="Primary"] .nav-item').evaluateAll(els => els.map(e => e.getAttribute("aria-label")));
-  if (items.join("|") !== "Projects|Git Tracker|Prompt Scheduler|Notes & Tasks|Calendar|Analytics|Settings") throw new Error(`unexpected navigation: ${items.join(", ")}`);
+  if (await page.locator(".sidebar").count()) throw new Error("the sidebar should be gone: the gates navigate");
   await page.screenshot({ path: path.join(shots, "01-empty.png") });
+  await page.getByRole("button", { name: "Open the gates" }).click();
+  await page.locator(".gw-chip").first().waitFor();
+  const items = await page.locator(".gw-chip span").allTextContents();
+  if (items.join("|") !== "Projects|Git Tracker|Prompt Scheduler|Notes & Tasks|Calendar|Analytics|Settings") throw new Error(`unexpected destinations: ${items.join(", ")}`);
+  await page.keyboard.press("Escape"); // Esc closes the gates and stays on the current page
+  await page.locator(".gateway").waitFor({ state: "detached" });
+  await expectText("No projects yet");
 });
 
 await step("2. Settings: create workspace, configure integrations", async () => {
@@ -260,11 +274,7 @@ await step("13. Automations: job → run → result approval → completed", asy
   await expectText("approval.approve");
 });
 
-await step("14. Collapsible rail + scheduler chip + backup", async () => {
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
-  await page.getByRole("button", { name: "Expand sidebar" }).waitFor();
-  await page.screenshot({ path: path.join(shots, "14-collapsed.png") });
-  await page.getByRole("button", { name: "Expand sidebar" }).click();
+await step("14. Scheduler chip + backup", async () => {
   await page.locator(".status-chip").click();
   await page.locator(".page-heading h1").first().waitFor();
   await settingsSection("Data & storage");
@@ -273,7 +283,7 @@ await step("14. Collapsible rail + scheduler chip + backup", async () => {
 });
 
 
-await step("16. Gateway: 3D entrance, keyboard travel, back to sidebar", async () => {
+await step("16. Gateway: 3D entrance, keyboard travel, through a gate", async () => {
   await nav("Projects");
   await page.keyboard.press("Control+g");
   await expectText("Where are we going?");
@@ -301,7 +311,7 @@ await step("18. Integrated terminal: PTY output, survives page change, stop", as
   await tab("Terminal");
   await page.getByRole("button", { name: "PowerShell" }).click();
   await page.locator(".term-host .xterm").first().waitFor();
-  await page.waitForTimeout(2500);
+  await page.locator(".term-host .xterm-rows", { hasText: /PS [A-Z]:/ }).first().waitFor({ timeout: 45000 }); // the prompt appears once the user's PowerShell profile has loaded (can take 10 s+)
   await page.locator(".term-host .xterm").first().click();
   await page.keyboard.type('Write-Output ("e2e-" + (6*7))'); await page.keyboard.press("Enter");
   await page.locator(".xterm-rows", { hasText: "e2e-42" }).first().waitFor({ timeout: 15000 });
@@ -368,7 +378,8 @@ await step("20. Preview: approval required, start server, health check, stop", a
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.locator(".chip", { hasText: "HTTP 200" }).waitFor({ timeout: 25000 }); await noError();
   // The first healthy response triggers one automatic capture of the running app (real headless-browser screenshot).
-  await page.locator(".capture-figure figcaption", { hasText: "Saved capture" }).waitFor({ timeout: 60000 });
+  await page.locator(".capture-figure figcaption", { hasText: "Saved capture" }).waitFor({ timeout: 60000 })
+    .catch(async e => { const f = page.locator(".capture-fail"); throw new Error(await f.count() ? `automatic capture failed: ${await f.textContent()}` : `no automatic capture recorded (see app-stderr.log): ${e.message.split("\n")[0]}`); });
   await page.locator(".capture-frame img").waitFor({ timeout: 10000 });
   await expectText("automatic");
   await page.getByRole("button", { name: "Capture now" }).click();
@@ -390,7 +401,7 @@ await step("21. Tasks & notes: personal task, note autosave, scratchpad", async 
   await page.getByLabel("Note title").fill("Release checklist");
   await page.getByLabel("Category", { exact: true }).fill("Learning");
   await page.getByLabel("Note body").fill("- bump version\n- **build** installer");
-  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  await page.locator(".save-state", { hasText: /^Saved$/ }).waitFor({ timeout: 8000 });
   await page.getByRole("button", { name: "Close note" }).click();
   const note = page.locator(".desk-note", { hasText: "Release checklist" });
   await note.waitFor(); await noError();
@@ -411,19 +422,19 @@ await step("21. Tasks & notes: personal task, note autosave, scratchpad", async 
   // Archive, find it in the archive, restore it.
   await page.locator(".desk-note", { hasText: "Release checklist" }).click();
   await page.getByRole("button", { name: "Archive note" }).click();
-  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  await page.locator(".save-state", { hasText: /^Saved$/ }).waitFor({ timeout: 8000 });
   await page.getByRole("button", { name: "Close note" }).click();
   await page.locator(".desk-note", { hasText: "Release checklist" }).waitFor({ state: "detached" });
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await page.locator(".desk-note", { hasText: "Release checklist" }).click();
   await page.getByRole("button", { name: "Restore from archive" }).click();
-  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  await page.locator(".save-state", { hasText: /^Saved$/ }).waitFor({ timeout: 8000 });
   await page.getByRole("button", { name: "Close note" }).click();
   await page.getByRole("button", { name: "Showing archive" }).click();
   await page.locator(".desk-note", { hasText: "Release checklist" }).waitFor(); await noError();
   await page.getByRole("tab", { name: "Scratchpad" }).click();
   await page.getByLabel("Scratchpad").fill("remember to call the bank");
-  await page.locator(".save-state", { hasText: "Saved" }).waitFor({ timeout: 8000 });
+  await page.locator(".save-state", { hasText: /^Saved$/ }).waitFor({ timeout: 8000 });
   // The palette searches personal notes and tasks too (the scratchpad is not a note).
   await page.keyboard.press("Control+k");
   await page.getByLabel("Command", { exact: true }).fill("checklist");

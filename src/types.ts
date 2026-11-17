@@ -22,6 +22,8 @@ export interface Candidate {
   path: string; name: string; markers: string[]; language: string; gitRemote: string | null;
   lastModified: number | null; alreadyTracked: boolean; ignored: boolean; possibleMatch: string | null;
 }
+/** What a scan found plus what it left out: `stoppedAt` = result limit hit, `tooDeep` = folders below `depthLimit` not opened, `missing` = approved folders that no longer exist. */
+export interface ScanReport { candidates: Candidate[]; stoppedAt: number | null; depthLimit: number; tooDeep: string[]; missing: string[] }
 export interface ScanRoot { id: number; path: string; createdAt: number }
 export interface ScanHistory { id: number; rootPath: string; found: number; newCandidates: number; scannedAt: number }
 export interface DashboardStats {

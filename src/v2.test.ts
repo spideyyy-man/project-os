@@ -7,7 +7,7 @@ import { applyFilters } from "./components/ProjectsPage";
 import { parseEnv, splitArgs } from "./components/PreviewsPage";
 import { inQuietHours } from "./components/ShellExtras";
 import { timedOverlaps } from "./components/CalendarPage";
-import { ringOffset } from "./components/Gateway";
+import { ringOffset, wheelStep, type WheelGesture } from "./components/Gateway";
 import type { Project } from "./types";
 
 const project = (over: Partial<Project>): Project => ({ id: "p", name: "P", description: "", status: "active", priority: "medium", projectType: "web", techStack: "", workspaceId: null, domainId: null, tags: [],
@@ -83,5 +83,16 @@ describe("gateway ring", () => {
     expect(ringOffset(4, 0, 9)).toBe(4);
     expect(ringOffset(5, 0, 9)).toBe(-4);
     expect(ringOffset(0, 8, 9)).toBe(1);
+  });
+  it("turns one gate per wheel gesture, however long its momentum lasts", () => {
+    const g: WheelGesture = { acc: 0, last: -Infinity, spent: false };
+    // a 2-second trackpad flick: an event every 16 ms with decaying delta → one step
+    const flick = Array.from({ length: 125 }, (_, i) => wheelStep(g, 120 * 0.97 ** i, 1000 + i * 16));
+    expect(flick.filter(Boolean)).toEqual([1]);
+    // after a pause, the next gesture (one mouse notch back) turns again
+    expect(wheelStep(g, -100, 4000)).toBe(-1);
+    // separate notches turn one gate each; tiny jitter below the threshold does nothing
+    expect(wheelStep(g, 100, 4300)).toBe(1);
+    expect(wheelStep(g, 5, 4600)).toBe(0);
   });
 });

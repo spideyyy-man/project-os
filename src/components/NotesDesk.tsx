@@ -3,7 +3,7 @@ import { Archive, ArchiveRestore, Eye, Pencil, Pin, PinOff, Plus, Search, Sticky
 import { api, errorMessage } from "../api";
 import type { Note, NoteInput } from "../types";
 import { formatDate } from "../lib";
-import { autoPlace, categoryClass, clampToDesk, DESK_CATEGORIES, NOTE_W, noteSize } from "../deskLayout";
+import { autoPlace, categoryClass, clampToDesk, DESK_CATEGORIES, NOTE_W, noteSaver, noteSize } from "../deskLayout";
 import { Markdown, saveLabel, useAutosave } from "./TasksNotes";
 import { useConfirm } from "./ui";
 
@@ -30,23 +30,24 @@ export function NotesDesk({ intent, onError }: { intent: number; onError: (s: st
     const el = desk.current; if (!el) return;
     const ro = new ResizeObserver(() => setDeskW(el.clientWidth)); ro.observe(el); return () => ro.disconnect();
   }, []);
-  const created = useRef<string | null>(null);
-  const blank = (): Draft => { created.current = null; return { id: null, title: "", body: "", folder: cat || "Ideas", tags: "", pinned: false, projectId: null, archived: false }; };
+  const saver = useMemo(() => noteSaver<Draft, Note>(api.saveNote), []);
+  const blank = (): Draft => { saver.reset(); return { id: null, title: "", body: "", folder: cat || "Ideas", tags: "", pinned: false, projectId: null, archived: false }; };
   // A "new note" request (e.g. from the command palette) opens the editor once, not every time the desk is shown again.
   useEffect(() => { if (intent && intent !== handledIntent) { handledIntent = intent; setCur(blank()); setPreview(false); } }, [intent]); // eslint-disable-line react-hooks/exhaustive-deps
   const state = useAutosave(cur, async c => {
     if (!c || (!c.id && !c.title.trim() && !c.body.trim())) return;
-    const saved = await api.saveNote(c.id ?? created.current, c); // a new note gets its id from the first save
-    if (!c.id) { created.current = saved.id; setCur(x => (x && !x.id ? { ...x, id: saved.id } : x)); }
+    const saved = await saver.save(c); // a new note gets its id from the first save
+    if (!c.id) setCur(x => (x && !x.id ? { ...x, id: saved.id } : x));
     void load();
   }, !!cur, cur?.id ?? (cur ? "new" : ""));
 
-  // Closing never loses typing: an edit still waiting for the autosave delay is saved first. If that save fails the sheet stays open.
+  // Closing never loses typing: an edit still waiting for the autosave delay is saved first, and a save already
+  // running is waited for. If that save fails the sheet stays open.
   const close = async () => {
-    if (cur && (state === "unsaved" || state === "error") && (cur.id || created.current || cur.title.trim() || cur.body.trim())) {
-      try { const saved = await api.saveNote(cur.id ?? created.current, cur); created.current = saved.id; }
-      catch (e) { onError(errorMessage(e)); return; }
-    }
+    try {
+      if (cur && (state === "unsaved" || state === "error") && (cur.id || saver.created() || cur.title.trim() || cur.body.trim())) await saver.save(cur);
+      else await saver.idle();
+    } catch (e) { onError(errorMessage(e)); return; }
     setCur(null); void load();
   };
 

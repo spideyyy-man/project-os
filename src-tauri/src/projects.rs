@@ -461,7 +461,7 @@ mod tests {
         assert!(add_discovered(&c, &cand(&escape), None).unwrap_err().contains("approved")); // ".." can't climb out of a root
         crate::scan::remove_root(&c, r0.id).unwrap();
         let r = crate::scan::add_root(&c, root.to_str().unwrap()).unwrap();
-        let found = crate::scan::scan_root(&c, r.id).unwrap();
+        let found = crate::scan::scan_root(&c, r.id).unwrap().candidates;
         let p = add_discovered(&c, &found[0], None).unwrap();
         assert_eq!(p.workspace_id.as_deref(), Some("ws-personal"));
         assert!(add_discovered(&c, &found[0], None).unwrap_err().contains("already tracked"));

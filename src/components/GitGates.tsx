@@ -9,6 +9,8 @@ import { matchesProject } from "../projectOrder";
 import { Empty } from "./ui";
 
 const GitScene = lazy(() => import("./scenes/GitScene"));
+/** Portal light and list dot per local state; the same soft palette as the gateway (jade = clean, amber = changes, coral = conflicts). */
+const STATE_COLOR: Record<string, string> = { ok: "#4fd1a5", warn: "#ffb454", bad: "#ff6b6b", "": "#8a93a6" };
 type Info = RepoStatus | string; // string = why Git is unavailable for that folder
 
 /** Newest commit first; repos whose status failed or has no commits go last. */
@@ -49,9 +51,11 @@ export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen:
   const control = useRef<GateController | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(0);
+  const list = useRef<HTMLElement>(null);
+  useEffect(() => { list.current?.children[focus]?.scrollIntoView({ block: "nearest" }); }, [focus]); // the list follows travel
   const gatesData: SceneGate[] = useMemo(() => ordered.map(p => {
     const v = view(info[p.id]);
-    return { id: p.id, name: p.name, branch: v.branch, local: v.local.t, state: v.local.k as SceneGate["state"], sync: v.sync, last: v.last };
+    return { id: p.id, name: p.name, branch: v.branch, local: v.local.t, color: STATE_COLOR[v.local.k] ?? STATE_COLOR[""], sync: v.sync, last: v.last };
   }), [ordered, info]);
 
   const enter = (i: number) => { if (ordered[i]) control.current?.open(i); };
@@ -68,7 +72,7 @@ export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen:
 
   const head = (
     <div className="depth-head">
-      <div><div className="eyebrow">GIT TRACKER</div><h1>Repositories</h1></div>
+      <div><div className="eyebrow">GIT TRACKER{repos.length ? ` · ${repos.length} ${repos.length === 1 ? "REPOSITORY" : "REPOSITORIES"}` : ""}</div><h1>Repositories</h1></div>
       <div className="depth-search">
         <label className="search-box"><Search size={15} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a repository…" aria-label="Find a repository"
           onKeyDown={e => { if (e.key === "Enter" && matches[0]) pick(matches[0].i); if (e.key === "Escape") setQuery(""); }} /></label>
@@ -91,8 +95,14 @@ export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen:
       </Suspense>
       {leaving && <div className="scene-flash" aria-hidden="true" />}
       <div className="scene-hud-top">{head}</div>
-      <div className="depth-rail" aria-label="Jump to repository">{ordered.map((p, i) =>
-        <button key={p.id} className={i === focus ? "active" : ""} onClick={() => control.current?.goTo(i)} aria-label={`Go to ${p.name}`} title={p.name} />)}</div>
+      {/* Every repository by name, with its state; the one in front is highlighted. Click to travel there. */}
+      <nav className="repo-list" aria-label="Repositories" ref={list}>{ordered.map((p, i) => {
+        const v = view(info[p.id]);
+        return <button key={p.id} className={i === focus ? "active" : ""} aria-current={i === focus || undefined} style={{ ["--repo" as string]: STATE_COLOR[v.local.k] ?? STATE_COLOR[""] }}
+          title={`${p.name} · ${v.branch} · ${v.local.t}`} onClick={() => { control.current?.goTo(i); stage.current?.focus(); }}>
+          <span className="repo-dot" aria-hidden="true" /><span className="repo-name">{p.name}</span><small><span className="mono">{v.branch}</span> · {v.local.t}</small>
+        </button>;
+      })}</nav>
       {cur && curView && <div className="scene-hud-bottom">
         <div className="scene-focus">
           <span className="mono">{String(focus + 1).padStart(2, "0")} / {String(ordered.length).padStart(2, "0")}</span>

@@ -166,7 +166,7 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
               {seg("ui.motion", "Motion", [["full", "Immersive"], ["subtle", "Subtle"], ["reduced", "Reduced"]], "full")}
             </div>)}
             {panel("Navigation & window", "How you move around and what closing the window does", <div className="field-grid">
-              {seg("ui.nav_mode", "Start in", [["gateway", "3D gateway"], ["sidebar", "Sidebar"]], "sidebar")}
+              {seg("ui.nav_mode", "Start in", [["gateway", "3D gateway"], ["sidebar", "Projects page"]], "sidebar")}
               {seg("ui.sidebar", "Sidebar", [["expanded", "Expanded"], ["collapsed", "Icons only"]], "expanded")}
               {seg("ui.close_to_tray", "Closing the window", [["1", "Hide to tray"], ["0", "Quit the app"]], "1")}
               <p className="hint" style={{ gridColumn: "1/-1", margin: 0 }}>Hidden to the tray, terminals and dev servers keep running and notifications still appear. Quitting stops terminals and dev servers. Times are shown in this computer's time zone ({Intl.DateTimeFormat().resolvedOptions().timeZone}).</p>
