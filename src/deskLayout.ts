@@ -21,3 +21,27 @@ export function clampToDesk(x: number, y: number, noteWidth: number, deskWidth: 
 
 export const categoryClass = (c: string) =>
   ({ Ideas: "cat-ideas", Learning: "cat-learning", Tasks: "cat-tasks", "Random Thoughts": "cat-thoughts" } as Record<string, string>)[c] ?? "cat-custom";
+
+/**
+ * Runs note saves one after another. A draft without an id is created once, and later saves update it,
+ * even when closing the editor and the autosave timer save at the same moment.
+ */
+export function noteSaver<D extends { id: string | null }, R extends { id: string }>(save: (id: string | null, draft: D) => Promise<R>) {
+  let chain: Promise<unknown> = Promise.resolve();
+  let created: string | null = null, draftNo = 0;
+  return {
+    /** A fresh draft: forget the id of the previous new note (a save still in flight can't bring it back). */
+    reset() { created = null; draftNo++; },
+    created: () => created,
+    /** Settles when every queued save has finished; rejects if the last one failed. */
+    idle: () => chain,
+    save(draft: D): Promise<R> {
+      const no = draftNo;
+      const p = chain.catch(() => undefined)
+        .then(() => save(draft.id ?? (no === draftNo ? created : null), draft))
+        .then(r => { if (!draft.id && no === draftNo) created = r.id; return r; });
+      chain = p;
+      return p;
+    },
+  };
+}

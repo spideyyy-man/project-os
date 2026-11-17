@@ -43,10 +43,44 @@ fn prompt_text(v: &serde_json::Value) -> Option<String> {
     let c = v.get("content")?;
     let text = if let Some(s) = c.as_str() { s.to_string() }
         else { c.as_array()?.iter().find_map(|b| (b.get("type")?.as_str()? == "text").then(|| b.get("text")?.as_str().map(String::from)).flatten())? };
-    let t = text.trim();
+    let t = clean_title(&text);
     // Skip command wrappers / system-injected messages; they are not what the user asked.
     if t.is_empty() || t.starts_with('<') { return None; }
-    Some(t.chars().take(200).collect())
+    Some(t)
+}
+
+/// Blocks the harness adds to a user message (pasted attachments, reminders, command wrappers): not what the user typed.
+const HARNESS_TAGS: [&str; 8] = ["pasted_content", "system-reminder", "command-name", "command-message", "command-args",
+    "local-command-stdout", "local-command-caveat", "tools-used-before-summary"];
+
+/// Session title from a raw prompt: harness blocks removed, whitespace collapsed, a prompt recorded twice in a row
+/// (the transcript itself sometimes holds the same text doubled, with no separator) kept once, at most 200 characters.
+pub fn clean_title(raw: &str) -> String {
+    let mut t = raw.to_string();
+    for tag in HARNESS_TAGS {
+        let (open, close) = (format!("<{tag}"), format!("</{tag}"));
+        while let Some(a) = t.find(&open) {
+            // closing tags can repeat the attributes (`</pasted_content id="54be">`); an unclosed block runs to the end
+            let b = t[a..].find(&close).and_then(|c| t[a + c..].find('>').map(|g| a + c + g + 1)).unwrap_or(t.len());
+            t.replace_range(a..b, " ");
+        }
+    }
+    let mut t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    while t.len() >= 16 && t.len() % 2 == 0 && t.is_char_boundary(t.len() / 2) && t[..t.len() / 2] == t[t.len() / 2..] { t.truncate(t.len() / 2); }
+    t.chars().take(200).collect::<String>().trim_end().to_string()
+}
+
+/// Titles stored by earlier versions can still carry harness markup or a doubled prompt; clean them in place.
+/// Returns how many rows changed.
+fn clean_stored_titles(conn: &Connection) -> R<i64> {
+    let mut s = conn.prepare("SELECT id, first_prompt FROM claude_sessions WHERE first_prompt <> ''").map_err(e)?;
+    let rows: Vec<(String, String)> = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e)?;
+    let mut changed = 0;
+    for (id, old) in rows {
+        let new = clean_title(&old);
+        if new != old { conn.execute("UPDATE claude_sessions SET first_prompt=?1 WHERE id=?2", params![new, id]).map_err(e)?; changed += 1; }
+    }
+    Ok(changed)
 }
 
 /// Streams a transcript and keeps only metadata: id, cwd, first/last timestamp, prompt count, first prompt (≤200 chars).
@@ -76,10 +110,10 @@ pub fn discover_sessions(conn: &Connection) -> R<DiscoveryResult> {
     let root = claude_root(conn)?;
     let projects = root.join("projects");
     let root_s = root.to_string_lossy().to_string();
+    let (mut scanned, mut updated) = (0, clean_stored_titles(conn)?);
     if !projects.is_dir() {
-        return Ok(DiscoveryResult { available: false, reason: format!("No Claude Code transcripts found at {}", projects.display()), root: root_s, scanned: 0, updated: 0 });
+        return Ok(DiscoveryResult { available: false, reason: format!("No Claude Code transcripts found at {}", projects.display()), root: root_s, scanned, updated });
     }
-    let (mut scanned, mut updated) = (0, 0);
     for dir in fs::read_dir(&projects).map_err(e)?.flatten() {
         if !dir.file_type().map(|t| t.is_dir()).unwrap_or(false) { continue; }
         for f in fs::read_dir(dir.path()).map_err(e)?.flatten() {
@@ -369,6 +403,44 @@ not json at all
         assert_eq!(p.user_messages, 1);
         assert_eq!(p.first_prompt, "Fix the login bug");
         assert_eq!(p.ended_at.unwrap() - p.started_at.unwrap(), 360);
+    }
+
+    #[test]
+    fn titles_drop_harness_markup_and_doubled_prompts() {
+        assert_eq!(clean_title("do these changes : 
+
+<pasted_content id=\"54be\">
+# MASTER PROMPT
+long text
+</pasted_content id=\"54be\">
+ then  test"), "do these changes : then test");
+        assert_eq!(clean_title("fix it <pasted_content id=\"1\"> cut off by the old 200-character limit"), "fix it", "an unclosed block runs to the end");
+        assert_eq!(clean_title("<system-reminder>injected</system-reminder>Fix the
+ login   bug"), "Fix the login bug");
+        assert_eq!(clean_title("<command-name>/model</command-name>
+<command-args></command-args>"), "");
+        assert_eq!(clean_title("Command Center transformation resumeCommand Center transformation resume"), "Command Center transformation resume");
+        assert_eq!(clean_title("Vec<String> and <T> stay"), "Vec<String> and <T> stay", "only harness tags are removed");
+        assert_eq!(clean_title("hahahaha"), "hahahaha", "short repeats are left alone");
+        assert_eq!(clean_title(&(0..150).map(|i| format!("é{i}")).collect::<String>()).chars().count(), 200);
+        // the same rules apply when a transcript is parsed
+        let line = |text: &str| serde_json::json!({"type":"user","sessionId":"s","message":{"content":text}}).to_string();
+        let p = parse_transcript(format!("{}
+{}
+", line("<local-command-caveat>x</local-command-caveat>"), line("Resume the workResume the work")).as_bytes());
+        assert_eq!((p.user_messages, p.first_prompt.as_str()), (1, "Resume the work"));
+    }
+
+    #[test]
+    fn stored_titles_are_cleaned_on_the_next_discovery() {
+        let c = memory();
+        crate::projects::set_setting(&c, "claude.dir", "Z:/nope").unwrap();
+        c.execute("INSERT INTO claude_sessions(id,file_path,first_prompt,summary,discovered_at) VALUES('a','fa','analyze this : <pasted_content id=\"54be\"> # MASTER PROMPT','mine',0),
+            ('b','fb','Resume the workResume the work','',0), ('c','fc','Fix the login bug','',0)", []).unwrap();
+        assert_eq!(discover_sessions(&c).unwrap().updated, 2);
+        let rows: Vec<(String, String)> = c.prepare("SELECT first_prompt, summary FROM claude_sessions ORDER BY id").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(rows, vec![("analyze this :".into(), "mine".into()), ("Resume the work".into(), String::new()), ("Fix the login bug".into(), String::new())]);
+        assert_eq!(discover_sessions(&c).unwrap().updated, 0, "already clean: nothing is rewritten");
     }
 
     #[test]

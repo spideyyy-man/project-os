@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Code2, Folder, FolderSearch, Github, Layers, ListPlus, Plus, Search, Trash2 } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { Candidate, ScanHistory, ScanRoot, Workspace } from "../types";
+import type { Candidate, ScanHistory, ScanReport, ScanRoot, Workspace } from "../types";
 import { formatDate } from "../lib";
 
 interface Props { workspaces: Workspace[]; activeWorkspaceId: string | null; onAdded: () => void; onError: (s: string) => void; onNotice?: (s: string) => void }
@@ -14,6 +14,7 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError, onN
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [scanning, setScanning] = useState<number | null>(null);
   const [scanned, setScanned] = useState(false);
+  const [report, setReport] = useState<ScanReport | null>(null);
   const [busy, setBusy] = useState("");
   const [workspaceId, setWorkspaceId] = useState<string>(activeWorkspaceId ?? workspaces[0]?.id ?? "");
   const [deep, setDeep] = useState(false);
@@ -29,12 +30,12 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError, onN
     try { await api.removeScanRoot(r.id); await load(); } catch (e) { onError(errorMessage(e)); }
   }
   async function scan(r: ScanRoot) {
-    setScanning(r.id); setCandidates([]);
-    try { setCandidates(await api.scanProjects(r.id)); setScanned(true); await load(); } catch (e) { onError(errorMessage(e)); } finally { setScanning(null); }
+    setScanning(r.id); setCandidates([]); setReport(null);
+    try { const rep = await api.scanProjects(r.id); setCandidates(rep.candidates); setReport(rep); setScanned(true); await load(); } catch (e) { onError(errorMessage(e)); } finally { setScanning(null); }
   }
   async function scanAll() {
-    setScanning(ALL); setCandidates([]);
-    try { setCandidates(await api.scanAllProjects(deep)); setScanned(true); await load(); } catch (e) { onError(errorMessage(e)); } finally { setScanning(null); }
+    setScanning(ALL); setCandidates([]); setReport(null);
+    try { const rep = await api.scanAllProjects(deep); setCandidates(rep.candidates); setReport(rep); setScanned(true); await load(); } catch (e) { onError(errorMessage(e)); } finally { setScanning(null); }
   }
   /** Registers every new, non-ignored candidate one by one; failures are reported, never skipped silently. */
   async function addAll() {
@@ -57,6 +58,14 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError, onN
   const visible = candidates.filter(c => !c.ignored);
   const hidden = candidates.filter(c => c.ignored);
   const newCount = visible.filter(c => !c.alreadyTracked).length;
+  // Everything the scan left out, as reported by the backend: nothing is cut off silently.
+  const wasDeep = (report?.depthLimit ?? 0) > 5;
+  const deepCount = report?.tooDeep.length ?? 0;
+  const limits = report ? [
+    ...report.missing.map(p => `Skipped ${p}: folder not found. Reconnect the drive, or remove it from the approved folders.`),
+    ...(report.stoppedAt ? [`Stopped at ${report.stoppedAt.toLocaleString()} results in one approved folder, so this list is incomplete. ${wasDeep ? "Approve narrower folders instead of one large one." : "Approve a narrower folder, or use Deep scan, which has a higher limit."}`] : []),
+    ...(deepCount ? [`${deepCount.toLocaleString()} folder${deepCount === 1 ? "" : "s"} deeper than ${report.depthLimit} levels ${deepCount === 1 ? "was" : "were"} not opened, for example ${report.tooDeep[0]}. ${wasDeep ? "Approve" : "Use Deep scan, or approve"} a folder closer to ${deepCount === 1 ? "it" : "them"}.`] : []),
+  ] : [];
 
   return (
     <div className="page-wrap">
@@ -91,6 +100,7 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError, onN
           {newCount > 0 && <button className="primary-btn small" disabled={adding !== null} onClick={addAll}>{adding ? `Adding ${adding.done} / ${adding.total}…` : <><ListPlus size={14} /> Add all new ({newCount})</>}</button>}
           <label className="inline-select">Add to workspace <select value={workspaceId} onChange={e => setWorkspaceId(e.target.value)}>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
         </div>
+        {limits.map(l => <div className="unavailable" role="status" key={l}>{l}</div>)}
         {visible.length
           ? <div className="candidate-list">{visible.map(c => (
             <div className="candidate" key={c.path}>

@@ -21,7 +21,7 @@ mod util;
 
 use projects::{DashboardStats, Domain, Project, ProjectEvent, ProjectInput, SearchHit, Workspace};
 use rusqlite::{Connection, OptionalExtension};
-use scan::{Candidate, ScanHistory, ScanRoot};
+use scan::{Candidate, ScanHistory, ScanReport, ScanRoot};
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Manager, State};
 use activity::{EngEvent, Evidence, EvidenceSuggestion, GitCommit, GitStatus, TimelineItem};
@@ -62,9 +62,9 @@ fn with<T>(db: &State<Db>, f: impl FnOnce(&Connection) -> R<T>) -> R<T> {
 #[tauri::command] fn list_scan_roots(db: State<Db>) -> R<Vec<ScanRoot>> { with(&db, |c| scan::list_roots(c).map_err(|e| e.to_string())) }
 #[tauri::command] fn remove_scan_root(id: i64, db: State<Db>) -> R<()> { with(&db, |c| scan::remove_root(c, id).map_err(|e| e.to_string())) }
 #[tauri::command] fn scan_history(db: State<Db>) -> R<Vec<ScanHistory>> { with(&db, |c| scan::history(c).map_err(|e| e.to_string())) }
-#[tauri::command] fn scan_projects(root_id: i64, db: State<Db>) -> R<Vec<Candidate>> { with(&db, |c| scan::scan_root(c, root_id)) }
+#[tauri::command] fn scan_projects(root_id: i64, db: State<Db>) -> R<ScanReport> { with(&db, |c| scan::scan_root(c, root_id)) }
 /// Every approved folder at once; `deep` follows trees 12 levels down. Runs on its own connection so the UI keeps working.
-#[tauri::command] async fn scan_all_projects(deep: bool, db: State<'_, Db>) -> R<Vec<Candidate>> {
+#[tauri::command] async fn scan_all_projects(deep: bool, db: State<'_, Db>) -> R<ScanReport> {
     let path = db.1.clone();
     tauri::async_runtime::spawn_blocking(move || scan::scan_all(&db::open(&path).map_err(|e| e.to_string())?, deep)).await.map_err(|e| e.to_string())?
 }
@@ -452,10 +452,16 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, ev| {
-            // Closing the window hides it to the tray (terminals and dev servers keep running) unless the user turned that off.
-            if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
-                let keep = w.app_handle().try_state::<Db>().and_then(|db| db.0.lock().ok().and_then(|c| projects::get_setting(&c, "ui.close_to_tray").ok().flatten())).map(|v| v != "0").unwrap_or(true);
-                if keep { api.prevent_close(); let _ = w.hide(); }
+            use tauri::Emitter;
+            match ev {
+                // Closing the window hides it to the tray (terminals and dev servers keep running) unless the user turned that off.
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let keep = w.app_handle().try_state::<Db>().and_then(|db| db.0.lock().ok().and_then(|c| projects::get_setting(&c, "ui.close_to_tray").ok().flatten())).map(|v| v != "0").unwrap_or(true);
+                    if keep { api.prevent_close(); let _ = w.hide(); let _ = w.emit(WINDOW_SHOWN, false); }
+                }
+                // Windows reports a minimized window as resized to 0×0 and a restored one with its real size.
+                tauri::WindowEvent::Resized(size) => { let _ = w.emit(WINDOW_SHOWN, size.width > 0 && size.height > 0); }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -496,8 +502,15 @@ fn main() {
     });
 }
 
+/// Whether the window can be seen (payload: bool). WebView2 keeps reporting the page as visible while the window is
+/// minimized or hidden to the tray, so without this the 3D scenes keep rendering in the background.
+const WINDOW_SHOWN: &str = "window-shown";
+
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); }
+    if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); let _ = tauri::Emitter::emit(&w, WINDOW_SHOWN, true); }
+}
+fn hide_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); let _ = tauri::Emitter::emit(&w, WINDOW_SHOWN, false); }
 }
 
 /// System tray: show/hide the window, quick navigation, quit (which stops terminals).
@@ -512,7 +525,7 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     let mut b = TrayIconBuilder::with_id("main").tooltip("Project OS").menu(&menu).show_menu_on_left_click(false)
         .on_menu_event(|app, ev| match ev.id.as_ref() {
             "show" => show_main(app),
-            "hide" => { if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); } }
+            "hide" => hide_main(app),
             "quit" => app.exit(0),
             id => if let Some(page) = id.strip_prefix("nav:") { show_main(app); let _ = app.emit("navigate", page.to_string()); },
         })

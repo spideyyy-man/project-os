@@ -1,6 +1,6 @@
 ﻿import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { resolveMotion } from "./motion";
-import { BarChart3, CalendarClock, CalendarDays, Command, DoorOpen, Folder, GitBranch, ListChecks, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings2, SquareTerminal, Sun, X } from "lucide-react";
+import { BarChart3, CalendarClock, CalendarDays, Command, DoorOpen, Folder, GitBranch, ListChecks, Moon, Search, Settings2, SquareTerminal, Sun, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { api, desktopAvailable, errorMessage } from "./api";
 import type { Domain, Project, ProjectInput, Workspace } from "./types";
@@ -43,7 +43,11 @@ const DESCRIPTIONS: Record<Page, string> = {
   Projects: "Every project, most recently worked first", Git: "Repositories, commits, diffs, branches", Scheduler: "Scheduled Claude prompts and approvals",
   Tasks: "Personal notes, tasks and scratchpad", Calendar: "What happened and what is planned", Analytics: "Recorded development activity", Settings: "Integrations, environment, data, appearance",
 };
-const PORTALS: Portal[] = NAV.map(n => ({ id: n.id, label: n.label, desc: DESCRIPTIONS[n.id], icon: n.icon, color: "var(--accent)" }));
+// Each gateway door has its own light, spaced around the colour wheel at the same softness so the ring reads as one set.
+const GATE_COLORS: Record<Page, string> = {
+  Projects: "#ff9a52", Git: "#4fd1a5", Scheduler: "#9d8cff", Tasks: "#ff7a8a", Calendar: "#5cc8ff", Analytics: "#ffd166", Settings: "#b4bfd2",
+};
+const PORTALS: Portal[] = NAV.map(n => ({ id: n.id, label: n.label, desc: DESCRIPTIONS[n.id], icon: n.icon, color: GATE_COLORS[n.id] }));
 /** Older destinations (tray, notifications, saved links) map onto where that function lives now. */
 const LEGACY: Record<string, { page: Page; section?: string }> = {
   Overview: { page: "Projects" }, Previews: { page: "Projects" }, Knowledge: { page: "Projects" }, Automations: { page: "Scheduler" },
@@ -51,7 +55,7 @@ const LEGACY: Record<string, { page: Page; section?: string }> = {
 };
 const resolveDestination = (p: string): { page: Page; section?: string } | null =>
   (PAGES as string[]).includes(p) ? { page: p as Page } : LEGACY[p] ?? null;
-const PREF_KEYS = ["ui.theme", "ui.nav_mode", "ui.motion", "ui.sidebar", "ui.close_to_tray", "terminal.default_shell", "terminal.font_size", "notify.muted", "notify.toasts"];
+const PREF_KEYS = ["ui.theme", "ui.nav_mode", "ui.motion", "ui.close_to_tray", "terminal.default_shell", "terminal.font_size", "notify.muted", "notify.toasts"];
 
 function useAppearance(prefs: Prefs) {
   useEffect(() => {
@@ -170,7 +174,6 @@ function Shell() {
     </div></div>
   );
 
-  const collapsed = prefs?.["ui.sidebar"] === "collapsed";
   const running = terms.filter(t => t.running).length;
   const theme = prefs?.["ui.theme"] || "dark";
   const here = NAV.find(n => n.id === page) ?? NAV[0];
@@ -181,30 +184,12 @@ function Shell() {
   ];
 
   return (
-    <div className={collapsed ? "app-shell collapsed" : "app-shell"}>
-      <aside className="sidebar">
-        <div className="brand"><div className="brand-mark"><Command size={19} /></div><div className="brand-text"><strong>Project OS</strong><small>DEVELOPER WORKSPACE</small></div></div>
-        <nav aria-label="Primary" className="nav-main">
-          {NAV.map(n => {
-            const active = page === n.id && (!project || n.id === "Projects");
-            return <button key={n.id} className={active ? "nav-item active" : "nav-item"} aria-current={active ? "page" : undefined} title={collapsed ? n.label : undefined} aria-label={n.label} onClick={() => go(n.id)}>
-              {n.icon}<span className="nav-label">{n.label}</span>{n.id === "Projects" && <span className="nav-count nav-label">{scoped.length}</span>}</button>;
-          })}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="agent-card" aria-label="Background status" title={`${running} terminal(s) running · ${scheduled} scheduled prompt(s)`}>
-            <strong><span className={`dot ${running ? "ok live" : ""}`} /><span className="nav-label">Background</span></strong>
-            <span className="nav-label">{running} terminal{running === 1 ? "" : "s"} running</span>
-            <span className="nav-label">{scheduled} scheduled prompt{scheduled === 1 ? "" : "s"}</span>
-          </div>
-          <button className="nav-item" onClick={() => setGateway(true)} title={collapsed ? "Gateway (Ctrl+G)" : undefined} aria-label="Gateway"><DoorOpen size={17} /><span className="nav-label">Gateway</span><kbd className="nav-label">Ctrl G</kbd></button>
-          <button className="nav-item" onClick={() => void setPref("ui.sidebar", collapsed ? "expanded" : "collapsed").catch(e => setError(errorMessage(e)))} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : undefined}>
-            {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}<span className="nav-label">Collapse</span></button>
-        </div>
-      </aside>
+    <div className="app-shell">
       <main className="main">
         <header className="topbar">
           <div className="breadcrumb">
+            {/* No sidebar: the gates are the way between destinations (the command palette lists them too). */}
+            <button className="gates-btn" onClick={() => setGateway(true)} aria-label="Open the gates" title="Gates (Ctrl+G)"><DoorOpen size={15} /> Gates <kbd>Ctrl G</kbd></button>
             <select className="ws-select" style={{ margin: 0 }} value={activeWs} onChange={e => switchWorkspace(e.target.value)} aria-label="Workspace">
               <option value="">All workspaces</option>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name} ({w.projectCount})</option>)}
             </select>
@@ -251,7 +236,7 @@ function Shell() {
       {palette && <CommandPalette pages={NAV} projects={scoped} contextProjectId={project?.id ?? null} actions={actions} onClose={() => setPalette(false)} />}
       {gateway && <Gateway portals={PORTALS} initial={page} flat={document.documentElement.dataset.motion !== "full"} webgl={hasWebGL()}
         onEnter={id => { go(id); setGateway(false); setEntered(n => n + 1); }}
-        onSidebar={() => { setGateway(false); if (prefs?.["ui.nav_mode"] === "gateway") void setPref("ui.nav_mode", "sidebar").then(() => setNotice("Sidebar navigation remembered. Reopen the gateway any time with Ctrl+G.")).catch(e => setError(errorMessage(e))); }} />}
+        onClose={() => setGateway(false)} />}
       {loading && <div className="loading"><span /> Loading workspace…</div>}
     </div>
   );

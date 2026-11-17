@@ -38,6 +38,20 @@ pub struct ScanRoot { pub id: i64, pub path: String, pub created_at: i64 }
 #[serde(rename_all = "camelCase")]
 pub struct ScanHistory { pub id: i64, pub root_path: String, pub found: i64, pub new_candidates: i64, pub scanned_at: i64 }
 
+/// What a scan found, plus everything it left out: limits are reported, never silent.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReport {
+    pub candidates: Vec<Candidate>,
+    /// Set when the scan stopped early at this many results in one approved folder; the folders after that were not examined.
+    pub stopped_at: Option<usize>,
+    pub depth_limit: usize,
+    /// Folders deeper than `depth_limit` levels: they were not opened.
+    pub too_deep: Vec<String>,
+    /// Approved folders that no longer exist (only `scan_all` skips them; scanning one is an error).
+    pub missing: Vec<String>,
+}
+
 fn marker_info(path: &Path) -> Option<(Vec<String>, String)> {
     let markers = ["package.json", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts", "pyproject.toml",
         "requirements.txt", "Pipfile", "go.mod", "composer.json", "Gemfile", "deno.json", "bun.lockb"];
@@ -69,13 +83,13 @@ pub fn read_git_remote(root: &Path) -> Option<String> {
     None
 }
 
-fn walk(dir: &Path, depth: usize, deep: bool, excludes: &HashSet<String>, out: &mut Vec<Candidate>) {
-    let (max_depth, max_results) = if deep { (DEEP_DEPTH, DEEP_RESULTS) } else { (MAX_DEPTH, MAX_RESULTS) };
-    if depth > max_depth || out.len() >= max_results { return; }
+fn walk(dir: &Path, depth: usize, max_results: usize, excludes: &HashSet<String>, out: &mut ScanReport) {
+    if out.candidates.len() >= max_results { out.stopped_at = Some(max_results); return; }
+    if depth > out.depth_limit { out.too_deep.push(dir.to_string_lossy().to_string()); return; }
     if let Some((markers, language)) = marker_info(dir) {
         let last_modified = fs::metadata(dir).ok().and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
-        out.push(Candidate {
+        out.candidates.push(Candidate {
             path: dir.to_string_lossy().to_string(),
             name: dir.file_name().and_then(|n| n.to_str()).unwrap_or("Untitled project").to_string(),
             markers, language, git_remote: read_git_remote(dir), last_modified,
@@ -90,18 +104,19 @@ fn walk(dir: &Path, depth: usize, deep: bool, excludes: &HashSet<String>, out: &
         if !ft.is_dir() { continue; }
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') || excludes.contains(&name.to_lowercase()) { continue; }
-        walk(&entry.path(), depth + 1, deep, excludes, out);
+        walk(&entry.path(), depth + 1, max_results, excludes, out);
     }
 }
 
 /// Pure filesystem walk; does not touch the database.
 #[cfg(test)]
-fn discover(root: &Path, excludes: &HashSet<String>) -> Vec<Candidate> { discover_with(root, excludes, false) }
+fn discover(root: &Path, excludes: &HashSet<String>) -> Vec<Candidate> { discover_with(root, excludes, false).candidates }
 
-pub fn discover_with(root: &Path, excludes: &HashSet<String>, deep: bool) -> Vec<Candidate> {
-    let mut out = Vec::new();
-    walk(root, 0, deep, excludes, &mut out);
-    out.sort_by_key(|c| c.name.to_lowercase());
+pub fn discover_with(root: &Path, excludes: &HashSet<String>, deep: bool) -> ScanReport {
+    let (depth_limit, max_results) = if deep { (DEEP_DEPTH, DEEP_RESULTS) } else { (MAX_DEPTH, MAX_RESULTS) };
+    let mut out = ScanReport { depth_limit, ..Default::default() };
+    walk(root, 0, max_results, excludes, &mut out);
+    out.candidates.sort_by_key(|c| c.name.to_lowercase());
     out
 }
 
@@ -135,19 +150,29 @@ pub fn remove_root(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub fn scan_root(conn: &Connection, root_id: i64) -> Result<Vec<Candidate>, String> { scan_root_with(conn, root_id, false) }
+pub fn scan_root(conn: &Connection, root_id: i64) -> Result<ScanReport, String> { scan_root_with(conn, root_id, false) }
 
 /// Scans every approved root (deep or normal); a folder reached from two nested roots is listed once.
-pub fn scan_all(conn: &Connection, deep: bool) -> Result<Vec<Candidate>, String> {
+/// Roots that no longer exist are skipped and named in the report.
+pub fn scan_all(conn: &Connection, deep: bool) -> Result<ScanReport, String> {
     let roots = list_roots(conn).map_err(|e| e.to_string())?;
     if roots.is_empty() { return Err("Approve at least one folder to scan first".into()); }
+    let norm: Vec<String> = roots.iter().map(|r| normalize_path(&r.path)).collect();
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for r in roots {
-        if !Path::new(&r.path).is_dir() { continue; } // a removed drive or folder is skipped, not fatal
-        for c in scan_root_with(conn, r.id, deep)? { if seen.insert(normalize_path(&c.path)) { out.push(c); } }
+    let mut out = ScanReport::default();
+    for (i, r) in roots.iter().enumerate() {
+        if !Path::new(&r.path).is_dir() { out.missing.push(r.path.clone()); continue; } // a removed drive or folder is not fatal
+        let part = scan_root_with(conn, r.id, deep)?;
+        out.depth_limit = part.depth_limit;
+        out.stopped_at = out.stopped_at.or(part.stopped_at);
+        for c in part.candidates { if seen.insert(normalize_path(&c.path)) { out.candidates.push(c); } }
+        // A too-deep folder inside a nested approved root is left out here: that root's own scan covers it from its top.
+        out.too_deep.extend(part.too_deep.into_iter().filter(|p| {
+            let n = normalize_path(p);
+            !norm.iter().any(|b| b.len() > norm[i].len() && (n == *b || n.starts_with(&format!("{b}\\"))))
+        }));
     }
-    out.sort_by_key(|c| c.name.to_lowercase());
+    out.candidates.sort_by_key(|c| c.name.to_lowercase());
     Ok(out)
 }
 
@@ -157,13 +182,14 @@ pub fn project_root_for(start: &Path) -> Option<(std::path::PathBuf, String)> {
     start.ancestors().find_map(|d| marker_info(d).map(|(_, lang)| (d.to_path_buf(), lang)))
 }
 
-fn scan_root_with(conn: &Connection, root_id: i64, deep: bool) -> Result<Vec<Candidate>, String> {
+fn scan_root_with(conn: &Connection, root_id: i64, deep: bool) -> Result<ScanReport, String> {
     let root: String = conn.query_row("SELECT path FROM scan_roots WHERE id=?1", [root_id], |r| r.get(0))
         .optional().map_err(|e| e.to_string())?.ok_or("Scan root is not approved")?;
     let root_path = Path::new(&root);
     if !root_path.is_dir() { return Err("Approved scan root no longer exists".into()); }
     let ex = excludes(conn).map_err(|e| e.to_string())?;
-    let mut found = discover_with(root_path, &ex, deep);
+    let mut report = discover_with(root_path, &ex, deep);
+    let found = &mut report.candidates;
 
     let q = |sql: &str| -> rusqlite::Result<HashSet<String>> {
         conn.prepare(sql)?.query_map([], |r| r.get::<_, String>(0))?.collect()
@@ -179,7 +205,7 @@ fn scan_root_with(conn: &Connection, root_id: i64, deep: bool) -> Result<Vec<Can
         by_name.insert(name.to_lowercase(), name.clone());
         if let Some(r) = remote { by_remote.insert(r.to_lowercase(), name); }
     }
-    for c in &mut found {
+    for c in found.iter_mut() {
         let n = normalize_path(&c.path);
         c.already_tracked = tracked.contains(&n);
         c.ignored = ignored.contains(&n);
@@ -191,7 +217,7 @@ fn scan_root_with(conn: &Connection, root_id: i64, deep: bool) -> Result<Vec<Can
     let new_count = found.iter().filter(|c| !c.already_tracked && !c.ignored).count() as i64;
     conn.execute("INSERT INTO scan_history(root_path,found,new_candidates,scanned_at) VALUES(?1,?2,?3,?4)",
         params![root, found.len() as i64, new_count, now()]).map_err(|e| e.to_string())?;
-    Ok(found)
+    Ok(report)
 }
 
 pub fn history(conn: &Connection) -> rusqlite::Result<Vec<ScanHistory>> {
@@ -218,14 +244,22 @@ mod tests {
         fs::create_dir_all(&deep).unwrap(); fs::write(deep.join("package.json"), "{}").unwrap();
         let shallow = root.join("near"); fs::create_dir_all(&shallow).unwrap(); fs::write(shallow.join("Cargo.toml"), "").unwrap();
         let ex = HashSet::new();
-        assert_eq!(discover_with(&root, &ex, false).iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["near"]);
-        assert_eq!(discover_with(&root, &ex, true).len(), 2);
+        let normal = discover_with(&root, &ex, false);
+        assert_eq!(normal.candidates.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["near"]);
+        // the normal scan names the folder it did not open (level 6) instead of silently missing `app`
+        let level6 = root.join("a").join("b").join("c").join("d").join("e").join("f");
+        assert_eq!((normal.depth_limit, normal.too_deep, normal.stopped_at), (5, vec![level6.to_string_lossy().to_string()], None));
+        let full = discover_with(&root, &ex, true);
+        assert_eq!((full.candidates.len(), full.too_deep.len(), full.depth_limit), (2, 0, 12));
         let c = memory();
         assert!(scan_all(&c, true).is_err(), "nothing approved yet");
         add_root(&c, &root.to_string_lossy()).unwrap();
         add_root(&c, &root.join("a").to_string_lossy()).unwrap(); // nested approved root reaches `app` again
         let all = scan_all(&c, true).unwrap();
-        assert_eq!(all.len(), 2, "a folder reached from two roots is listed once");
+        assert_eq!(all.candidates.len(), 2, "a folder reached from two roots is listed once");
+        // normal depth: `f` is too deep from the outer root but the nested root `a` opens it, so only `a`'s own cut-off (`g`) is reported
+        let cut = scan_all(&c, false).unwrap();
+        assert_eq!(cut.too_deep.iter().map(|p| normalize_path(p)).collect::<Vec<_>>(), vec![normalize_path(&level6.join("g").to_string_lossy())]);
         // the project folder for a path is the nearest marked folder above it
         let sub = deep.join("src").join("x"); fs::create_dir_all(&sub).unwrap();
         assert_eq!(project_root_for(&sub).map(|(p, l)| (p, l)), Some((deep.clone(), "JavaScript / TypeScript".to_string())));
@@ -260,10 +294,30 @@ mod tests {
         let r = add_root(&c, root.to_str().unwrap()).unwrap();
         let again = add_root(&c, root.to_str().unwrap()).unwrap();
         assert_eq!(r.id, again.id); // duplicate approval collapses
-        let found = scan_root(&c, r.id).unwrap();
+        let found = scan_root(&c, r.id).unwrap().candidates;
         assert_eq!(found.len(), 1);
         assert_eq!(history(&c).unwrap().len(), 1);
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn scan_reports_the_result_cap_and_missing_roots() {
+        let (root, ex) = (tmp("cap"), HashSet::new());
+        for i in 0..MAX_RESULTS + 2 { let d = root.join(format!("p{i}")); fs::create_dir_all(&d).unwrap(); fs::write(d.join("go.mod"), "").unwrap(); }
+        let capped = discover_with(&root, &ex, false);
+        assert_eq!((capped.candidates.len(), capped.stopped_at), (MAX_RESULTS, Some(MAX_RESULTS)));
+        assert_eq!(discover_with(&root, &ex, true).stopped_at, None, "under the deep limit nothing is cut");
+        // exactly at the limit with nothing left over is a complete scan, not a stopped one
+        for i in MAX_RESULTS..MAX_RESULTS + 2 { fs::remove_dir_all(root.join(format!("p{i}"))).unwrap(); }
+        assert_eq!(discover_with(&root, &ex, false).stopped_at, None);
+        let c = memory();
+        let gone = tmp("gone");
+        add_root(&c, &root.to_string_lossy()).unwrap();
+        let gone_path = add_root(&c, &gone.to_string_lossy()).unwrap().path;
+        fs::remove_dir_all(&gone).unwrap();
+        let all = scan_all(&c, false).unwrap();
+        assert_eq!((all.candidates.len(), all.missing, all.stopped_at), (MAX_RESULTS, vec![gone_path], None));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
