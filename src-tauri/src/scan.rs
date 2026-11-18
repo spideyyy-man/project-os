@@ -315,13 +315,14 @@ pub fn in_inbox(conn: &Connection, normalized: &str) -> Result<bool, String> {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InboxStatus { pub scanning: bool, pub last_scan: Option<i64>, pub note: String, pub roots: Vec<String>, pub drives: bool }
+pub struct InboxStatus { pub scanning: bool, pub last_scan: Option<i64>, pub last_duration: Option<i64>, pub note: String, pub roots: Vec<String>, pub drives: bool }
 
 pub fn inbox_status(conn: &Connection) -> Result<InboxStatus, String> {
     let get = |k: &str| crate::projects::get_setting(conn, k);
     Ok(InboxStatus {
         scanning: INBOX_SCANNING.load(std::sync::atomic::Ordering::SeqCst),
         last_scan: get("inbox.last_scan")?.and_then(|v| v.parse().ok()),
+        last_duration: get("inbox.last_duration")?.and_then(|v| v.parse().ok()),
         note: get("inbox.last_note")?.unwrap_or_default(),
         roots: inbox_roots(conn)?.iter().map(|p| p.to_string_lossy().to_string()).collect(),
         drives: get("scan.drives")?.as_deref() != Some("0"),
@@ -333,6 +334,7 @@ pub fn inbox_status(conn: &Connection) -> Result<InboxStatus, String> {
 pub fn run_inbox_scan(conn: &Connection) -> Result<Option<usize>, String> {
     use std::sync::atomic::Ordering::SeqCst;
     if INBOX_SCANNING.swap(true, SeqCst) { return Ok(None); }
+    let started = std::time::Instant::now();
     let result = (|| {
         let roots = inbox_roots(conn)?;
         let report = collect(&roots, &excludes(conn).map_err(|e| e.to_string())?);
@@ -343,6 +345,7 @@ pub fn run_inbox_scan(conn: &Connection) -> Result<Option<usize>, String> {
         if !report.missing.is_empty() { note.push(format!("Not found: {}.", report.missing.join(", "))); }
         crate::projects::set_setting(conn, "inbox.last_scan", &now().to_string())?;
         crate::projects::set_setting(conn, "inbox.last_note", &note.join(" "))?;
+        crate::projects::set_setting(conn, "inbox.last_duration", &started.elapsed().as_secs().to_string())?; // whole seconds, walk + store
         Ok(Some(new))
     })();
     INBOX_SCANNING.store(false, SeqCst);
@@ -470,7 +473,7 @@ mod tests {
         run_inbox_scan(&c).unwrap();
         assert_eq!(inbox(&c).unwrap().len(), 1, "a deleted folder leaves the inbox");
         let st = inbox_status(&c).unwrap();
-        assert!(!st.scanning && st.last_scan.is_some() && !st.drives);
+        assert!(!st.scanning && st.last_scan.is_some() && st.last_duration.is_some() && !st.drives);
         let _ = fs::remove_dir_all(&root);
     }
 

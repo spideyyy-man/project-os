@@ -49,3 +49,16 @@ Decisions (2026-11-17, asked and answered):
   closed too. Machine-level, not code: re-run `npm run e2e` from a normal terminal (or after a reboot). Installer not rebuilt.
 - 2026-11-18: e2e 25/25 when launched through `explorer.exe` (outside the agent's process tree). Earlier runs at
   474 MB / 1.6 GB free memory timed out (16/25, 22/25). 5.0.0 installer rebuilt with both fixes and installed. Not committed.
+
+## 5.1.0 (2026-11-19)
+User asked: delete every project (nothing else) to start over from a scan, time the scan, improve the Git gates, bump the
+version, commit and push without asking, and settle the two leftover files.
+- Projects reset on the live database: backup `project-os.sqlite.pre-reset-20261118.bak` next to it, `DELETE FROM projects`
+  (cascades: locations, links, phases, events, previews, session links; notes and terminal log only unlinked), inbox cleared,
+  old preview images moved to `previews.pre-reset-20261118`. `claude.auto_projects_since` set to the reset time, otherwise
+  the session watcher would have re-created projects from the now-unlinked sessions since 2026-11-14.
+- Scan timing: `inbox.last_duration` (whole seconds) recorded per inbox scan, shown as "Last scan …, took 2 min 05 s".
+- Git gates: left-to-right row on a shallow curve (f17222f); now framed off-centre (`scene/framing.ts`, camera view offset)
+  so the focused gate centres in the area the list, header and focus bar leave free, and pulls back (zoom ≥ 0.5) when that
+  band is short, so names stay readable at 860×600. Fixed: a re-render reset every gate's animated depth.
+- `.overnight` run log committed (the finished Nov 10 report); `.serena/project.yml` committed, its cache/local file stay ignored.

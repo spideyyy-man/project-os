@@ -5,6 +5,9 @@ import { api, errorMessage } from "../api";
 import type { Candidate, InboxStatus, Workspace } from "../types";
 import { timeAgo } from "../lib";
 
+/** How long a scan took, from whole seconds: "under a second", "48 s", "3 min 05 s". */
+export const scanTook = (s: number) => s < 1 ? "under a second" : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+
 /** Inbox rows still waiting for a decision (not tracked, not ignored), optionally filtered by text. */
 export function pending(items: Candidate[], q: string, showIgnored = false): Candidate[] {
   const t = q.trim().toLowerCase();
@@ -78,7 +81,7 @@ export function Inbox({ workspaces, activeWorkspaceId, onClose, onAdded, onError
   };
 
   const scanLine = status?.scanning ? "Scanning your drives now. New folders appear here when it finishes."
-    : status?.lastScan ? `Last scan ${timeAgo(status.lastScan)}. The next one runs automatically within 30 minutes.`
+    : status?.lastScan ? `Last scan ${timeAgo(status.lastScan)}${status.lastDuration != null ? `, took ${scanTook(status.lastDuration)}` : ""}. The next one runs automatically within 30 minutes.`
     : "The first scan starts shortly after Project OS opens.";
 
   return (

@@ -21,7 +21,7 @@ export interface ProjectInput {
   createFolder?: boolean;
 }
 /** The automatic drive scan: whether it is running, when it last finished, and what it could not cover. */
-export interface InboxStatus { scanning: boolean; lastScan: number | null; note: string; roots: string[]; drives: boolean }
+export interface InboxStatus { scanning: boolean; lastScan: number | null; lastDuration: number | null; note: string; roots: string[]; drives: boolean }
 export interface Candidate {
   path: string; name: string; markers: string[]; language: string; gitRemote: string | null;
   lastModified: number | null; alreadyTracked: boolean; ignored: boolean; possibleMatch: string | null;

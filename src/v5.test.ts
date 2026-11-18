@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { placeTab } from "./components/ProjectDetail";
-import { pending } from "./components/Inbox";
+import { pending, scanTook } from "./components/Inbox";
 import type { Candidate } from "./types";
 
 describe("project page tabs", () => {
@@ -30,5 +30,11 @@ describe("projects inbox", () => {
   });
   it("lists ignored folders separately, never tracked ones", () => {
     expect(pending(items, "", true).map(x => x.name)).toEqual(["beta"]);
+  });
+});
+
+describe("inbox scan duration", () => {
+  it("reads as seconds, then minutes and seconds", () => {
+    expect([0, 48, 60, 185].map(scanTook)).toEqual(["under a second", "48 s", "1 min 00 s", "3 min 05 s"]);
   });
 });

@@ -328,7 +328,7 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
         // v4
         "claude.auto_projects",
         // v5
-        "scan.drives", "inbox.last_scan", "inbox.last_note", "preview.auto_run"];
+        "scan.drives", "inbox.last_scan", "inbox.last_note", "inbox.last_duration", "preview.auto_run"];
     if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
     if value.len() > 2000 { return Err("Setting value too long".into()); }
     if key == "automation.permission" { one_of("automation policy", value, crate::automation::POLICIES)?; }

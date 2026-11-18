@@ -9,6 +9,8 @@ import { FONT, MONO, fit, useCanvasTexture } from "../../scene/canvasTexture";
 import { Arch } from "../../scene/Arch";
 import type { ScenePalette } from "../../scene/palette";
 import { clamp, damp } from "../../motion";
+import { framing, type SceneInsets } from "../../scene/framing";
+export type { SceneInsets };
 
 /** `color` is the portal light for the repository's state, chosen by the page (it also colours the repository list). */
 export interface SceneGate { id: string; name: string; branch: string; local: string; color: string; sync: string; last: string }
@@ -47,7 +49,7 @@ function Gate({ g, i, pal, hovered, focused, onHover, onClick }: {
     if (label.current) label.current.position.y = Math.sin(clock.elapsedTime * 0.8 + i) * 0.08 + (hovered ? 0.15 : 0);
   });
   return (
-    <group ref={group} position={[i * STEP, 0, 0]}
+    <group ref={group} position-x={i * STEP} // x only: z and yaw are animated per frame and must survive re-renders
       onPointerOver={e => { e.stopPropagation(); onHover(true); document.body.style.cursor = "pointer"; }}
       onPointerOut={() => { onHover(false); document.body.style.cursor = ""; }}
       onClick={e => { e.stopPropagation(); onClick(); }}>
@@ -57,15 +59,15 @@ function Gate({ g, i, pal, hovered, focused, onHover, onClick }: {
   );
 }
 
-function Rig({ gates, control, onFocus, onOpen, onLeave, pal, container }: {
+function Rig({ gates, control, onFocus, onOpen, onLeave, pal, container, insets }: {
   gates: SceneGate[]; control: React.RefObject<GateController | null>; onFocus: (i: number) => void; onOpen: (id: string) => void; onLeave: () => void;
-  pal: ScenePalette; container: React.RefObject<HTMLDivElement | null>;
+  pal: ScenePalette; container: React.RefObject<HTMLDivElement | null>; insets?: React.RefObject<SceneInsets | null>;
 }) {
   const { camera } = useThree();
   const [hover, setHover] = useState(-1);
   const target = useRef(0), cam = useRef(0), focus = useRef(-1), mouse = useRef({ x: 0, y: 0, tx: 0, ty: 0 });
   const fly = useRef<{ i: number; t: number; from: THREE.Vector3 } | null>(null);
-  const key = useRef<THREE.PointLight>(null);
+  const key = useRef<THREE.PointLight>(null), framed = useRef("");
   const max = Math.max(0, (gates.length - 1) * STEP);
   useEffect(() => {
     control.current = {
@@ -81,7 +83,12 @@ function Rig({ gates, control, onFocus, onOpen, onLeave, pal, container }: {
     el.addEventListener("wheel", wheel, { passive: false }); el.addEventListener("pointermove", move);
     return () => { el.removeEventListener("wheel", wheel); el.removeEventListener("pointermove", move); document.body.style.cursor = ""; };
   }, [container, max]);
-  useFrame((_, dt) => {
+  useFrame(({ size }, dt) => {
+    const ins = insets?.current ?? { left: 0, top: 0, bottom: 0 }, sig = `${size.width}x${size.height}:${ins.left},${ins.top},${ins.bottom}`;
+    if (sig !== framed.current && camera instanceof THREE.PerspectiveCamera) {
+      framed.current = sig; const f = framing(size.width, size.height, ins);
+      camera.aspect = f.aspect; camera.zoom = f.zoom; camera.setViewOffset(f.fullW, f.fullH, f.x, f.y, size.width, size.height); camera.updateProjectionMatrix();
+    }
     const m = mouse.current;
     m.x = damp(m.x, m.tx, 3, dt); m.y = damp(m.y, m.ty, 3, dt);
     if (fly.current) {
@@ -117,14 +124,15 @@ function Rig({ gates, control, onFocus, onOpen, onLeave, pal, container }: {
   );
 }
 
-export default function GitScene({ gates, control, onFocus, onOpen, onLeave }: {
+export default function GitScene({ gates, control, onFocus, onOpen, onLeave, insets }: {
   gates: SceneGate[]; control: React.RefObject<GateController | null>; onFocus: (i: number) => void; onOpen: (id: string) => void; onLeave: () => void;
+  insets?: React.RefObject<SceneInsets | null>;
 }) {
   const container = useRef<HTMLDivElement>(null);
   return (
     <div ref={container} className="scene-fill">
       <Stage3D camera={{ position: [0, 3.1, VIEW], fov: 46 }} fog={[15, 60]} bloom={1.15}>
-        {pal => <Rig gates={gates} control={control} onFocus={onFocus} onOpen={onOpen} onLeave={onLeave} pal={pal} container={container} />}
+        {pal => <Rig gates={gates} control={control} onFocus={onFocus} onOpen={onOpen} onLeave={onLeave} pal={pal} container={container} insets={insets} />}
       </Stage3D>
     </div>
   );
