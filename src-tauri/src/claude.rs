@@ -198,10 +198,12 @@ fn auto_create_with(conn: &Connection, home: Option<&str>, system: &[String]) ->
         let n = normalize_path(&root.to_string_lossy());
         if refused_folder(&n, home, &claude, system) { continue; }
         let covered: bool = conn.query_row(
-            // exact folder, inside a tracked folder, a workspace folder above tracked ones, or ignored by the user
+            // exact folder, inside a tracked folder, a workspace folder above tracked ones or above folders the drive scan found
+            // (after a reset nothing is tracked, so a department folder like `D:\Work` would otherwise become a project), or ignored
             "SELECT EXISTS(SELECT 1 FROM project_locations WHERE normalized_path=?1
                 OR substr(?1,1,length(normalized_path)+1) = normalized_path || char(92)
                 OR substr(normalized_path,1,length(?1)+1) = ?1 || char(92))
+             OR EXISTS(SELECT 1 FROM inbox_candidates WHERE substr(normalized_path,1,length(?1)+1) = ?1 || char(92))
              OR EXISTS(SELECT 1 FROM ignored_candidates WHERE normalized_path=?1)", [&n], |r| r.get(0)).map_err(e)?;
         if covered { match_session(conn, &sid, Some(&cwd))?; continue; } // already tracked, inside one, a workspace above some, or ignored
         let name = root.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled project".into());
@@ -398,6 +400,12 @@ not json at all
         assert!(auto_create_with(&c, None, &[]).unwrap().is_empty());
         let again: i64 = c.query_row("SELECT COUNT(*) FROM session_project_links WHERE session_id='again'", [], |r| r.get(0)).unwrap();
         assert_eq!(again, 1);
+        // a folder holding projects the drive scan found (none tracked yet) is a workspace, not a project
+        let hub = root.join("hub"); fs::create_dir_all(hub.join("app")).unwrap();
+        let app = normalize_path(&hub.join("app").to_string_lossy());
+        c.execute("INSERT INTO inbox_candidates(normalized_path,path,name,language,first_seen,seen_at) VALUES(?1,?1,'app','',0,0)", [&app]).unwrap();
+        s("hub", &hub, 3000);
+        assert!(auto_create_with(&c, None, &[]).unwrap().is_empty(), "a folder above scanned projects is not registered");
         // ignored folders and the off switch are respected
         s("plain-new", &plain, 3000);
         crate::projects::ignore_candidate(&c, &plain.to_string_lossy()).unwrap();

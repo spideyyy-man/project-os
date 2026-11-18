@@ -62,3 +62,10 @@ version, commit and push without asking, and settle the two leftover files.
   so the focused gate centres in the area the list, header and focus bar leave free, and pulls back (zoom ≥ 0.5) when that
   band is short, so names stay readable at 860×600. Fixed: a re-render reset every gate's animated depth.
 - `.overnight` run log committed (the finished Nov 10 report); `.serena/project.yml` committed, its cache/local file stay ignored.
+- Measured 2026-11-19: the app's own drive scan (C:\ and D:\, opt-in test `real_drive_scan_timing`) takes 0.28–0.33 s
+  with a warm file cache and finds 38 folders; the installed app recorded "0 s" (whole seconds). A cold scan after a
+  reboot is unmeasured.
+- Found after the reset: a Claude session in `D:\spideyy\Automation and Agents` auto-created that department folder as a
+  project, because the "workspace above projects" check only looked at tracked projects (none after a reset). Fixed: a
+  folder above any inbox candidate is a workspace too. That stray project is still in the live database; remove it
+  once the fixed build is installed (the 5.1.0 installer rebuild was stopped for low memory).
