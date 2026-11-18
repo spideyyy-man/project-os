@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, GitBranch, Search } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Project, RepoStatus } from "../types";
 import { timeAgo } from "../lib";
 import { useImmersive3D } from "../scene/palette";
-import type { GateController, SceneGate } from "./scenes/GitScene";
+import type { GateController, SceneGate, SceneInsets } from "./scenes/GitScene";
 import { matchesProject } from "../projectOrder";
 import { Empty } from "./ui";
 
@@ -53,6 +53,20 @@ export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen:
   const [focus, setFocus] = useState(0);
   const list = useRef<HTMLElement>(null);
   useEffect(() => { list.current?.children[focus]?.scrollIntoView({ block: "nearest" }); }, [focus]); // the list follows travel
+  // What the panels cover, so the scene can centre the gates in the free area (re-measured whenever any of them resizes).
+  const hudTop = useRef<HTMLDivElement>(null), hudBottom = useRef<HTMLDivElement>(null), insets = useRef<SceneInsets | null>(null);
+  const immersiveReady = immersive && repos.length > 0;
+  useLayoutEffect(() => {
+    const st = stage.current; if (!immersiveReady || !st) return;
+    const measure = () => {
+      const s = st.getBoundingClientRect(), l = list.current?.getBoundingClientRect(), t = hudTop.current?.getBoundingClientRect(), b = hudBottom.current?.getBoundingClientRect();
+      insets.current = { left: l ? Math.max(0, l.right - s.left + 16) : 0, top: t ? Math.max(0, t.bottom - s.top) : 0, bottom: b ? Math.max(0, s.bottom - b.top) : 0 };
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    for (const el of [st, list.current, hudTop.current, hudBottom.current]) if (el) ro.observe(el);
+    return () => ro.disconnect();
+  }, [immersiveReady, ordered.length]);
   const gatesData: SceneGate[] = useMemo(() => ordered.map(p => {
     const v = view(info[p.id]);
     return { id: p.id, name: p.name, branch: v.branch, local: v.local.t, color: STATE_COLOR[v.local.k] ?? STATE_COLOR[""], sync: v.sync, last: v.last };
@@ -91,10 +105,10 @@ export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen:
     <div className="scene-page depth-stage" ref={stage} tabIndex={0} onKeyDown={key}
       aria-label={`Repository gates. ${ordered.length} repositories. Scroll or use arrow keys to travel, Enter to open.`} aria-roledescription="3D repository gates">
       <Suspense fallback={<div className="scene-fill scene-loading" />}>
-        <GitScene gates={gatesData} control={control} onFocus={setFocus} onOpen={onOpen} onLeave={() => setLeaving(true)} />
+        <GitScene gates={gatesData} control={control} onFocus={setFocus} onOpen={onOpen} onLeave={() => setLeaving(true)} insets={insets} />
       </Suspense>
       {leaving && <div className="scene-flash" aria-hidden="true" />}
-      <div className="scene-hud-top">{head}</div>
+      <div className="scene-hud-top" ref={hudTop}>{head}</div>
       {/* Every repository by name, with its state; the one in front is highlighted. Click to travel there. */}
       <nav className="repo-list" aria-label="Repositories" ref={list}>{ordered.map((p, i) => {
         const v = view(info[p.id]);
@@ -103,7 +117,7 @@ export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen:
           <span className="repo-dot" aria-hidden="true" /><span className="repo-name">{p.name}</span><small><span className="mono">{v.branch}</span> · {v.local.t}</small>
         </button>;
       })}</nav>
-      {cur && curView && <div className="scene-hud-bottom">
+      {cur && curView && <div className="scene-hud-bottom" ref={hudBottom}>
         <div className="scene-focus">
           <span className="mono">{String(focus + 1).padStart(2, "0")} / {String(ordered.length).padStart(2, "0")}</span>
           <strong>{cur.name}</strong>
