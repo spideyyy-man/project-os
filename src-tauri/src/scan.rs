@@ -477,6 +477,16 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Measures the real drive scan on this machine: `cargo test real_drive_scan_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_drive_scan_timing() {
+        let ex: HashSet<String> = DEFAULT_EXCLUDES.split(',').map(|s| s.trim().to_lowercase()).collect();
+        let t = std::time::Instant::now();
+        let r = collect(&fixed_drives(), &ex);
+        println!("drives {:?}: {} candidates, {} too deep, stopped {:?}, {:.2} s", fixed_drives(), r.candidates.len(), r.too_deep.len(), r.stopped_at, t.elapsed().as_secs_f64());
+    }
+
     #[test]
     fn add_root_rejects_missing_dir() {
         assert!(add_root(&memory(), "Z:/definitely/not/here").is_err());
