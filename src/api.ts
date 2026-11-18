@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
-  Candidate, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanReport, ScanRoot,
+  Candidate, InboxStatus, DashboardStats, Domain, Phase, Progress, Project, ProjectEvent, ProjectInput, ScanHistory, ScanReport, ScanRoot,
   SearchHit, Task, TaskInput, TaskStatus, Workspace, Milestone, WorkSession, WorkSessionInput, TimeSummary, Recommendation, TaskHistory, GitCommit, GitStatus, EngEvent, Evidence, EvidenceSuggestion, TimelineItem, Session, DiscoveryResult, Knowledge, KnowledgeInput, Revision, Decision, DecisionInput, Debt, Health, Insight, Job, JobInput, Execution, Approval, AuditEntry, Block, Conflict, Reminder,
   TermInfo, RepoStatus, OpResult, Branch, LogEntry, RunConfig, RunConfigInput, Tool, Agent, Note, NoteInput, PersonalTask, CalEvent, EventInput,
   AppNotification, Timer, Analytics, Priority, Recurrence, Capture, CaptureHints, ProjectSummary, HistoryEntry, CommitDetail, HistoryItem, Diagnostics,
@@ -39,6 +39,9 @@ export const api = {
   scanProjects: (rootId: number) => call<ScanReport>("scan_projects", { rootId }),
   scanAllProjects: (deep: boolean) => call<ScanReport>("scan_all_projects", { deep }),
   addDiscoveredProject: (candidate: Candidate, workspaceId: string | null) => call<Project>("add_discovered_project", { candidate, workspaceId }),
+  inbox: () => call<Candidate[]>("inbox"),
+  inboxStatus: () => call<InboxStatus>("inbox_status"),
+  inboxScanNow: () => call<void>("inbox_scan_now"),
   ignoreCandidate: (path: string) => call<void>("ignore_candidate", { path }),
   unignoreCandidate: (path: string) => call<void>("unignore_candidate", { path }),
 

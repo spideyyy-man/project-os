@@ -40,7 +40,7 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
   const [policy, setPolicy] = useState("execute_approved");
   const [capApp, setCapApp] = useState({ projectId: projects[0]?.id ?? "", app: "" });
   const confirm = useConfirm();
-  const KEYS = ["claude.dir", "automation.claude_path", "automation.claude_config_dir", "health.weights", "progress.task_weight", "terminal.custom_shell", "notify.quiet", "tracking.idle_minutes", "preview.auto_minutes", "preview.apps", "env.video_player"];
+  const KEYS = ["claude.dir", "automation.claude_path", "automation.claude_config_dir", "health.weights", "progress.task_weight", "terminal.custom_shell", "notify.quiet", "tracking.idle_minutes", "preview.auto_minutes", "preview.apps", "env.video_player", "preview.auto_run"];
   useEffect(() => {
     api.getSetting("scan.exclude").then(v => v && setExcludes(v)).catch(e => onError(errorMessage(e)));
     Promise.all(KEYS.map(k => api.getSetting(k))).then(vals => setCfg(Object.fromEntries(KEYS.map((k, i) => [k, vals[i] ?? ""])))).catch(e => onError(errorMessage(e)));
@@ -98,6 +98,9 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
               <textarea className="settings-text" rows={3} value={excludes} onChange={e => setExcludes(e.target.value)} aria-label="Excluded folder names" />
               <div className="btn-row" style={{ marginTop: 10 }}><button className="primary-btn tiny" onClick={() => run(() => api.setSetting("scan.exclude", excludes), "Exclusions saved")}><Check size={14} /> Save</button><button className="secondary-btn tiny" onClick={() => setExcludes(DEFAULT_EXCLUDES)}>Reset to defaults</button></div></>)}
             {panel("Previews & renders", "How project previews are captured, and which program opens video renders", <div className="stack-form">
+              <label className="check-row" style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={cfg["preview.auto_run"] !== "0"}
+                onChange={e => { const v = e.target.checked ? "1" : "0"; setCfg({ ...cfg, "preview.auto_run": v }); void run(() => api.setSetting("preview.auto_run", v), e.target.checked ? "Automatic previews on" : "Automatic previews off"); }} />
+                Give every project without a preview one automatically: start its dev server hidden (npm dev/start script or Django), screenshot it, then stop it</label>
               {field("preview.auto_minutes", "Automatic capture when a dev server starts: at most every N minutes (0 = off)", "30", "number")}
               {field("env.video_player", "Video player (full path to the program; blank = the Windows default app)", "e.g. C:\\Program Files\\VideoLAN\\VLC\\vlc.exe")}
               <div className="btn-row"><button className="primary-btn tiny" onClick={() => saveKeys(["preview.auto_minutes", "env.video_player"])}><Check size={14} /> Save</button></div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Check, ExternalLink, Flag, Folder, Github, ListChecks, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, ExternalLink, Flag, Github, ListChecks, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Milestone, Phase, Priority, Progress, Project, Task, TaskStatus, TimeSummary, WorkSession } from "../types";
 import { TASK_STATUSES, emptyTaskInput, formatDate, formatMinutes, formatPercent, todayISO, validateTask, weekStart } from "../lib";
@@ -9,25 +9,42 @@ import { TaskModal } from "./TaskModal";
 import { ActivityTab, EvidenceTab, SessionsTab } from "./Engineering";
 import { HealthTab, KnowledgeTab, ReportModal } from "./Intel";
 
-const TABS = [
-  { id: "overview", label: "Overview" }, { id: "roadmap", label: "Roadmap" }, { id: "tasks", label: "Tasks" },
-  { id: "time", label: "Time" }, { id: "activity", label: "Activity" }, { id: "sessions", label: "Sessions" }, { id: "evidence", label: "Evidence" },
-  { id: "health", label: "Health" }, { id: "knowledge", label: "Knowledge" },
+/** Secondary views, reached from the More tab. */
+const MORE = [
+  { id: "overview", label: "Details" }, { id: "roadmap", label: "Roadmap" }, { id: "time", label: "Time" }, { id: "activity", label: "Activity" },
+  { id: "sessions", label: "Sessions" }, { id: "evidence", label: "Evidence" }, { id: "health", label: "Health" }, { id: "knowledge", label: "Knowledge" },
 ];
+
+/** Where a requested tab lives now: tasks (and the old terminal tab) are on Work; the old secondary tabs are under More. */
+export function placeTab(t?: string): { tab: string; sub: string } {
+  if (!t || t === "work" || t === "tasks" || t === "terminal") return { tab: "work", sub: "overview" };
+  if (MORE.some(m => m.id === t)) return { tab: "more", sub: t };
+  return { tab: t, sub: "overview" };
+}
 
 interface Props {
   project: Project; workspaceName: string; onBack: () => void; onEdit: () => void; onChanged: () => void; onError: (s: string) => void;
   extraTabs?: { id: string; label: string; render: () => React.ReactNode }[];
   initialTab?: string; headerExtra?: (goTab: (tab: string) => void) => React.ReactNode; overviewExtra?: (data: ProjectData, reload: () => Promise<void>) => React.ReactNode;
+  /** Side column of the Work tab (Claude sessions and the like). */
+  workAside?: (goTab: (tab: string) => void) => React.ReactNode;
 }
 
 const Field = ({ label, value }: { label: string; value: string | null }) => <div className="field"><small>{label}</small><strong>{value || "Not set"}</strong></div>;
 
 export interface ProjectData { tasks: Task[]; phases: Phase[]; milestones: Milestone[]; progress: Progress | null }
 
-export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [], initialTab, headerExtra, overviewExtra }: Props) {
-  const [tab, setTab] = useState<string>(initialTab ?? "overview");
-  useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
+/** True when a key press belongs to a text field or an open dialog, so page shortcuts must leave it alone. */
+const busyTarget = (e: Event) => {
+  const t = e.target as HTMLElement | null;
+  return !!t?.closest("input, textarea, select, [contenteditable=true], .xterm") || !!document.querySelector(".modal-backdrop, [role=dialog], .pop-menu");
+};
+
+export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onChanged, onError, extraTabs = [], initialTab, headerExtra, overviewExtra, workAside }: Props) {
+  const [place, setPlace] = useState(() => placeTab(initialTab));
+  useEffect(() => { if (initialTab) setPlace(placeTab(initialTab)); }, [initialTab]);
+  const goTab = useCallback((t: string) => setPlace(placeTab(t)), []);
+  const { tab, sub } = place;
   const [report, setReport] = useState(false);
   const [data, setData] = useState<ProjectData>({ tasks: [], phases: [], milestones: [], progress: null });
 
@@ -38,51 +55,91 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
     } catch (e) { onError(errorMessage(e)); }
   }, [p.id, onError]);
   useEffect(() => { void load(); }, [load]);
+  // Esc or the mouse's back button returns to all projects (not while typing or while a dialog is open).
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !busyTarget(e)) { e.preventDefault(); onBack(); } };
+    const mouse = (e: MouseEvent) => { if (e.button === 3 && !document.querySelector(".modal-backdrop, [role=dialog]")) { e.preventDefault(); onBack(); } };
+    // Capture phase: runs before a palette, gateway or menu closes itself on the same Esc, so one press never does both.
+    window.addEventListener("keydown", key, true); window.addEventListener("mouseup", mouse);
+    return () => { window.removeEventListener("keydown", key, true); window.removeEventListener("mouseup", mouse); };
+  }, [onBack]);
   const changed = async () => { await load(); onChanged(); };
   const run = async (fn: () => Promise<unknown>) => { try { await fn(); await changed(); } catch (e) { onError(errorMessage(e)); } };
   const progress = data.progress;
+  const today = todayISO();
+  const openMilestones = data.milestones.filter(m => !m.completedAt).sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"));
+  const tabs = [{ id: "work", label: "Work" }, ...extraTabs, { id: "more", label: "More" }];
 
   return (
-    <div className="page-wrap">
-      <button className="back-btn" onClick={onBack}>← All projects</button>
-      <div className="detail-heading">
-        <div><div className="eyebrow">{workspaceName.toUpperCase()} · {p.projectType.toUpperCase()}</div><h1>{p.name}</h1><p>{p.description || "No project description yet."}</p></div>
-        <div className="detail-actions"><span className={`status-pill ${p.status}`}>{p.status === "paused" ? "on hold" : p.status}</span><button className="secondary-btn" onClick={() => setReport(true)}>Report</button><button className="secondary-btn" onClick={onEdit}>Edit project</button></div>
-      </div>
-      {headerExtra?.(setTab)}
-      <div className="progress-strip" aria-label="Project progress">
-        <div><small>PROGRESS</small><strong>{formatPercent(progress?.percent ?? null)}</strong></div>
-        <div className="focus-bar"><i style={{ width: `${progress?.percent ?? 0}%` }} /></div>
-        <span>{progress?.overridePercent != null ? "manual override" : progress && progress.eligible > 0 ? `${progress.completed} of ${progress.eligible} tasks${progress.milestonesTotal ? ` · ${progress.milestonesDone}/${progress.milestonesTotal} milestones` : ""}` : progress?.milestonesTotal ? `${progress.milestonesDone}/${progress.milestonesTotal} milestones` : "Add tasks or milestones to calculate progress"}</span>
-      </div>
-      <div className="tabs" role="tablist">
-        {[...TABS, ...extraTabs].map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "tab active" : "tab"} onClick={() => setTab(t.id)}>{t.label}</button>)}
+    <div className="page-wrap project-page">
+      <header className="project-head">
+        <button className="project-back" onClick={onBack} title="Back to all projects (Esc)"><ArrowLeft size={18} /> Projects</button>
+        <div className="project-title">
+          <div className="eyebrow">{workspaceName.toUpperCase()} · {p.projectType.toUpperCase()}</div>
+          <h1>{p.name} <span className={`status-pill ${p.status}`}>{p.status === "paused" ? "on hold" : p.status}</span></h1>
+        </div>
+        <div className="project-head-side">
+          {headerExtra?.(goTab)}
+          <button className="secondary-btn tiny" onClick={onEdit}><Pencil size={13} /> Edit</button>
+        </div>
+      </header>
+      <div className="tabs project-tabs" role="tablist">
+        {tabs.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "tab active" : "tab"} onClick={() => goTab(t.id === "more" ? sub : t.id)}>{t.label}</button>)}
       </div>
 
-      {tab === "overview" && (
-        <div className="panel detail-main">
-          <div className="panel-heading"><div><h3>Project overview</h3><p>Identity, location and connected resources</p></div><Folder size={17} /></div>
-          <div className="detail-fields">
-            <Field label="LOCAL LOCATION" value={p.primaryPath} /><Field label="PRIORITY" value={p.priority} />
-            <Field label="TECHNOLOGY" value={p.techStack} /><Field label="TAGS" value={p.tags.join(", ")} />
-            <Field label="START DATE" value={p.startDate} /><Field label="TARGET DATE" value={p.targetDate} />
-            <Field label="CREATED" value={formatDate(p.createdAt)} /><Field label="LAST UPDATED" value={formatDate(p.updatedAt)} />
+      {tab === "work" && (
+        <div className="work-grid">
+          <div className="work-main">
+            <div className="progress-strip" aria-label="Project progress">
+              <div><small>PROGRESS</small><strong>{formatPercent(progress?.percent ?? null)}</strong></div>
+              <div className="focus-bar"><i style={{ width: `${progress?.percent ?? 0}%` }} /></div>
+              <span>{progress?.overridePercent != null ? "manual override" : progress && progress.eligible > 0 ? `${progress.completed} of ${progress.eligible} tasks${progress.milestonesTotal ? ` · ${progress.milestonesDone}/${progress.milestonesTotal} milestones` : ""}` : progress?.milestonesTotal ? `${progress.milestonesDone}/${progress.milestonesTotal} milestones` : "Add tasks or milestones to calculate progress"}</span>
+            </div>
+            <TasksTab project={p} data={data} run={run} onChanged={changed} />
           </div>
-          <div className="link-list">
-            {p.githubUrl && <a href={p.githubUrl} target="_blank" rel="noreferrer"><Github size={15} /> Repository <ExternalLink size={13} /></a>}
-            {p.liveUrl && <a href={p.liveUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Deployment <ExternalLink size={13} /></a>}
+          <aside className="work-aside">
+            {workAside?.(goTab)}
+            <div className="panel">
+              <div className="panel-heading"><div><h3>Next milestones</h3><p>{openMilestones.length ? `${openMilestones.length} open` : "None open"}</p></div><button className="link-btn" onClick={() => goTab("roadmap")}>Roadmap</button></div>
+              {openMilestones.slice(0, 4).map(m => <div className="attn-row" key={m.id}><span><strong className="phase-name">{m.title}</strong><small>{m.dueDate ? `due ${m.dueDate}${m.dueDate < today ? " · overdue" : ""}` : "no date"}</small></span></div>)}
+              {!openMilestones.length && <div className="panel-empty">Add milestones on the Roadmap.</div>}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {tab === "more" && (
+        <div className="more-layout">
+          <nav className="more-nav" aria-label="More project views">
+            {MORE.map(m => <button key={m.id} className={sub === m.id ? "active" : ""} aria-current={sub === m.id ? "page" : undefined} onClick={() => goTab(m.id)}>{m.label}</button>)}
+          </nav>
+          <div className="more-body">
+            {sub === "overview" && <>
+              <div className="panel detail-main">
+                <div className="panel-heading"><div><h3>Project details</h3><p>{p.description || "No project description yet."}</p></div><button className="secondary-btn tiny" onClick={() => setReport(true)}>Report</button></div>
+                <div className="detail-fields">
+                  <Field label="LOCAL LOCATION" value={p.primaryPath} /><Field label="PRIORITY" value={p.priority} />
+                  <Field label="TECHNOLOGY" value={p.techStack} /><Field label="TAGS" value={p.tags.join(", ")} />
+                  <Field label="START DATE" value={p.startDate} /><Field label="TARGET DATE" value={p.targetDate} />
+                  <Field label="CREATED" value={formatDate(p.createdAt)} /><Field label="LAST UPDATED" value={formatDate(p.updatedAt)} />
+                </div>
+                <div className="link-list">
+                  {p.githubUrl && <a href={p.githubUrl} target="_blank" rel="noreferrer"><Github size={15} /> Repository <ExternalLink size={13} /></a>}
+                  {p.liveUrl && <a href={p.liveUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Deployment <ExternalLink size={13} /></a>}
+                </div>
+              </div>
+              {overviewExtra?.(data, load)}
+            </>}
+            {sub === "roadmap" && <RoadmapTab project={p} data={data} run={run} onError={onError} />}
+            {sub === "time" && <TimeTab project={p} tasks={data.tasks} onError={onError} />}
+            {sub === "activity" && <ActivityTab project={p} onError={onError} onChanged={changed} />}
+            {sub === "sessions" && <SessionsTab project={p} onError={onError} />}
+            {sub === "evidence" && <EvidenceTab project={p} tasks={data.tasks} onError={onError} onChanged={changed} />}
+            {sub === "health" && <HealthTab project={p} onError={onError} />}
+            {sub === "knowledge" && <KnowledgeTab project={p} tasks={data.tasks} milestones={data.milestones} onError={onError} />}
           </div>
         </div>
       )}
-      {tab === "overview" && overviewExtra?.(data, load)}
-      {tab === "roadmap" && <RoadmapTab project={p} data={data} run={run} onError={onError} />}
-      {tab === "tasks" && <TasksTab project={p} data={data} run={run} onChanged={changed} />}
-      {tab === "time" && <TimeTab project={p} tasks={data.tasks} onError={onError} />}
-      {tab === "activity" && <ActivityTab project={p} onError={onError} onChanged={changed} />}
-      {tab === "sessions" && <SessionsTab project={p} onError={onError} />}
-      {tab === "evidence" && <EvidenceTab project={p} tasks={data.tasks} onError={onError} onChanged={changed} />}
-      {tab === "health" && <HealthTab project={p} onError={onError} />}
-      {tab === "knowledge" && <KnowledgeTab project={p} tasks={data.tasks} milestones={data.milestones} onError={onError} />}
       {report && <ReportModal project={p} onClose={() => setReport(false)} onError={onError} />}
       {extraTabs.find(t => t.id === tab)?.render()}
     </div>

@@ -32,7 +32,7 @@ fs.writeFileSync(path.join(transcripts, "projects", "demo", "s.jsonl"),
 // ---------- helpers ----------
 async function launch() {
   // CLAUDE_CONFIG_DIR: the session watcher starts with the app, before step 2 sets the transcript folder; without this it reads the developer's real sessions.
-  app = spawn(exe, [], { env: { ...process.env, CLAUDE_CONFIG_DIR: path.join(home, ".claude"), PROJECT_OS_EXPORT_DIR: path.join(home, "Downloads"), WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, "webview"), PROJECT_OS_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: ["ignore", "ignore", fs.openSync(path.join(shots, "app-stderr.log"), "a")] }); // keep backend diagnostics (eprintln) for failed runs
+  app = spawn(exe, [], { env: { ...process.env, CLAUDE_CONFIG_DIR: path.join(home, ".claude"), PROJECT_OS_EXPORT_DIR: path.join(home, "Downloads"), WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, "webview"), PROJECT_OS_DATA_DIR: dataDir, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`, PROJECT_OS_AUTOMATIC: "0" }, stdio: ["ignore", "ignore", fs.openSync(path.join(shots, "app-stderr.log"), "a")] }); // keep backend diagnostics (eprintln) for failed runs
   for (let i = 0; i < 60; i++) {
     try { const r = await fetch(`http://127.0.0.1:${PORT}/json/version`); if (r.ok) break; } catch {}
     await new Promise(r => setTimeout(r, 500));
@@ -58,11 +58,18 @@ const openProject = async name => {
   await page.getByLabel("Find a project").fill(name);
   await page.locator(".depth-results button", { hasText: name }).first().click();
   await page.waitForTimeout(1400);
-  await page.getByRole("button", { name: `Open ${name}`, exact: true }).click(); // the HUD button flies the camera into the focused card
-  await page.locator(".workspace-bar").waitFor();
+  await page.locator(".depth-stage").focus(); await page.keyboard.press("Enter"); // Enter flies the camera into the focused card
+  await page.locator(".project-head").waitFor();
 };
 const settingsSection = async name => { await nav("Settings"); await page.locator(".settings-nav").getByRole("button", { name, exact: true }).click(); };
-const tab = name => page.getByRole("tab", { name, exact: true }).click();
+// Project page: Work (tasks), Git, Preview, and More (a side list of the secondary views).
+const MORE = ["Details", "Roadmap", "Time", "Activity", "Sessions", "Evidence", "Health", "Knowledge"];
+const tab = async name => {
+  if (name === "Tasks") name = "Work";
+  if (!MORE.includes(name)) return page.getByRole("tab", { name, exact: true }).click();
+  await page.getByRole("tab", { name: "More", exact: true }).click();
+  await page.locator(".more-nav").getByRole("button", { name, exact: true }).click();
+};
 const noError = async () => { const b = page.locator(".error-banner"); if (await b.count()) { const t = await b.first().textContent(); await page.getByLabel("Dismiss error").click().catch(() => {}); throw new Error(`error banner: ${t}`); } };
 const formWith = label => page.locator("form", { has: page.getByLabel(label, { exact: true }) });
 async function step(name, fn) {
@@ -122,7 +129,7 @@ await step("3. New project: validation then create", async () => {
   await expectText("Use an http(s) URL");
   await page.getByLabel("GitHub URL").fill("https://github.com/example/demo-app");
   await page.getByRole("button", { name: "Create project" }).last().click();
-  await page.locator(".detail-heading h1", { hasText: "Demo App" }).waitFor(); await noError();
+  await page.locator(".project-title h1", { hasText: "Demo App" }).waitFor(); await noError();
 });
 
 await step("4. Roadmap: suggest + approve phases, add milestone", async () => {
@@ -202,6 +209,7 @@ await step("9. Health + knowledge + decision + debt + report", async () => {
   await page.getByLabel("Severity").selectOption("high");
   await page.getByRole("button", { name: "Log" }).click();
   await expectText("Flaky e2e test"); await noError();
+  await tab("Details");
   await page.getByRole("button", { name: "Report" }).click();
   await page.locator("pre.report", { hasText: "# Demo App" }).waitFor();
   await page.getByLabel("Close").click();
@@ -217,6 +225,28 @@ await step("10. Discovery (Settings → Projects): approve root, scan, add other
   await page.locator(".candidate", { hasText: "other-lib" }).getByRole("button", { name: /Add project/ }).click();
   await page.locator(".candidate", { hasText: "other-lib" }).getByText("Tracked").waitFor(); await noError();
   await expectText("Scan history");
+});
+
+await step("10b. Projects inbox: scan approved folders, ignore a folder, restore it", async () => {
+  const fresh = path.join(root, "new-tool"); fs.mkdirSync(fresh, { recursive: true }); fs.writeFileSync(path.join(fresh, "go.mod"), "");
+  await nav("Projects");
+  await page.getByRole("button", { name: /^Inbox/ }).click();
+  const box = page.getByRole("dialog", { name: "Projects inbox" });
+  await box.getByLabel("Scan all drives").uncheck(); // keep the test inside the approved temp folder
+  await box.getByRole("button", { name: "Scan now" }).click();
+  await box.locator(".inbox-row", { hasText: "new-tool" }).waitFor({ timeout: 30000 });
+  if (await box.locator(".inbox-row", { hasText: "demo-app" }).count()) throw new Error("a tracked folder is offered again");
+  await box.getByLabel("Select new-tool").check();
+  await box.getByRole("button", { name: /^Ignore 1$/ }).click();
+  await page.locator(".notice-banner", { hasText: "Ignored 1 folder" }).waitFor(); await noError();
+  await box.getByLabel("Show ignored").check();
+  await box.getByLabel("Select new-tool").check();
+  await box.getByRole("button", { name: /^Restore 1$/ }).click();
+  await page.locator(".notice-banner", { hasText: "Restored 1 folder" }).waitFor(); await noError();
+  await page.screenshot({ path: path.join(shots, "10b-inbox.png") });
+  await page.keyboard.press("Escape");
+  await box.waitFor({ state: "detached" });
+  fs.rmSync(fresh, { recursive: true, force: true });
 });
 
 await step("11. Claude sessions (Settings → AI & agents): discover, auto-linked by folder", async () => {
@@ -306,13 +336,14 @@ await step("17. Command palette searches real data and runs actions", async () =
   await page.locator(".desk-sheet").waitFor({ state: "detached" });
 });
 
-await step("18. Integrated terminal: PTY output, survives page change, stop", async () => {
+await step("18. Terminal panel: PTY output, survives page change, stop", async () => {
   await openProject("Demo App");
-  await tab("Terminal");
-  await page.getByRole("button", { name: "PowerShell" }).click();
-  await page.locator(".term-host .xterm").first().waitFor();
-  await page.locator(".term-host .xterm-rows", { hasText: /PS [A-Z]:/ }).first().waitFor({ timeout: 45000 }); // the prompt appears once the user's PowerShell profile has loaded (can take 10 s+)
-  await page.locator(".term-host .xterm").first().click();
+  if (await page.getByRole("tab", { name: "Terminal" }).count()) throw new Error("the project page should not embed a terminal");
+  await page.getByRole("button", { name: "Terminals", exact: true }).click();
+  await page.locator(".dock").getByLabel("New terminal", { exact: true }).selectOption("powershell");
+  await page.locator(".dock .term-host .xterm").first().waitFor();
+  await page.locator(".dock .term-host .xterm-rows", { hasText: /PS [A-Z]:/ }).first().waitFor({ timeout: 45000 }); // the prompt appears once the user's PowerShell profile has loaded (can take 10 s+)
+  await page.locator(".dock .term-host .xterm").first().click();
   await page.keyboard.type('Write-Output ("e2e-" + (6*7))'); await page.keyboard.press("Enter");
   await page.locator(".xterm-rows", { hasText: "e2e-42" }).first().waitFor({ timeout: 15000 });
   await nav("Calendar"); // leave the page: the process must keep running
@@ -516,7 +547,7 @@ await step("25. Restart: everything persists", async () => {
   await page.waitForTimeout(1200);
   await page.screenshot({ path: path.join(shots, "25-depth.png") });
   await openProject("Demo App");
-  if (!(await page.getByRole("button", { name: "Capture preview" }).count())) throw new Error("workspace actions missing");
+  if (!(await page.getByRole("button", { name: /^(Resume|Open) Claude$/ }).count())) throw new Error("project actions missing");
   await page.screenshot({ path: path.join(shots, "25-workspace.png") });
   await page.locator(".progress-strip", { hasText: "2 of 2 tasks" }).waitFor();
   await nav("Prompt Scheduler");

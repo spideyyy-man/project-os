@@ -15,7 +15,8 @@ import { hasWebGL } from "./scene/palette";
 import { CommandPalette, type PaletteActions } from "./components/CommandPalette";
 import { NotificationCenter, TimerPill, useNotifications } from "./components/ShellExtras";
 import { TerminalDock, useTerminals } from "./components/TerminalDock";
-import { LaunchBar, ProgressPanel, ProjectTerminals, WorkspaceBar } from "./components/Workspace";
+import { ClaudeSessions, ProgressPanel, ProjectActions } from "./components/Workspace";
+import { Inbox, useInboxCount } from "./components/Inbox";
 import { ConfirmProvider, Skeleton } from "./components/ui";
 
 // Pages load on first visit, so the 3D scenes and their code are not part of the startup bundle.
@@ -91,6 +92,7 @@ function Shell() {
   const [workspaceId, setWorkspaceId] = useState("");
   const [selected, setSelected] = useState<{ id: string; tab?: string } | null>(null);
   const [modal, setModal] = useState<{ project: Project | null } | null>(null);
+  const [inbox, setInbox] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -103,6 +105,7 @@ function Shell() {
   const [timerVersion, setTimerVersion] = useState(0);
   const [scheduled, setScheduled] = useState(0);
   const terms = useTerminals();
+  const inboxCount = useInboxCount(`${projects.length}-${inbox}`);
   const onError = useCallback((s: string) => setError(s), []);
   const notifications = useNotifications(onError);
 
@@ -155,7 +158,7 @@ function Shell() {
   const defaultShell = prefs?.["terminal.default_shell"] || "powershell";
   const actions = useMemo<PaletteActions>(() => ({
     go, openProject, startTimer: id => void startTimer(id),
-    resume: (pid, sid) => void terminals.claude(pid, sid).then(() => setDockOpen(true)).catch(e => setError(errorMessage(e))),
+    resume: (pid, sid) => void api.launchClaude(pid, sid).then(() => setNotice("Claude opened in a terminal")).catch(e => setError(errorMessage(e))),
     terminal: pid => void terminals.shell(defaultShell, pid).then(() => setDockOpen(true)).catch(e => setError(errorMessage(e))),
     intent: (p, action) => { if (action === "new-project") setModal({ project: null }); else { go(p); setIntent({ action, at: Date.now() }); } },
     capture: pid => { setNotice("Capturing preview…"); api.capturePreview(pid).then(c => c.isValid ? setNotice(`Preview captured: ${c.sourceDescription}`) : setError(`Capture failed: ${c.error ?? "unknown reason"}`)).catch(e => setError(errorMessage(e))); },
@@ -178,7 +181,6 @@ function Shell() {
   const theme = prefs?.["ui.theme"] || "dark";
   const here = NAV.find(n => n.id === page) ?? NAV[0];
   const projectTabs = (p: Project) => [
-    { id: "terminal", label: "Terminal", render: () => <ProjectTerminals project={p} onError={onError} /> },
     { id: "git", label: "Git", render: () => <GitPanel project={p} onError={onError} onNotice={setNotice} /> },
     { id: "preview", label: "Preview", render: () => <ProjectPreviews project={p} onError={onError} onNotice={setNotice} /> },
   ];
@@ -215,11 +217,12 @@ function Shell() {
           {project
             ? <ProjectDetail key={project.id} project={project} initialTab={selected?.tab} workspaceName={workspaces.find(w => w.id === project.workspaceId)?.name ?? "No workspace"}
                 onBack={() => setSelected(null)} onEdit={() => setModal({ project })} onChanged={refresh} onError={onError} extraTabs={projectTabs(project)}
-                headerExtra={goTab => <WorkspaceBar project={project} goTab={goTab} onError={onError} onNotice={setNotice} />}
-                overviewExtra={(data, reload) => <><LaunchBar project={project} onError={onError} onNotice={setNotice} onTimer={() => void startTimer(project.id)} /><ProgressPanel project={project} progress={data.progress} onChanged={() => void reload()} onError={onError} /></>} />
+                headerExtra={goTab => <ProjectActions project={project} goTab={goTab} onError={onError} onNotice={setNotice} onTimer={() => void startTimer(project.id)} />}
+                workAside={goTab => <ClaudeSessions project={project} onError={onError} onNotice={setNotice} onAll={() => goTab("sessions")} />}
+                overviewExtra={(data, reload) => <ProgressPanel project={project} progress={data.progress} onChanged={() => void reload()} onError={onError} />} />
             : page === "Projects" ? (projectsView === "depth"
-              ? <ProjectsDepth projects={scoped} onOpen={id => openProject(id)} onNew={() => setModal({ project: null })} onDiscover={() => go("Discovery")} onList={() => chooseView("list")} onError={onError} />
-              : <ProjectsPage projects={scoped} onOpen={id => openProject(id)} onNew={() => setModal({ project: null })} onDiscover={() => go("Discovery")} onDepth={() => chooseView("depth")} onChanged={refresh} onError={onError} />)
+              ? <ProjectsDepth projects={scoped} inboxCount={inboxCount} onOpen={id => openProject(id)} onNew={() => setModal({ project: null })} onDiscover={() => setInbox(true)} onList={() => chooseView("list")} onError={onError} />
+              : <ProjectsPage projects={scoped} inboxCount={inboxCount} onOpen={id => openProject(id)} onNew={() => setModal({ project: null })} onDiscover={() => setInbox(true)} onDepth={() => chooseView("depth")} onChanged={refresh} onError={onError} />)
             : page === "Git" ? <GitPage projects={scoped} initialProjectId={null} onError={onError} onNotice={setNotice} />
             : page === "Scheduler" ? <AutomationsPage projects={projects} onError={onError} onNotice={setNotice} newJobAt={intent?.action === "new-job" ? intent.at : 0} />
             : page === "Tasks" ? <TasksNotesPage projects={scoped} intent={intent} onOpenProject={id => openProject(id)} onError={onError} onNotice={setNotice} />
@@ -232,6 +235,7 @@ function Shell() {
         </div>
         <TerminalDock projects={projects} contextProjectId={project?.id ?? null} defaultShell={defaultShell} open={dockOpen} setOpen={setDockOpen} onError={onError} />
       </main>
+      {inbox && <Inbox workspaces={workspaces} activeWorkspaceId={activeWs || null} onClose={() => setInbox(false)} onAdded={() => void refresh()} onError={onError} onNotice={setNotice} />}
       {modal && <ProjectModal initial={modal.project} workspaces={workspaces} domains={domains} defaultWorkspaceId={activeWs || null} onClose={() => setModal(null)} onSave={save} />}
       {palette && <CommandPalette pages={NAV} projects={scoped} contextProjectId={project?.id ?? null} actions={actions} onClose={() => setPalette(false)} />}
       {gateway && <Gateway portals={PORTALS} initial={page} flat={document.documentElement.dataset.motion !== "full"} webgl={hasWebGL()}

@@ -2,7 +2,7 @@
 use crate::util::{normalize_path, now};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::{collections::{HashMap, HashSet}, fs, path::Path, time::UNIX_EPOCH};
+use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}, time::UNIX_EPOCH};
 
 pub const DEFAULT_EXCLUDES: &str =
     "node_modules,target,dist,build,out,.next,.venv,venv,__pycache__,vendor,coverage,.cache,.git";
@@ -86,6 +86,8 @@ pub fn read_git_remote(root: &Path) -> Option<String> {
 fn walk(dir: &Path, depth: usize, max_results: usize, excludes: &HashSet<String>, out: &mut ScanReport) {
     if out.candidates.len() >= max_results { out.stopped_at = Some(max_results); return; }
     if depth > out.depth_limit { out.too_deep.push(dir.to_string_lossy().to_string()); return; }
+    // A Python install (e.g. C:\Python313) ships sample projects in its test suite; it is never a project itself.
+    if dir.join("python.exe").is_file() { return; }
     if let Some((markers, language)) = marker_info(dir) {
         let last_modified = fs::metadata(dir).ok().and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
@@ -189,8 +191,16 @@ fn scan_root_with(conn: &Connection, root_id: i64, deep: bool) -> Result<ScanRep
     if !root_path.is_dir() { return Err("Approved scan root no longer exists".into()); }
     let ex = excludes(conn).map_err(|e| e.to_string())?;
     let mut report = discover_with(root_path, &ex, deep);
-    let found = &mut report.candidates;
+    mark(conn, &mut report.candidates)?;
+    let found = &report.candidates;
+    let new_count = found.iter().filter(|c| !c.already_tracked && !c.ignored).count() as i64;
+    conn.execute("INSERT INTO scan_history(root_path,found,new_candidates,scanned_at) VALUES(?1,?2,?3,?4)",
+        params![root, found.len() as i64, new_count, now()]).map_err(|e| e.to_string())?;
+    Ok(report)
+}
 
+/// Sets `already_tracked`, `ignored` and `possible_match` on candidates from the database.
+fn mark(conn: &Connection, found: &mut [Candidate]) -> Result<(), String> {
     let q = |sql: &str| -> rusqlite::Result<HashSet<String>> {
         conn.prepare(sql)?.query_map([], |r| r.get::<_, String>(0))?.collect()
     };
@@ -214,10 +224,129 @@ fn scan_root_with(conn: &Connection, root_id: i64, deep: bool) -> Result<ScanRep
                 .or_else(|| by_name.get(&c.name.to_lowercase())).cloned();
         }
     }
-    let new_count = found.iter().filter(|c| !c.already_tracked && !c.ignored).count() as i64;
-    conn.execute("INSERT INTO scan_history(root_path,found,new_candidates,scanned_at) VALUES(?1,?2,?3,?4)",
-        params![root, found.len() as i64, new_count, now()]).map_err(|e| e.to_string())?;
-    Ok(report)
+    Ok(())
+}
+
+// ---------- projects inbox: an automatic scan of every fixed drive plus the approved folders ----------
+
+/// Folders a drive scan never opens, on top of the user's excludes: the OS, installed programs, per-user app data, caches.
+pub const SYSTEM_EXCLUDES: &[&str] = &["windows", "program files", "program files (x86)", "programdata", "appdata", "$recycle.bin",
+    "system volume information", "recovery", "perflogs", "$windows.~bt", "$windows.~ws", "windowsapps", "msocache", "site-packages", "scoop"];
+
+static INBOX_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fixed drives (no removable, network or optical drives), e.g. `C:\`. Empty off Windows.
+pub fn fixed_drives() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+        let mask = unsafe { GetLogicalDrives() };
+        (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:\\", (b'A' + i) as char))
+            .filter(|d| { let w: Vec<u16> = d.encode_utf16().chain([0]).collect(); (unsafe { GetDriveTypeW(w.as_ptr()) }) == 3 }) // DRIVE_FIXED
+            .map(PathBuf::from).collect()
+    }
+    #[cfg(not(windows))]
+    { Vec::new() }
+}
+
+/// What the inbox scan covers: every fixed drive (unless `scan.drives` is "0") and the approved folders.
+pub fn inbox_roots(conn: &Connection) -> Result<Vec<PathBuf>, String> {
+    let drives = crate::projects::get_setting(conn, "scan.drives")?.as_deref() != Some("0");
+    let mut roots = if drives { fixed_drives() } else { Vec::new() };
+    roots.extend(list_roots(conn).map_err(|e| e.to_string())?.into_iter().map(|r| PathBuf::from(r.path)));
+    Ok(roots)
+}
+
+/// Deep walk of `roots` with system folders skipped; a folder reached from two roots is listed once. No database access.
+pub fn collect(roots: &[PathBuf], user_excludes: &HashSet<String>) -> ScanReport {
+    let mut ex = user_excludes.clone();
+    ex.extend(SYSTEM_EXCLUDES.iter().map(|s| s.to_string()));
+    let mut seen = HashSet::new();
+    let mut out = ScanReport { depth_limit: DEEP_DEPTH, ..Default::default() };
+    for r in roots {
+        if !r.is_dir() { out.missing.push(r.to_string_lossy().to_string()); continue; }
+        let part = discover_with(r, &ex, true);
+        out.stopped_at = out.stopped_at.or(part.stopped_at);
+        out.too_deep.extend(part.too_deep);
+        for c in part.candidates { if seen.insert(normalize_path(&c.path)) { out.candidates.push(c); } }
+    }
+    out
+}
+
+/// Replaces the inbox with a scan's findings and returns how many are new: not in the inbox before, not tracked, not ignored.
+pub fn store_inbox(conn: &Connection, found: &[Candidate]) -> Result<usize, String> {
+    let s = |x: rusqlite::Error| x.to_string();
+    let before: HashSet<String> = conn.prepare("SELECT normalized_path FROM inbox_candidates").map_err(s)?
+        .query_map([], |r| r.get(0)).map_err(s)?.collect::<rusqlite::Result<_>>().map_err(s)?;
+    let mut marked = found.to_vec();
+    mark(conn, &mut marked)?;
+    let t = now();
+    let tx = conn.unchecked_transaction().map_err(s)?;
+    for c in &marked {
+        tx.execute("INSERT INTO inbox_candidates(normalized_path,path,name,language,markers,git_remote,last_modified,first_seen,seen_at)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8) ON CONFLICT(normalized_path) DO UPDATE SET path=?2,name=?3,language=?4,markers=?5,git_remote=?6,last_modified=?7,seen_at=?8",
+            params![normalize_path(&c.path), c.path, c.name, c.language, serde_json::to_string(&c.markers).unwrap_or_default(), c.git_remote, c.last_modified, t]).map_err(s)?;
+    }
+    let now_found: HashSet<String> = marked.iter().map(|c| normalize_path(&c.path)).collect();
+    for gone in before.difference(&now_found) { // folders that are gone leave the inbox
+        tx.execute("DELETE FROM inbox_candidates WHERE normalized_path=?1", [gone]).map_err(s)?;
+    }
+    tx.commit().map_err(s)?;
+    Ok(marked.iter().filter(|c| !c.already_tracked && !c.ignored && !before.contains(&normalize_path(&c.path))).count())
+}
+
+/// Everything the last scan found, newest first, with tracked/ignored/possible-duplicate marks (the UI filters).
+pub fn inbox(conn: &Connection) -> Result<Vec<Candidate>, String> {
+    let s = |x: rusqlite::Error| x.to_string();
+    let mut st = conn.prepare("SELECT path,name,language,markers,git_remote,last_modified FROM inbox_candidates ORDER BY last_modified DESC, name").map_err(s)?;
+    let mut out: Vec<Candidate> = st.query_map([], |r| Ok(Candidate {
+        path: r.get(0)?, name: r.get(1)?, language: r.get(2)?, markers: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+        git_remote: r.get(4)?, last_modified: r.get(5)?, already_tracked: false, ignored: false, possible_match: None,
+    })).map_err(s)?.collect::<rusqlite::Result<_>>().map_err(s)?;
+    mark(conn, &mut out)?;
+    Ok(out)
+}
+
+/// True when the app's own inbox scan found this folder (adding it needs no separately approved root).
+pub fn in_inbox(conn: &Connection, normalized: &str) -> Result<bool, String> {
+    conn.query_row("SELECT COUNT(*) FROM inbox_candidates WHERE normalized_path=?1", [normalized], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxStatus { pub scanning: bool, pub last_scan: Option<i64>, pub note: String, pub roots: Vec<String>, pub drives: bool }
+
+pub fn inbox_status(conn: &Connection) -> Result<InboxStatus, String> {
+    let get = |k: &str| crate::projects::get_setting(conn, k);
+    Ok(InboxStatus {
+        scanning: INBOX_SCANNING.load(std::sync::atomic::Ordering::SeqCst),
+        last_scan: get("inbox.last_scan")?.and_then(|v| v.parse().ok()),
+        note: get("inbox.last_note")?.unwrap_or_default(),
+        roots: inbox_roots(conn)?.iter().map(|p| p.to_string_lossy().to_string()).collect(),
+        drives: get("scan.drives")?.as_deref() != Some("0"),
+    })
+}
+
+/// One full inbox scan on the caller's connection (the background thread has its own). Returns the number of new finds,
+/// or `None` when a scan is already running.
+pub fn run_inbox_scan(conn: &Connection) -> Result<Option<usize>, String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    if INBOX_SCANNING.swap(true, SeqCst) { return Ok(None); }
+    let result = (|| {
+        let roots = inbox_roots(conn)?;
+        let report = collect(&roots, &excludes(conn).map_err(|e| e.to_string())?);
+        let new = store_inbox(conn, &report.candidates)?;
+        let mut note = Vec::new();
+        if report.stopped_at.is_some() { note.push(format!("Stopped at {} results on one drive or folder; approve narrower folders in Discovery to see the rest.", DEEP_RESULTS)); }
+        if !report.too_deep.is_empty() { note.push(format!("{} folders deeper than {} levels were not opened.", report.too_deep.len(), DEEP_DEPTH)); }
+        if !report.missing.is_empty() { note.push(format!("Not found: {}.", report.missing.join(", "))); }
+        crate::projects::set_setting(conn, "inbox.last_scan", &now().to_string())?;
+        crate::projects::set_setting(conn, "inbox.last_note", &note.join(" "))?;
+        Ok(Some(new))
+    })();
+    INBOX_SCANNING.store(false, SeqCst);
+    result
 }
 
 pub fn history(conn: &Connection) -> rusqlite::Result<Vec<ScanHistory>> {
@@ -276,6 +405,9 @@ mod tests {
         fs::create_dir_all(root.join("lib/.git")).unwrap();
         fs::create_dir_all(root.join("app/nested")).unwrap();
         fs::write(root.join("app/nested/Cargo.toml"), "").unwrap();
+        fs::create_dir_all(root.join("Python313/Lib/test/sample")).unwrap(); // interpreter install: skipped whole
+        fs::write(root.join("Python313/python.exe"), "").unwrap();
+        fs::write(root.join("Python313/Lib/test/sample/pyproject.toml"), "").unwrap();
         let ex: HashSet<String> = DEFAULT_EXCLUDES.split(',').map(String::from).collect();
         let found = discover(&root, &ex);
         let names: Vec<_> = found.iter().map(|c| c.name.as_str()).collect();
@@ -317,6 +449,28 @@ mod tests {
         fs::remove_dir_all(&gone).unwrap();
         let all = scan_all(&c, false).unwrap();
         assert_eq!((all.candidates.len(), all.missing, all.stopped_at), (MAX_RESULTS, vec![gone_path], None));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inbox_scan_lists_new_folders_once_and_forgets_removed_ones() {
+        let (c, root) = (memory(), tmp("inbox"));
+        crate::projects::set_setting(&c, "scan.drives", "0").unwrap(); // keep the test off the real drives
+        for n in ["app", "tool"] { fs::create_dir_all(root.join(n)).unwrap(); fs::write(root.join(n).join("package.json"), "{}").unwrap(); }
+        fs::create_dir_all(root.join("AppData").join("cache")).unwrap(); fs::write(root.join("AppData/cache/package.json"), "{}").unwrap();
+        add_root(&c, &root.to_string_lossy()).unwrap();
+        assert_eq!(run_inbox_scan(&c).unwrap(), Some(2), "system folders such as AppData are skipped");
+        assert_eq!(run_inbox_scan(&c).unwrap(), Some(0), "a second scan reports nothing new");
+        crate::projects::ignore_candidate(&c, &root.join("tool").to_string_lossy()).unwrap();
+        let items = inbox(&c).unwrap();
+        assert_eq!(items.iter().map(|x| (x.name.as_str(), x.ignored)).collect::<Vec<_>>().len(), 2);
+        assert!(items.iter().any(|x| x.name == "tool" && x.ignored));
+        assert!(in_inbox(&c, &normalize_path(&root.join("app").to_string_lossy())).unwrap());
+        fs::remove_dir_all(root.join("app")).unwrap();
+        run_inbox_scan(&c).unwrap();
+        assert_eq!(inbox(&c).unwrap().len(), 1, "a deleted folder leaves the inbox");
+        let st = inbox_status(&c).unwrap();
+        assert!(!st.scanning && st.last_scan.is_some() && !st.drives);
         let _ = fs::remove_dir_all(&root);
     }
 

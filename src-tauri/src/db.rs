@@ -316,7 +316,15 @@ ALTER TABLE notes ADD COLUMN pos_x REAL;
 ALTER TABLE notes ADD COLUMN pos_y REAL;
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
+/// v5 projects inbox: what the automatic drive scan found (read-only), kept between runs.
+const V12: &str = "
+CREATE TABLE inbox_candidates (
+  normalized_path TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, language TEXT NOT NULL, markers TEXT NOT NULL DEFAULT '[]',
+  git_remote TEXT, last_modified INTEGER, first_seen INTEGER NOT NULL, seen_at INTEGER NOT NULL
+);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
 /// The schema version this build migrates to.
 pub fn schema_version() -> i64 { MIGRATIONS.len() as i64 }
 

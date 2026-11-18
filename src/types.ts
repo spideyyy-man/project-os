@@ -17,7 +17,11 @@ export interface ProjectInput {
   projectType: ProjectType; techStack: string; workspaceId: string | null; domainId: string | null; tags: string[];
   startDate: string | null; targetDate: string | null; path: string | null;
   githubUrl: string | null; liveUrl: string | null;
+  /** Create `path` when it does not exist yet. */
+  createFolder?: boolean;
 }
+/** The automatic drive scan: whether it is running, when it last finished, and what it could not cover. */
+export interface InboxStatus { scanning: boolean; lastScan: number | null; note: string; roots: string[]; drives: boolean }
 export interface Candidate {
   path: string; name: string; markers: string[]; language: string; gitRemote: string | null;
   lastModified: number | null; alreadyTracked: boolean; ignored: boolean; possibleMatch: string | null;

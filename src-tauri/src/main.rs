@@ -3,6 +3,7 @@
 mod activity;
 mod analytics;
 mod automation;
+mod autopreview;
 mod calendar;
 mod capture;
 mod claude;
@@ -69,6 +70,10 @@ fn with<T>(db: &State<Db>, f: impl FnOnce(&Connection) -> R<T>) -> R<T> {
     tauri::async_runtime::spawn_blocking(move || scan::scan_all(&db::open(&path).map_err(|e| e.to_string())?, deep)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command] fn add_discovered_project(candidate: Candidate, workspace_id: Option<String>, db: State<Db>) -> R<Project> { with(&db, |c| projects::add_discovered(c, &candidate, workspace_id.as_deref())) }
+#[tauri::command] fn inbox(db: State<Db>) -> R<Vec<Candidate>> { with(&db, scan::inbox) }
+#[tauri::command] fn inbox_status(db: State<Db>) -> R<scan::InboxStatus> { with(&db, scan::inbox_status) }
+/// Starts an inbox scan on its own connection (a drive scan takes minutes); `inbox-changed` is emitted when it ends.
+#[tauri::command] fn inbox_scan_now(app: AppHandle, db: State<Db>) { spawn_inbox_scan(app, db.1.clone()); }
 #[tauri::command] fn ignore_candidate(path: String, db: State<Db>) -> R<()> { with(&db, |c| projects::ignore_candidate(c, &path)) }
 #[tauri::command] fn unignore_candidate(path: String, db: State<Db>) -> R<()> { with(&db, |c| projects::unignore_candidate(c, &path)) }
 
@@ -414,6 +419,65 @@ fn watch_sessions(app: tauri::AppHandle, path: PathBuf) {
     });
 }
 
+fn spawn_inbox_scan(app: AppHandle, path: PathBuf) {
+    std::thread::spawn(move || inbox_scan_once(&app, &path));
+}
+
+fn inbox_scan_once(app: &AppHandle, path: &std::path::Path) {
+    let Ok(conn) = db::open(path) else { return };
+    let _ = tauri::Emitter::emit(app, "inbox-changed", serde_json::json!({ "scanning": true }));
+    match scan::run_inbox_scan(&conn) {
+        Ok(Some(new)) => {
+            if new > 0 { let _ = productivity::notify(&conn, "system", &format!("{new} new project folder{} found", if new == 1 { "" } else { "s" }), "Review them in the Projects inbox", "Projects", "low"); }
+            let _ = tauri::Emitter::emit(app, "inbox-changed", serde_json::json!({ "scanning": false, "new": new }));
+        }
+        Ok(None) => {} // another scan is running and will report
+        Err(e) => { eprintln!("inbox scan failed: {e}"); let _ = tauri::Emitter::emit(app, "inbox-changed", serde_json::json!({ "scanning": false, "error": e })); }
+    }
+}
+
+/// Rescans every fixed drive and approved folder for new projects: shortly after start, then every 30 minutes.
+fn watch_inbox(app: AppHandle, path: PathBuf) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(15)); // let the window load first
+        inbox_scan_once(&app, &path);
+        std::thread::sleep(std::time::Duration::from_secs(30 * 60 - 15));
+    });
+}
+
+/// Gives every project without a preview one: runs its dev server hidden when it has one, otherwise the static capture chain.
+/// One project at a time; checks every 5 minutes.
+fn watch_previews(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let db = app.state::<Db>();
+        let due = with(&db, |c| if autopreview::enabled(c)? { autopreview::due(c, util::now()) } else { Ok(vec![]) }).unwrap_or_else(|e| { eprintln!("automatic previews skipped: {e}"); vec![] });
+        for pid in due {
+            if !with(&db, autopreview::enabled).unwrap_or(false) { break; } // switched off mid-run
+            let outcome = auto_preview(&app, &pid);
+            if let Err(e) = &outcome { eprintln!("automatic preview for {pid}: {e}"); }
+            let _ = tauri::Emitter::emit(&app, "previews-changed", &pid);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(4 * 60));
+    });
+}
+
+fn auto_preview(app: &AppHandle, project_id: &str) -> R<capture::Capture> {
+    let db = app.state::<Db>();
+    if let Some((cmd, dir)) = with(&db, |c| autopreview::dev_command(c, project_id))? {
+        match autopreview::start(&cmd, &dir, std::time::Duration::from_secs(90)) {
+            Ok((server, url)) => {
+                autopreview::wait_healthy(&url, std::time::Duration::from_secs(45));
+                let r = capture_project(app, project_id, &capture::Hints { url: Some(url), ..Default::default() }, "auto");
+                drop(server); // stops the dev server's whole process tree
+                if r.as_ref().is_ok_and(|c| c.is_valid) { return r; }
+            }
+            Err(e) => eprintln!("dev server for {project_id}: {e}"), // falls through to a capture that needs nothing running
+        }
+    }
+    capture_project(app, project_id, &capture::Hints::default(), "auto")
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let (Some("--run-job"), Some(id)) = (args.get(1).map(String::as_str), args.get(2)) {
@@ -447,7 +511,12 @@ fn main() {
                 let _ = productivity::notify(&conn, "system", "Terminals from the last run were closed", "Their processes ended when Project OS exited", "", "low");
             }
             app.manage(Db(Mutex::new(conn), path.clone()));
-            watch_sessions(app.handle().clone(), path);
+            watch_sessions(app.handle().clone(), path.clone());
+            // PROJECT_OS_AUTOMATIC=0 (end-to-end tests) keeps the drive scan and automatic previews from running in the background.
+            if std::env::var("PROJECT_OS_AUTOMATIC").as_deref() != Ok("0") {
+                watch_inbox(app.handle().clone(), path);
+                watch_previews(app.handle().clone());
+            }
             tray(app)?;
             Ok(())
         })
@@ -467,7 +536,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_workspaces, create_workspace, rename_workspace, delete_workspace, list_domains, create_domain,
             list_projects, create_project, update_project, project_events, dashboard_stats, search, get_setting, set_setting,
-            add_scan_root, list_scan_roots, remove_scan_root, scan_history, scan_projects, add_discovered_project,
+            add_scan_root, list_scan_roots, remove_scan_root, scan_history, scan_projects, add_discovered_project, inbox, inbox_status, inbox_scan_now,
             ignore_candidate, unignore_candidate,
             list_phases, add_phase, delete_phase, suggest_roadmap, apply_roadmap,
             list_tasks, create_task, update_task, set_task_status, project_progress,
