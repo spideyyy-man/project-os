@@ -35,7 +35,7 @@ function Gate({ p, info, onOpen, entering }: { p: Project; info: Info | undefine
   );
 }
 
-/** Repository gates in forward depth. Selecting one flies through its portal (Immersive) or opens it directly. */
+/** Repository gates in a left-to-right row. Selecting one flies through its portal (Immersive) or opens it directly. */
 export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen: (id: string) => void; onError: (s: string) => void }) {
   const immersive = useImmersive3D();
   const [info, setInfo] = useState<Record<string, Info>>({});
@@ -109,7 +109,7 @@ export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen:
           <strong>{cur.name}</strong>
           <small><span className="mono">{curView.branch}</span> · {curView.local.t}{curView.sync ? ` · ${curView.sync}` : ""}</small>
         </div>
-        <span className="depth-hint">Scroll or ↑ ↓ to travel · Enter walks through the gate</span>
+        <span className="depth-hint">Scroll or ← → to move · Enter walks through the gate</span>
         <button className="primary-btn" aria-label={`Open repository ${cur.name}`} onClick={() => enter(focus)}>Enter <ArrowRight size={15} /></button>
       </div>}
     </div>
