@@ -106,7 +106,7 @@ export function TerminalDock({ projects, contextProjectId, defaultShell, open, s
             <TerminalPane key={current.id} info={current} focused={!!second && focus === "a"} onFocus={() => setFocus("a")} onError={onError} projectName={name(current.projectId)} />
             {second && <TerminalPane key={second.id} info={second} focused={focus === "b"} onFocus={() => setFocus("b")} onError={onError} projectName={name(second.projectId)} />}
           </div>
-        : <div className="dock-body term-empty"><div>Start a terminal with <b>+</b>, or open Claude Code from a project. Processes keep running when you change pages or hide the window.</div></div>)}
+        : <div className="dock-body term-empty"><div>Start a terminal with <b>+</b>. Dev servers started from a project's Preview tab run here too, and keep running when you change pages or hide the window.</div></div>)}
     </section>
   );
 }

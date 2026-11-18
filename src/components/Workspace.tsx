@@ -1,35 +1,93 @@
-import { useEffect, useState } from "react";
-import { Bot, Camera, Code2, ExternalLink, Film, Folder, GitBranch, Play, SlidersHorizontal, SquareTerminal, Timer } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Bot, ChevronDown, Code2, Folder, GitBranch, Play, Plus, RotateCcw, SlidersHorizontal, SquareTerminal, Timer } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Progress, Project, ProjectSummary, RunConfig, Session, Tool } from "../types";
 import { formatPercent, timeAgo } from "../lib";
 import { terminals } from "../terminals";
-import { TerminalPane, useTerminals } from "./TerminalDock";
+import { useTerminals } from "./TerminalDock";
 import { LineChart } from "./Charts";
-import { Empty } from "./ui";
 
-/** Claude sessions + launchers for the project overview: resume in the integrated terminal or externally, IDEs, terminals. */
-export function LaunchBar({ project, onError, onNotice, onTimer }: { project: Project; onError: (s: string) => void; onNotice: (s: string) => void; onTimer: () => void }) {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [tools, setTools] = useState<Tool[]>([]);
+/** Linked Claude sessions for the Work tab; Resume opens the session in a real terminal (Windows Terminal when installed). */
+export function ClaudeSessions({ project, onError, onNotice, onAll }: { project: Project; onError: (s: string) => void; onNotice: (s: string) => void; onAll: () => void }) {
+  const [sessions, setSessions] = useState<Session[] | null>(null);
   useEffect(() => {
     api.listSessions(project.id).then(s => setSessions(s.filter(x => x.links.some(l => l.projectId === project.id && l.status === "confirmed")))).catch(e => onError(errorMessage(e)));
+  }, [project.id, onError]);
+  const resume = (id: string) => api.launchClaude(project.id, id).then(() => onNotice("Claude opened in a terminal")).catch(e => onError(errorMessage(e)));
+  return (
+    <div className="panel">
+      <div className="panel-heading"><div><h3>Claude sessions</h3><p>{sessions === null ? "Loading…" : sessions.length ? "Most recent first" : "None linked to this project yet"}</p></div>{!!sessions?.length && <button className="link-btn" onClick={onAll}>All</button>}</div>
+      {sessions?.slice(0, 5).map(s => (
+        <div key={s.id} className="session-row">
+          <span className="session-main"><strong>{(s.summary || s.firstPrompt || "Untitled session").slice(0, 90)}</strong><small>{s.userMessages} prompts{s.endedAt ? ` · ${timeAgo(s.endedAt)}` : ""}</small></span>
+          <button className="secondary-btn tiny" disabled={!project.primaryPath} onClick={() => void resume(s.id)}><RotateCcw size={12} /> Resume</button>
+        </div>))}
+    </div>
+  );
+}
+
+/** Remembers which editor this project was last opened in (per viewer; falls back to the first detected editor). */
+const editorKey = (id: string) => `open.with.${id}`;
+const readEditor = (id: string) => { try { return localStorage.getItem(editorKey(id)); } catch { return null; } };
+const saveEditor = (id: string, tool: string) => { try { localStorage.setItem(editorKey(id), tool); } catch { /* storage unavailable: the choice lasts this visit */ } };
+
+/**
+ * Project header: where it lives, its branch and last activity, and the actions for working in it. Claude and the
+ * editors open as real applications; only the dev server runs inside Project OS (Preview tab).
+ */
+export function ProjectActions({ project, goTab, onError, onNotice, onTimer }: { project: Project; goTab: (tab: string) => void; onError: (s: string) => void; onNotice: (s: string) => void; onTimer: () => void }) {
+  const [summary, setSummary] = useState<ProjectSummary | null>(null);
+  const [configs, setConfigs] = useState<RunConfig[]>([]);
+  const [session, setSession] = useState<Session | null>(null);
+  const [tools, setTools] = useState<Tool[]>([]);
+  const [editor, setEditor] = useState<string | null>(() => readEditor(project.id));
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const terms = useTerminals();
+  useEffect(() => {
+    api.projectSummaries(project.id).then(s => setSummary(s[0] ?? null)).catch(e => onError(errorMessage(e)));
+    api.listRunConfigs(project.id).then(setConfigs).catch(e => onError(errorMessage(e)));
+    api.listSessions(project.id).then(s => setSession(s.find(x => x.links.some(l => l.projectId === project.id && l.status === "confirmed")) ?? null)).catch(e => onError(errorMessage(e)));
     api.detectTools().then(setTools).catch(() => setTools([]));
   }, [project.id, onError]);
+  useEffect(() => {
+    if (!menu) return;
+    const away = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    window.addEventListener("mousedown", away); window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc); };
+  }, [menu]);
   const run = (p: Promise<unknown>, ok: string) => p.then(() => onNotice(ok)).catch(e => onError(errorMessage(e)));
-  const noFolder = !project.primaryPath;
+  const hasFolder = !!project.primaryPath && summary?.folderExists !== false;
+  const approved = configs.find(c => c.approved);
+  const runningPreview = terms.find(t => t.kind === "preview" && t.projectId === project.id && t.running);
+  const ides = tools.filter(t => t.kind === "ide");
+  const current = ides.find(t => t.id === editor) ?? ides[0];
+  const open = (t: Tool) => { setMenu(false); if (t.kind === "ide") { setEditor(t.id); saveEditor(project.id, t.id); } void run(api.openWith(project.id, t.id), `Opened in ${t.name}`); };
+  const claude = (resume: string | null) => run(api.launchClaude(project.id, resume), resume ? "Resuming Claude in a terminal" : "Claude opened in a terminal");
+
   return (
-    <div className="panel" style={{ marginTop: 12 }}>
-      <div className="panel-heading"><div><h3>Open with</h3><p>{noFolder ? "Link a local folder to enable terminals, Claude Code, Git and previews" : "Your installed editors and terminals, the work timer, and linked Claude sessions"}</p></div></div>
-      <div className="btn-row">
-        <button className="secondary-btn tiny" disabled={noFolder} onClick={onTimer}><Timer size={13} /> Start timer</button>
-        {tools.map(t => <button key={t.id} className="secondary-btn tiny" disabled={noFolder} onClick={() => run(api.openWith(project.id, t.id), `Opened in ${t.name}`)}>{t.kind === "ide" ? <Code2 size={13} /> : <ExternalLink size={13} />} {t.name}</button>)}
+    <div className="project-actions-wrap">
+      <div className="project-meta">
+        <span className="mono" title={project.primaryPath ?? ""}>{project.primaryPath ? (summary?.folderExists === false ? "Folder missing: edit the project to relink it" : project.primaryPath) : "No local folder linked"}</span>
+        {summary?.branch && <span className="mono"><GitBranch size={11} /> {summary.branch}</span>}
+        <span>{summary?.lastActivity ? `Last worked ${timeAgo(summary.lastActivity)}` : "No recorded activity"}</span>
       </div>
-      {sessions.length > 0 && <div style={{ marginTop: 12 }}>
-        <small className="eyebrow">LINKED CLAUDE SESSIONS</small>
-        {sessions.slice(0, 5).map(s => <div key={s.id} className="attn-row"><span style={{ minWidth: 0 }}><strong style={{ fontSize: 11 }}>{(s.summary || s.firstPrompt || "Untitled session").slice(0, 90)}</strong><small> · {s.userMessages} prompts · {s.endedAt ? timeAgo(s.endedAt) : ""} · <span className="mono">{s.id.slice(0, 8)}</span></small></span>
-          <span className="row-actions"><button className="secondary-btn tiny" onClick={() => run(terminals.claude(project.id, s.id), "Resuming in the terminal panel")}>Resume here</button>
-            <button className="secondary-btn tiny" onClick={() => run(api.launchClaude(project.id, s.id), "Opened in an external terminal")}>External</button></span></div>)}
+      {hasFolder && <div className="project-actions">
+        <button className="primary-btn tiny" title={session ? session.summary || session.firstPrompt : "Start Claude Code in this folder"} onClick={() => void claude(session?.id ?? null)}><Bot size={14} /> {session ? "Resume Claude" : "Open Claude"}</button>
+        {session && <button className="secondary-btn tiny" title="New Claude session" aria-label="New Claude session" onClick={() => void claude(null)}><Plus size={13} /></button>}
+        {tools.length > 0 && <div className="split-btn" ref={menuRef}>
+          {current && <button className="secondary-btn tiny" onClick={() => open(current)}><Code2 size={13} /> {current.name}</button>}
+          <button className="secondary-btn tiny" aria-haspopup="menu" aria-expanded={menu} aria-label="Open with another app" onClick={() => setMenu(m => !m)}><ChevronDown size={13} />{!current && " Open with"}</button>
+          {menu && <div className="pop-menu" role="menu">
+            {tools.map(t => <button key={t.id} role="menuitem" onClick={() => open(t)}>{t.kind === "ide" ? <Code2 size={13} /> : <SquareTerminal size={13} />} {t.name}</button>)}
+            <button role="menuitem" onClick={() => { setMenu(false); void run(api.openProjectFolder(project.id), "Folder opened"); }}><Folder size={13} /> File Explorer</button>
+          </div>}
+        </div>}
+        {runningPreview ? <button className="secondary-btn tiny" onClick={() => goTab("preview")}><Play size={13} /> {runningPreview.title} running</button>
+          : approved && <button className="secondary-btn tiny" onClick={() => void run(terminals.preview(approved.id), `Started ${approved.name}`)}><Play size={13} /> Run</button>}
+        <button className="secondary-btn tiny" title="Open folder" aria-label="Open folder" onClick={() => void run(api.openProjectFolder(project.id), "Folder opened")}><Folder size={13} /></button>
+        <button className="secondary-btn tiny" title="Start work timer" aria-label="Start work timer" onClick={onTimer}><Timer size={13} /></button>
       </div>}
     </div>
   );
@@ -58,73 +116,6 @@ export function ProgressPanel({ project, progress, onChanged, onError }: { proje
         <div className="btn-row"><button className="primary-btn tiny" onClick={() => void save()}>Save</button><button className="secondary-btn tiny" onClick={() => { setTw(""); setOv(""); }}>Reset to defaults</button></div>
       </div>}
       {series.length > 1 && <div style={{ marginTop: 12 }}><LineChart label="Progress history" labels={series.map(h => h[0])} series={[{ name: "Displayed", color: "var(--accent-strong)", values: series.map(h => Math.round(h[2] ?? 0)) }, { name: "Automatic", color: "var(--accent-2)", values: series.map(h => Math.round(h[1] ?? 0)) }]} /><p className="hint">History has a point for each day the project's progress was calculated.</p></div>}
-    </div>
-  );
-}
-
-/** The project's own terminals, shown inline in the workspace (the same processes appear in the bottom panel). */
-export function ProjectTerminals({ project, onError }: { project: Project; onError: (s: string) => void }) {
-  const list = useTerminals().filter(t => t.projectId === project.id);
-  const [sel, setSel] = useState<string | null>(null);
-  const cur = list.find(t => t.id === sel) ?? list[list.length - 1];
-  if (!project.primaryPath) return <Empty icon={<SquareTerminal size={20} />} title="No local folder" body="Terminals open in the project's folder; link one to this project first." />;
-  return (
-    <div>
-      <div className="toolbar-row">
-        <button className="primary-btn tiny" onClick={() => terminals.shell("powershell", project.id).catch(e => onError(errorMessage(e)))}><SquareTerminal size={13} /> PowerShell</button>
-        <button className="secondary-btn tiny" onClick={() => terminals.shell("cmd", project.id).catch(e => onError(errorMessage(e)))}>Command Prompt</button>
-        <button className="secondary-btn tiny" onClick={() => terminals.claude(project.id, null).catch(e => onError(errorMessage(e)))}><Bot size={13} /> Claude Code</button>
-        {list.map(t => <button key={t.id} className={`dock-tab${t.id === cur?.id ? " active" : ""}`} onClick={() => setSel(t.id)}><span className={`dot ${t.running ? "ok" : ""}`} /> {t.title}</button>)}
-      </div>
-      {cur ? <div style={{ height: "55vh", border: "1px solid var(--border)", borderRadius: 10, overflow: "hidden", display: "flex" }}><TerminalPane key={cur.id} info={cur} onError={onError} /></div>
-        : <Empty icon={<SquareTerminal size={20} />} title="No terminals for this project" body="Start one above. It keeps running when you leave this page." />}
-    </div>
-  );
-}
-
-/**
- * Workspace header strip: where the project lives, its branch and last real activity, and the primary actions that
- * apply to it right now. Actions that are unavailable for this project are not shown.
- */
-export function WorkspaceBar({ project, goTab, onError, onNotice }: { project: Project; goTab: (tab: string) => void; onError: (s: string) => void; onNotice: (s: string) => void }) {
-  const [summary, setSummary] = useState<ProjectSummary | null>(null);
-  const [configs, setConfigs] = useState<RunConfig[]>([]);
-  const [session, setSession] = useState<Session | null>(null);
-  const [shell, setShell] = useState("powershell");
-  const [capturing, setCapturing] = useState(false);
-  const [render, setRender] = useState(false);
-  const terms = useTerminals();
-  useEffect(() => {
-    api.projectSummaries(project.id).then(s => setSummary(s[0] ?? null)).catch(e => onError(errorMessage(e)));
-    api.listRunConfigs(project.id).then(setConfigs).catch(e => onError(errorMessage(e)));
-    api.listSessions(project.id).then(s => setSession(s.find(x => x.links.some(l => l.projectId === project.id && l.status === "confirmed")) ?? null)).catch(e => onError(errorMessage(e)));
-    api.getSetting("terminal.default_shell").then(v => v && setShell(v)).catch(() => undefined);
-    api.listPreviews(project.id).then(c => setRender(["video-frame", "generated-image"].includes(c.find(x => x.isValid)?.captureType ?? ""))).catch(() => setRender(false));
-  }, [project.id, onError]);
-  const run = (p: Promise<unknown>, ok: string) => p.then(() => onNotice(ok)).catch(e => onError(errorMessage(e)));
-  const hasFolder = !!project.primaryPath && summary?.folderExists !== false;
-  const approved = configs.find(c => c.approved);
-  const runningPreview = terms.find(t => t.kind === "preview" && t.projectId === project.id && t.running);
-  const capture = () => { setCapturing(true); api.capturePreview(project.id).then(c => c.isValid ? onNotice(`Preview captured: ${c.sourceDescription}`) : onError(`Capture failed: ${c.error ?? "unknown reason"}`)).catch(e => onError(errorMessage(e))).finally(() => setCapturing(false)); };
-  return (
-    <div className="workspace-bar">
-      <div className="workspace-meta">
-        <span title={project.primaryPath ?? ""}><small>LOCATION</small><b className="mono">{project.primaryPath ? (summary?.folderExists === false ? "Folder missing — edit the project to relink it" : project.primaryPath) : "No local folder linked"}</b></span>
-        <span><small>BRANCH</small><b className="mono">{summary?.branch ?? (hasFolder ? "No Git repository" : "—")}</b></span>
-        <span><small>LAST ACTIVITY</small><b>{summary?.lastActivity ? `${timeAgo(summary.lastActivity)} · ${summary.lastActivityKind}` : "Nothing recorded yet"}</b></span>
-      </div>
-      {hasFolder && <div className="workspace-actions">
-        {runningPreview ? <button className="primary-btn tiny" onClick={() => goTab("preview")}><Play size={13} /> {runningPreview.title} running</button>
-          : approved && <button className="primary-btn tiny" onClick={() => run(terminals.preview(approved.id), `Started ${approved.name}`)}><Play size={13} /> Run {approved.name}</button>}
-        {session ? <button className={approved || runningPreview ? "secondary-btn tiny" : "primary-btn tiny"} title={session.summary || session.firstPrompt} onClick={() => run(terminals.claude(project.id, session.id), "Resuming the latest Claude session")}><Bot size={13} /> Resume Claude</button>
-          : <button className="secondary-btn tiny" onClick={() => run(terminals.claude(project.id, null), "Claude Code started in the terminal panel")}><Bot size={13} /> Start Claude</button>}
-        <button className="secondary-btn tiny" onClick={() => run(terminals.shell(shell, project.id), "Terminal opened")}><SquareTerminal size={13} /> Terminal</button>
-        <button className="secondary-btn tiny" disabled={capturing} onClick={capture}><Camera size={13} /> {capturing ? "Capturing…" : "Capture preview"}</button>
-        {render && <button className="secondary-btn tiny" onClick={() => api.openLatestRender(project.id).then(f => onNotice(`Opened ${f}`)).catch(e => onError(errorMessage(e)))}><Film size={13} /> Open latest render</button>}
-        <button className="secondary-btn tiny" onClick={() => run(api.openProjectFolder(project.id), "Folder opened")}><Folder size={13} /> Open folder</button>
-        <button className="secondary-btn tiny" onClick={() => goTab("git")}><GitBranch size={13} /> {summary?.branch ? "Commit changes" : "Set up Git"}</button>
-        {!approved && !runningPreview && <button className="secondary-btn tiny" onClick={() => goTab("preview")}><Play size={13} /> Set up a run command</button>}
-      </div>}
     </div>
   );
 }

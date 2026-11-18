@@ -209,7 +209,7 @@ fn auto_create_with(conn: &Connection, home: Option<&str>, system: &[String]) ->
             name: name.clone(), description: "Created automatically when a Claude Code session started in this folder".into(),
             status: "active".into(), priority: "medium".into(), project_type: "other".into(), tech_stack: language,
             workspace_id: Some("ws-personal".into()), domain_id: None, tags: vec![], start_date: None, target_date: None,
-            path: Some(root.to_string_lossy().to_string()), github_url: None, live_url: None,
+            path: Some(root.to_string_lossy().to_string()), github_url: None, live_url: None, create_folder: false,
         };
         let p = crate::projects::create_project(conn, &input)?;
         crate::projects::event(conn, &p.id, "auto-created", &format!("Registered automatically from Claude session {}", &sid[..sid.len().min(8)])).map_err(e)?;
@@ -279,7 +279,18 @@ pub fn launch_command_line(dir: &str, claude: &str, resume: Option<&str>) -> R<S
     Ok(format!("/C start \"Claude Code\" /D \"{dir}\" cmd /K \"\"{claude}\"{resume}\""))
 }
 
-/// Opens a visible terminal in the project's folder. Project OS does not control the session afterwards.
+/// Windows Terminal arguments: a new tab in the folder running `cmd /K claude [--resume id]` (cmd keeps the tab open when
+/// Claude exits). Windows Terminal splits its command line at `;` and quotes would be re-parsed, so both are refused.
+pub fn wt_args(dir: &str, claude: &str, resume: Option<&str>) -> R<Vec<String>> {
+    if [dir, claude].iter().any(|s| s.contains([';', '"', '\n', '\r'])) { return Err("This path cannot be passed safely to Windows Terminal".into()); }
+    if let Some(id) = resume { if !is_uuid(id) { return Err("Invalid session id".into()); } }
+    let mut v: Vec<String> = ["-w", "new", "-d", dir, "--title", "Claude Code", "cmd", "/K", claude].iter().map(|s| s.to_string()).collect();
+    if let Some(id) = resume { v.extend(["--resume".to_string(), id.to_string()]); }
+    Ok(v)
+}
+
+/// Opens Claude Code in a real terminal in the project's folder: Windows Terminal when installed, otherwise a console
+/// window. Project OS does not control the session afterwards.
 pub fn launch(conn: &Connection, project_id: &str, resume: Option<&str>) -> R<()> {
     let dir = project_dir(conn, project_id)?;
     if let Some(id) = resume {
@@ -288,6 +299,13 @@ pub fn launch(conn: &Connection, project_id: &str, resume: Option<&str>) -> R<()
     }
     let claude = crate::projects::get_setting(conn, "automation.claude_path")?.filter(|s| !s.trim().is_empty())
         .or_else(resolve_claude).ok_or("Could not find claude on PATH; set its full path in Settings")?;
+    let wt = crate::terminal::which("wt").and_then(|wt| Some((wt, wt_args(&dir.to_string_lossy(), &claude, resume).ok()?)));
+    if let Some((wt, args)) = wt {
+        if std::process::Command::new(wt).args(args).current_dir(&dir).spawn().is_ok() {
+            crate::projects::event(conn, project_id, "claude", if resume.is_some() { "Resumed a Claude Code session" } else { "Opened Claude Code" }).map_err(e)?;
+            return Ok(());
+        } // a broken Windows Terminal install falls back to the console window below
+    }
     let line = launch_command_line(&dir.to_string_lossy(), &claude, resume)?;
     #[cfg(windows)]
     {
@@ -495,6 +513,12 @@ long text
         assert!(launch_command_line("D:\\%PATH%", exe, None).is_err());
         assert!(launch_command_line("D:\\dev", exe, Some("x & calc")).is_err());
         assert!(launch_command_line("D:\\dev", exe, Some("11111111-2222-3333-4444-555555555555")).unwrap().ends_with("--resume 11111111-2222-3333-4444-555555555555\""));
+        // Windows Terminal: separate arguments, no command string; `;` would split the tab command
+        let id = "11111111-2222-3333-4444-555555555555";
+        assert_eq!(wt_args("D:\\dev\\my app", exe, Some(id)).unwrap(),
+            ["-w", "new", "-d", "D:\\dev\\my app", "--title", "Claude Code", "cmd", "/K", exe, "--resume", id].map(String::from).to_vec());
+        assert!(wt_args("D:\\dev;calc", exe, None).is_err());
+        assert!(wt_args("D:\\dev", exe, Some("not-a-uuid")).is_err());
     }
 }
 

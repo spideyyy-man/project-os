@@ -26,7 +26,8 @@ export function ProjectModal({ initial, workspaces, domains, defaultWorkspaceId,
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const next = { ...form, tags: parseTags(tagText), techStack: form.techStack ?? "", description: form.description ?? "" };
+    // New projects create their folder by default; edits only when ticked.
+    const next = { ...form, createFolder: form.createFolder ?? !initial, tags: parseTags(tagText), techStack: form.techStack ?? "", description: form.description ?? "" };
     const found = validateProject(next);
     setErrors(found);
     if (Object.keys(found).length) return;
@@ -63,6 +64,8 @@ export function ProjectModal({ initial, workspaces, domains, defaultWorkspaceId,
         </div>
         <label>Tags (comma separated)<input value={tagText} onChange={e => setTagText(e.target.value)} placeholder="client, internal" />{err("tags")}</label>
         <label>Local folder path<input {...text("path")} placeholder="D:/spideyy/Software Development/my-project" /></label>
+        {form.path?.trim() && <label className="check-row" title="Nothing happens if the folder already exists">
+          <input type="checkbox" checked={form.createFolder ?? !initial} onChange={e => set("createFolder", e.target.checked)} /> Create this folder if it does not exist</label>}
         <div className="form-row">
           <label>Status<select value={form.status} onChange={e => set("status", e.target.value as ProjectInput["status"])}><option value="active">Active</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="archived">Archived</option></select></label>
           <label>Priority<select value={form.priority} onChange={e => set("priority", e.target.value as ProjectInput["priority"])}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="critical">Critical</option></select></label>

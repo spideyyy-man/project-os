@@ -182,6 +182,9 @@ pub fn detect_tools() -> Vec<Tool> {
     let idea = glob_jetbrains(std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("JetBrains")))
         .into_iter().chain(glob_jetbrains(std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs")))).last()
         .or_else(|| env_path("LOCALAPPDATA", "JetBrains\\Toolbox\\scripts\\idea.cmd")).or_else(|| which("idea64"));
+    push("cursor", "Cursor", "ide", env_path("LOCALAPPDATA", "Programs\\cursor\\Cursor.exe"));
+    push("windsurf", "Windsurf", "ide", env_path("LOCALAPPDATA", "Programs\\Windsurf\\Windsurf.exe"));
+    push("antigravity", "Antigravity", "ide", env_path("LOCALAPPDATA", "Programs\\Antigravity\\Antigravity.exe"));
     push("intellij", "IntelliJ IDEA", "ide", idea);
     push("wt", "Windows Terminal", "terminal", which("wt"));
     push("pwsh", "PowerShell 7", "terminal", which("pwsh"));

@@ -32,6 +32,9 @@ pub struct ProjectInput {
     pub project_type: String, pub tech_stack: String, pub workspace_id: Option<String>, pub domain_id: Option<String>,
     pub tags: Vec<String>, pub start_date: Option<String>, pub target_date: Option<String>,
     pub path: Option<String>, pub github_url: Option<String>, pub live_url: Option<String>,
+    /// Create `path` when it does not exist yet (new projects started from Project OS).
+    #[serde(default)]
+    pub create_folder: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -168,6 +171,11 @@ fn apply_relations(conn: &Connection, id: &str, i: &ProjectInput) -> R<()> {
         let n = normalize_path(path);
         let owner: Option<String> = conn.query_row("SELECT project_id FROM project_locations WHERE normalized_path=?1", [&n], |r| r.get(0)).optional().map_err(e)?;
         if owner.as_deref().is_some_and(|o| o != id) { return Err("This folder is already assigned to another project".into()); }
+        let dir = std::path::Path::new(path);
+        if i.create_folder && !dir.exists() {
+            if !dir.is_absolute() { return Err("Use a full folder path, such as D:/projects/my-app".into()); }
+            std::fs::create_dir_all(dir).map_err(|x| format!("Could not create the folder: {x}"))?;
+        }
         conn.execute("DELETE FROM project_locations WHERE project_id=?1", [id]).map_err(e)?;
         conn.execute("INSERT INTO project_locations(project_id,path,normalized_path,is_primary) VALUES(?1,?2,?3,1)", params![id, path, n]).map_err(e)?;
     } else {
@@ -228,7 +236,9 @@ pub fn add_discovered(conn: &Connection, c: &Candidate, workspace_id: Option<&st
     let mut roots = conn.prepare("SELECT normalized_path FROM scan_roots").map_err(e)?;
     let inside = roots.query_map([], |r| r.get::<_, String>(0)).map_err(e)?
         .filter_map(Result::ok).any(|r| real_n == r || real_n.starts_with(&format!("{r}\\")));
-    if !inside { return Err("Folder is not inside an approved scan location".into()); }
+    // The app's own inbox scan (fixed drives) counts as approval for the folders it found.
+    let found = crate::scan::in_inbox(conn, &n)? || crate::scan::in_inbox(conn, &real_n)?;
+    if !inside && !found { return Err("Folder is not inside an approved scan location".into()); }
     let exists: Option<String> = conn.query_row("SELECT project_id FROM project_locations WHERE normalized_path=?1", [&n], |r| r.get(0)).optional().map_err(e)?;
     if exists.is_some() { return Err("This folder is already tracked".into()); }
     let input = ProjectInput {
@@ -236,7 +246,7 @@ pub fn add_discovered(conn: &Connection, c: &Candidate, workspace_id: Option<&st
         priority: "medium".into(), project_type: "other".into(), tech_stack: c.language.clone(),
         workspace_id: workspace_id.map(String::from).or(Some("ws-personal".into())), domain_id: None, tags: vec![],
         start_date: None, target_date: None, path: Some(c.path.clone()),
-        github_url: c.git_remote.clone().filter(|r| r.starts_with("http") || r.starts_with("git@")), live_url: None,
+        github_url: c.git_remote.clone().filter(|r| r.starts_with("http") || r.starts_with("git@")), live_url: None, create_folder: false,
     };
     let p = create_project(conn, &input)?;
     conn.execute("DELETE FROM ignored_candidates WHERE normalized_path=?1", [&n]).map_err(e)?;
@@ -316,7 +326,9 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
         // v3
         "preview.auto_minutes", "preview.apps", "ui.sidebar", "env.video_player",
         // v4
-        "claude.auto_projects"];
+        "claude.auto_projects",
+        // v5
+        "scan.drives", "inbox.last_scan", "inbox.last_note", "preview.auto_run"];
     if !ALLOWED.contains(&key) { return Err(format!("Unknown setting: {key}")); }
     if value.len() > 2000 { return Err("Setting value too long".into()); }
     if key == "automation.permission" { one_of("automation policy", value, crate::automation::POLICIES)?; }
@@ -350,7 +362,7 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
 pub fn tests_input(name: &str) -> ProjectInput {
     ProjectInput { name: name.into(), description: "".into(), status: "active".into(), priority: "medium".into(), project_type: "web".into(),
         tech_stack: "".into(), workspace_id: Some("ws-personal".into()), domain_id: None, tags: vec![], start_date: None, target_date: None,
-        path: None, github_url: None, live_url: None }
+        path: None, github_url: None, live_url: None, create_folder: false }
 }
 
 #[cfg(test)]
@@ -374,6 +386,26 @@ mod tests {
         let u = update_project(&c, &p.id, &i).unwrap();
         assert_eq!((u.name.as_str(), u.status.as_str(), u.tags.len()), ("Alpha 2", "paused", 0));
         assert_eq!(project_events(&c, &p.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn create_folder_makes_a_missing_folder_only_when_asked() {
+        let c = memory();
+        let base = std::env::temp_dir().join(format!("projos-new-{}", uuid::Uuid::new_v4()));
+        let (a, b) = (base.join("a"), base.join("b"));
+        let mut i = input("Fresh");
+        i.path = Some(a.to_string_lossy().to_string());
+        create_project(&c, &i).unwrap();
+        assert!(!a.exists(), "without create_folder nothing is created");
+        i.name = "Clash".into(); i.create_folder = true;
+        assert!(create_project(&c, &i).is_err(), "the folder already belongs to Fresh");
+        assert!(!a.exists(), "a rejected project creates no folder");
+        i.name = "Fresh B".into(); i.path = Some(b.to_string_lossy().to_string());
+        create_project(&c, &i).unwrap();
+        assert!(b.is_dir());
+        i.name = "Relative".into(); i.path = Some("relative/folder".into());
+        assert!(create_project(&c, &i).is_err(), "relative paths are refused");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

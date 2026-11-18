@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Folder, FolderSearch, LayoutList, Plus, Search } from "lucide-react";
+import { Folder, Inbox as InboxIcon, LayoutList, Plus, Search } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { api, errorMessage } from "../api";
 import type { Capture, Project, ProjectSummary } from "../types";
 import { initials, timeAgo } from "../lib";
@@ -62,8 +63,8 @@ function Card({ item, server, onOpen, refFn, flat }: { item: DepthItem; server: 
   );
 }
 
-export function ProjectsDepth({ projects, onOpen, onNew, onDiscover, onList, onError }: {
-  projects: Project[]; onOpen: (id: string) => void; onNew: () => void; onDiscover: () => void; onList: () => void; onError: (s: string) => void;
+export function ProjectsDepth({ projects, inboxCount, onOpen, onNew, onDiscover, onList, onError }: {
+  projects: Project[]; inboxCount: number; onOpen: (id: string) => void; onNew: () => void; onDiscover: () => void; onList: () => void; onError: (s: string) => void;
 }) {
   const motion = useMotionLevel();
   const immersive = useImmersive3D();
@@ -72,7 +73,11 @@ export function ProjectsDepth({ projects, onOpen, onNew, onDiscover, onList, onE
   const [query, setQuery] = useState("");
   const terms = useTerminals();
   const load = useCallback(() => Promise.all([api.projectSummaries(), api.latestPreviews()]).then(([s, c]) => { setSummaries(s); setCaptures(c); }).catch(e => onError(errorMessage(e))), [onError]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    const un = listen("previews-changed", () => void load()); // an automatic preview finished
+    return () => { void un.then(f => f()); };
+  }, [load]);
 
   const items: DepthItem[] = useMemo(() => orderByActivity(projects, summaries).map(p => ({
     project: p, summary: summaries.find(s => s.projectId === p.id) ?? null, capture: captures.find(c => c.projectId === p.id) ?? null,
@@ -123,14 +128,14 @@ export function ProjectsDepth({ projects, onOpen, onNew, onDiscover, onList, onE
       </div>
       <div className="btn-row">
         <button className="secondary-btn" onClick={onList} title="Filters, list and board views"><LayoutList size={15} /> List & filters</button>
-        <button className="secondary-btn" onClick={onDiscover}><FolderSearch size={15} /> Discover</button>
+        <button className={inboxCount ? "primary-btn" : "secondary-btn"} onClick={onDiscover} title="Project folders found on your drives"><InboxIcon size={15} /> Inbox{inboxCount ? ` (${inboxCount})` : ""}</button>
         <button className="primary-btn" onClick={onNew}><Plus size={16} /> New project</button>
       </div>
     </div>
   );
 
-  if (projects.length === 0) return <div className="depth-page">{header}<Empty icon={<Folder size={20} />} title="No projects yet" body="Register a project by hand, or discover existing folders in an approved directory.">
-    <button className="primary-btn small" onClick={onNew}><Plus size={14} /> New project</button><button className="secondary-btn small" onClick={onDiscover}>Discover</button></Empty></div>;
+  if (projects.length === 0) return <div className="depth-page">{header}<Empty icon={<Folder size={20} />} title="No projects yet" body={inboxCount ? "Your drives were scanned. Review the folders that were found and add the real projects." : "Your drives are scanned automatically; found folders appear in the inbox. You can also create a project by hand."}>
+    <button className="primary-btn small" onClick={onNew}><Plus size={14} /> New project</button><button className="secondary-btn small" onClick={onDiscover}>Review found folders{inboxCount ? ` (${inboxCount})` : ""}</button></Empty></div>;
 
   if (!immersive) return (
     <div className="depth-page">{header}
@@ -156,8 +161,7 @@ export function ProjectsDepth({ projects, onOpen, onNew, onDiscover, onList, onE
           <strong>{cur.project.name}</strong>
           <small>{cur.summary?.lastActivity ? `${timeAgo(cur.summary.lastActivity)} · ${cur.summary.lastActivityKind}` : "No recorded activity"}</small>
         </div>
-        <span className="depth-hint">Scroll or ↑ ↓ to travel · Enter opens · Hover a card for details</span>
-        <button className="primary-btn" aria-label={`Open ${cur.project.name}`} onClick={() => control.current?.open(focus)}>Enter <ArrowRight size={15} /></button>
+        <span className="depth-hint">Scroll or ↑ ↓ to travel · Click a card or press Enter to open</span>
       </div>}
     </div>
   );

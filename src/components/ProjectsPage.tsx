@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Bot, Flag, Folder, FolderSearch, LayoutGrid, List, Plus, Search, SquareKanban, Layers } from "lucide-react";
+import { Bot, Flag, Folder, Inbox as InboxIcon, LayoutGrid, List, Plus, Search, SquareKanban, Layers } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Milestone, Project, ProjectStatus, Session } from "../types";
 import { initials, timeAgo, toInput, todayISO } from "../lib";
@@ -47,7 +47,7 @@ function Card({ p, x, onOpen }: { p: Project; x: Extra; onOpen: () => void }) {
   );
 }
 
-export function ProjectsPage({ projects, onOpen, onNew, onDiscover, onDepth, onChanged, onError }: { projects: Project[]; onOpen: (id: string) => void; onNew: () => void; onDiscover: () => void; onDepth: () => void; onChanged: () => void; onError: (s: string) => void }) {
+export function ProjectsPage({ projects, inboxCount, onOpen, onNew, onDiscover, onDepth, onChanged, onError }: { projects: Project[]; inboxCount: number; onOpen: (id: string) => void; onNew: () => void; onDiscover: () => void; onDepth: () => void; onChanged: () => void; onError: (s: string) => void }) {
   const [view, setView] = useState<"grid" | "list" | "kanban">(() => { try { return (localStorage.getItem("projects.view") as "grid") || "grid"; } catch { return "grid"; } });
   const [f, setF] = useState<Filters>({ q: "", status: "", priority: "", type: "", stack: "", tag: "", sort: "updated" });
   const [x, setX] = useState<Extra>({ progress: {}, nextMilestone: {}, session: {} });
@@ -75,7 +75,7 @@ export function ProjectsPage({ projects, onOpen, onNew, onDiscover, onDepth, onC
   return (
     <div className="page-wrap">
       <div className="page-heading"><div><div className="eyebrow">PORTFOLIO</div><h1>Projects</h1><p>Status is your call; progress is calculated from tasks and milestones.</p></div>
-        <div className="btn-row"><button className="secondary-btn" onClick={onDepth}><Layers size={15} /> Depth view</button><button className="secondary-btn" onClick={onDiscover}><FolderSearch size={15} /> Discover folders</button><button className="primary-btn" onClick={onNew}><Plus size={16} /> New project</button></div></div>
+        <div className="btn-row"><button className="secondary-btn" onClick={onDepth}><Layers size={15} /> Depth view</button><button className={inboxCount ? "primary-btn" : "secondary-btn"} onClick={onDiscover} title="Project folders found on your drives"><InboxIcon size={15} /> Inbox{inboxCount ? ` (${inboxCount})` : ""}</button><button className="primary-btn" onClick={onNew}><Plus size={16} /> New project</button></div></div>
       <div className="toolbar-row">
         <div className="search-box" style={{ minWidth: 220 }}><Search size={15} /><input value={f.q} onChange={e => setF({ ...f, q: e.target.value })} placeholder="Search name, tag, stack, folder…" aria-label="Filter projects" /></div>
         {sel("status", "Any status", STATUSES.map(s => [s, STATUS_LABEL[s]]))}
@@ -88,7 +88,7 @@ export function ProjectsPage({ projects, onOpen, onNew, onDiscover, onDepth, onC
           {([["grid", LayoutGrid], ["list", List], ["kanban", SquareKanban]] as const).map(([v, I]) => <button key={v} role="radio" aria-checked={view === v} aria-label={`${v} view`} onClick={() => setView(v)}><I size={13} /></button>)}</div>
         <span className="result-count">{shown.length} PROJECTS</span>
       </div>
-      {projects.length === 0 ? <Empty icon={<Folder size={20} />} title="No projects yet" body="Register a project by hand, or discover existing folders in an approved directory."><button className="primary-btn small" onClick={onNew}><Plus size={14} /> New project</button><button className="secondary-btn small" onClick={onDiscover}>Discover</button></Empty>
+      {projects.length === 0 ? <Empty icon={<Folder size={20} />} title="No projects yet" body={inboxCount ? "Your drives were scanned. Review the folders that were found and add the real projects." : "Your drives are scanned automatically; found folders appear in the inbox. You can also create a project by hand."}><button className="primary-btn small" onClick={onNew}><Plus size={14} /> New project</button><button className="secondary-btn small" onClick={onDiscover}>Review found folders{inboxCount ? ` (${inboxCount})` : ""}</button></Empty>
         : shown.length === 0 ? <Empty icon={<Search size={20} />} title="No matching projects" body="Clear a filter or change the workspace." />
         : view === "grid" ? <div className="project-grid three">{shown.map(p => <Card key={p.id} p={p} x={x} onOpen={() => onOpen(p.id)} />)}</div>
         : view === "list" ? <div className="panel" style={{ padding: 0 }}><table className="data-table"><thead><tr><th>Project</th><th>Status</th><th>Priority</th><th>Progress</th><th>Stack</th><th>Target</th><th>Next milestone</th><th>Updated</th></tr></thead><tbody>
