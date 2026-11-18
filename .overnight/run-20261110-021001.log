@@ -1,1 +1,41 @@
 [overnight] start 10-11-2026  2:10:01.70 (Pro / sonnet) 
+Phase 0 is finished and Stage 1 is built and committed locally in two commits. Nothing was pushed, and `hab`, `limra` and `system-command-center` were not touched. I never saw the UI render: there was no interactive desktop, the Playwright connection timed out, and the screenshot came out black.
+
+**Checks I ran**
+
+| Check | Result |
+|---|---|
+| `cargo test` | 23 passed |
+| `cargo check` / `cargo build` | clean, no warnings |
+| `npx tsc --noEmit` | clean |
+| `npm test` (vitest) | 6 passed |
+| `npm run build` | passed |
+| Launch debug exe with the vite dev server | stayed running; the SQLite database was created in `%APPDATA%\dev.spideyy\projectos` |
+
+**What I found in the scaffold**
+- `main.rs` didn't compile: it was missing the `tauri::Manager` import.
+- There was no `src-tauri/icons`, so the Tauri build fails on Windows. I generated a placeholder icon; please replace it.
+- It had no tests and no git repo.
+- The scanner followed symlinks and accepted any path.
+
+**What I built**
+- **Backend:** the Rust backend is split into `db`, `scan`, `projects`, `tasks` and `util` modules. Migrations are versioned, and your original schema is kept as v1 so an existing database upgrades in place.
+- **Features:**
+  - Workspaces, domains, tags and project types.
+  - Validated project create and edit.
+  - Folder discovery restricted to folders you approve, with duplicate detection, ignore/restore and scan history.
+  - Phases, tasks and subtasks, with progress that shows "No data" instead of 0% when there are no tasks.
+  - Roadmap suggestions that only take effect once approved.
+  - Search, settings and an activity timeline.
+- **Frontend:** the single `App.tsx` is now separate components. The Google Fonts import is gone (it broke the local-only CSP), and save errors now appear inside the project form.
+- **Review fixes:** discovered projects must sit inside an approved scan folder, and workspace deletion is refused while the workspace still has projects.
+- **Docs:** `findings.md`, `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `plans/ROADMAP.md`, `plans/RISKS.md`, `docs/STAGE_1_TEST_PLAN.md` and `CLAUDE.md`. `progress.md` starts with the `## MORNING SUMMARY`.
+
+**What's still open**
+- The UI has not been checked visually or by hand, and I did not do the design critique or a code review with the review agents.
+- There are no component tests or end-to-end tests yet.
+- Milestones, task dependencies, Kanban and calendar views, a light theme, and delete/archive for projects are not built.
+- The run was pinned to Sonnet 5.5. The model router recommended Opus 5.5 for architecture work, but I couldn't switch models unattended.
+
+**Next:** run `npm run tauri dev` and go through `docs/STAGE_1_TEST_PLAN.md`.
+[overnight] end 10-11-2026  2:28:43.46 exit=0 
