@@ -6,9 +6,11 @@ import { SearchAddon } from "@xterm/addon-search";
 import { listen } from "@tauri-apps/api/event";
 import { api, desktopAvailable } from "./api";
 import type { TermInfo } from "./types";
+import { ChunkMerger, holdEarly, type Chunk } from "./termStream";
 
-interface Entry { info: TermInfo; term: Terminal; fit: FitAddon; search: SearchAddon; el: HTMLDivElement; seq: number; restart: (() => Promise<TermInfo>) | null }
+interface Entry { info: TermInfo; term: Terminal; fit: FitAddon; search: SearchAddon; el: HTMLDivElement; stream: ChunkMerger; restart: (() => Promise<TermInfo>) | null }
 const entries = new Map<string, Entry>();
+const early = new Map<string, Chunk[]>(); // live output seen before its terminal entry exists
 const owners = new Map<string, HTMLElement[]>();
 const subs = new Set<() => void>();
 let snapshot: TermInfo[] = [];
@@ -34,7 +36,9 @@ function create(info: TermInfo, restart: Entry["restart"]): Entry {
     if (ev.code === "KeyV") { void navigator.clipboard.readText().then(t => api.termWrite(info.id, t)); return false; }
     return true;
   });
-  const e: Entry = { info, term, fit, search, el, seq: 0, restart };
+  const stream = new ChunkMerger(d => term.write(d), early.get(info.id));
+  early.delete(info.id);
+  const e: Entry = { info, term, fit, search, el, stream, restart };
   entries.set(info.id, e);
   return e;
 }
@@ -46,7 +50,7 @@ export async function initTerminals() {
   started = true;
   await listen<{ id: string; seq: number; data: string }>("term-data", ({ payload }) => {
     const e = entries.get(payload.id);
-    if (e && payload.seq > e.seq) { e.seq = payload.seq; e.term.write(payload.data); }
+    if (e) e.stream.push(payload); else holdEarly(early, payload.id, payload);
   });
   await listen<TermInfo>("term-exit", ({ payload }) => {
     const e = entries.get(payload.id);
@@ -55,19 +59,22 @@ export async function initTerminals() {
     e.term.write(`\r\n\x1b[2m[process exited${payload.exitCode !== null ? ` with code ${payload.exitCode}` : ""}]\x1b[0m\r\n`);
     emit();
   });
-  for (const info of await api.termList()) {
-    const e = create(info, null);
-    const [buf, seq] = await api.termBuffer(info.id);
-    e.term.write(buf); e.seq = seq;
-  }
-  emit();
+  try {
+    for (const info of await api.termList()) {
+      if (entries.has(info.id)) continue;
+      const e = create(info, null);
+      // A terminal whose scrollback cannot be read still shows up, just empty.
+      const [buf, seq] = await api.termBuffer(info.id).catch(() => ["", 0] as [string, number]);
+      e.stream.replay(buf, seq);
+    }
+  } finally { emit(); }
 }
 
 async function adopt(spawn: () => Promise<TermInfo>): Promise<TermInfo> {
   const info = await spawn();
   const e = entries.get(info.id) ?? create(info, spawn);
   const [buf, seq] = await api.termBuffer(info.id).catch(() => ["", 0] as [string, number]);
-  if (seq > e.seq) { e.term.write(buf); e.seq = seq; }
+  e.stream.replay(buf, seq);
   emit();
   return info;
 }

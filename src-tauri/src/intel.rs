@@ -338,8 +338,9 @@ pub fn insights(conn: &Connection, today: &str) -> R<Vec<Insight>> {
         }
         open_by_project.push((p.id.clone(), p.name.clone(), h.open_tasks));
     }
-    // Repeated blockers: tasks that entered "blocked" two or more times.
-    let mut s = conn.prepare("SELECT t.project_id, t.title, COUNT(*) FROM task_history h JOIN tasks t ON t.id=h.task_id WHERE h.to_status='blocked' GROUP BY h.task_id HAVING COUNT(*)>=2").map_err(e)?;
+    // Repeated blockers: tasks that entered "blocked" two or more times and are still open, in active projects.
+    let mut s = conn.prepare("SELECT t.project_id, t.title, COUNT(*) FROM task_history h JOIN tasks t ON t.id=h.task_id JOIN projects p ON p.id=t.project_id
+        WHERE h.to_status='blocked' AND t.status NOT IN ('completed','cancelled') AND p.status='active' GROUP BY h.task_id HAVING COUNT(*)>=2").map_err(e)?;
     for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(e)? {
         let (pid, title, n) = r.map_err(e)?;
         out.push(Insight { kind: "repeated_blocker".into(), severity: "medium".into(), project_id: Some(pid), title: format!("“{title}” keeps getting blocked"), explanation: format!("It has been marked blocked {n} times.") });
@@ -459,6 +460,13 @@ mod tests {
         assert!(md.starts_with("# Old") && md.contains("Crash on save"));
         let ins = insights(&c, "2026-11-10").unwrap();
         assert!(ins.iter().any(|x| x.kind == "outdated_roadmap"));
+        // a task that was blocked twice is only a "repeated blocker" while it is still open
+        let t = crate::tasks::create_task(&c, &crate::tasks::TaskInput::new(&p.id, "Flaky")).unwrap();
+        for s in ["blocked", "ready", "blocked"] { crate::tasks::set_task_status(&c, &t.id, s).unwrap(); }
+        let repeated = |c: &Connection| insights(c, "2026-11-10").unwrap().iter().filter(|x| x.kind == "repeated_blocker").count();
+        assert_eq!(repeated(&c), 1);
+        crate::tasks::set_task_status(&c, &t.id, "completed").unwrap();
+        assert_eq!(repeated(&c), 0);
         assert!(add_debt(&c, &p.id, "bug", "x", "", "extreme").is_err());
     }
 }

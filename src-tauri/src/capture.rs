@@ -99,19 +99,46 @@ pub fn newest_artifact(dir: &Path, excludes: &HashSet<String>, now: i64) -> Opti
 
 /// Masks values that look like secrets before any text is rendered into a preview.
 pub fn redact(text: &str) -> String {
-    const KEYS: &[&str] = &["password", "passwd", "secret", "token", "api_key", "apikey", "api-key", "authorization", "bearer", "private_key", "credential"];
-    const PREFIXES: &[&str] = &["sk-", "ghp_", "gho_", "ghs_", "github_pat_", "xox", "akia", "eyj", "glpat-", "aiza"];
-    text.lines().map(|line| {
+    const KEYS: &[&str] = &["password", "passwd", "secret", "token", "api_key", "apikey", "api-key", "authorization", "bearer", "private_key", "credential", "_key"];
+    let (mut out, mut in_pem) = (Vec::new(), false);
+    for line in text.lines() {
+        if in_pem { in_pem = !line.contains("-----END"); continue; } // key material is never shown, nor the lines inside the block
+        if line.contains("-----BEGIN") && line.to_uppercase().contains("PRIVATE KEY") {
+            in_pem = !line.contains("-----END");
+            out.push("[private key hidden]".to_string());
+            continue;
+        }
         let low = line.to_lowercase();
         if KEYS.iter().any(|k| low.contains(k)) {
-            if let Some(i) = line.find([':', '=']) { return format!("{} ••••••", &line[..=i]); }
-            return "•••••• (line hidden: may contain a secret)".to_string();
+            if let Some(i) = line.find([':', '=']) { out.push(format!("{} ••••••", &line[..=i])); } else { out.push("•••••• (line hidden: may contain a secret)".to_string()); }
+            continue;
         }
-        line.split(' ').map(|w| {
-            let wl = w.to_lowercase();
-            if w.len() >= 16 && PREFIXES.iter().any(|p| wl.starts_with(p)) { "[redacted]".to_string() } else { w.to_string() }
-        }).collect::<Vec<_>>().join(" ")
-    }).collect::<Vec<_>>().join("\n")
+        out.push(line.split(' ').map(redact_word).collect::<Vec<_>>().join(" "));
+    }
+    out.join("\n")
+}
+
+/// One space-separated word: `scheme://user:password@host` loses its credentials, and a token with a well-known prefix
+/// is masked even behind `NAME=` or a quote.
+fn redact_word(w: &str) -> String {
+    // (prefix, minimum length of the token)
+    const PREFIXES: &[(&str, usize)] = &[("sk-", 16), ("sk_live_", 16), ("sk_test_", 16), ("ghp_", 16), ("gho_", 16), ("ghs_", 16), ("github_pat_", 16), ("xox", 16),
+        ("akia", 16), ("eyj", 16), ("glpat-", 16), ("aiza", 16), ("npm_", 30)];
+    if let Some(p) = w.find("://") {
+        let rest = &w[p + 3..];
+        if let Some(at) = rest.find('@') {
+            let cred = &rest[..at];
+            if cred.contains(':') && !cred.contains('/') { return format!("{}••••••{}", &w[..p + 3], &rest[at..]); }
+        }
+    }
+    let starts = std::iter::once(0).chain(w.char_indices().filter(|(_, c)| "=:\"'(,".contains(*c)).map(|(i, c)| i + c.len_utf8()));
+    for i in starts {
+        let tail = &w[i..];
+        let tok = tail.trim_end_matches(['"', '\'', ')', ',', ';']);
+        let low = tok.to_lowercase();
+        if PREFIXES.iter().any(|(p, min)| tok.len() >= *min && low.starts_with(p)) { return format!("{}[redacted]{}", &w[..i], &tail[tok.len()..]); }
+    }
+    w.to_string()
 }
 
 /// Strips ANSI escape sequences from terminal output.
@@ -506,8 +533,20 @@ pub fn execute(plan: &Plan, folder: &Path, id: &str) -> R<(PathBuf, PathBuf)> {
         write_png(&thumb, tw, th, &tp)?;
         Ok((file, thumb))
     })();
-    let _ = std::fs::remove_dir_all(&work); // temp files only; a leftover is cleaned by the OS temp policy
+    // A killed browser can hold its profile files for a moment: retry, and sweep what earlier runs could not remove.
+    for _ in 0..5 { if std::fs::remove_dir_all(&work).is_ok() || !work.exists() { break; } std::thread::sleep(Duration::from_millis(400)); }
+    sweep_stale(&std::env::temp_dir(), "projos-capture-", Duration::from_secs(3600));
     result
+}
+
+/// Removes `<prefix>*` folders in `dir` last modified at least `min_age` ago (leftovers of captures that were killed or crashed).
+/// Only folders with this app's own prefix; a capture in progress is far younger than the limit.
+fn sweep_stale(dir: &Path, prefix: &str, min_age: Duration) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).map(|t| t.elapsed().unwrap_or_default() >= min_age).unwrap_or(false);
+        if e.file_type().is_ok_and(|t| t.is_dir()) && e.file_name().to_string_lossy().starts_with(prefix) && old { let _ = std::fs::remove_dir_all(e.path()); }
+    }
 }
 
 // ---------- persistence ----------
@@ -661,10 +700,33 @@ mod tests {
     }
 
     #[test]
+    fn stale_capture_folders_are_swept_but_other_folders_and_fresh_ones_stay() {
+        let base = tmp("sweep");
+        for n in ["projos-capture-a", "other-folder"] { std::fs::create_dir_all(base.join(n).join("profile")).unwrap(); }
+        std::fs::write(base.join("projos-capture-file"), b"x").unwrap();
+        sweep_stale(&base, "projos-capture-", Duration::from_secs(3600));
+        assert!(base.join("projos-capture-a").exists(), "a capture in progress is younger than the limit");
+        sweep_stale(&base, "projos-capture-", Duration::ZERO);
+        assert!(!base.join("projos-capture-a").exists());
+        assert!(base.join("other-folder").exists() && base.join("projos-capture-file").exists(), "only this app's folders are removed");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn redaction_and_ansi() {
         assert_eq!(redact("TOKEN=abc"), "TOKEN= ••••••");
         assert_eq!(redact("use ghp_0123456789abcdefXYZ now"), "use [redacted] now");
         assert_eq!(redact("plain line"), "plain line");
+        // names that do not say "token", quoted values, other providers, key blocks and URL credentials
+        assert_eq!(redact("OPENAI_KEY=sk-abcdefghijklmnopqrstuv"), "OPENAI_KEY= ••••••");
+        assert_eq!(redact("AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP"), "AWS_ACCESS_KEY_ID= ••••••");
+        assert_eq!(redact(r#"const k = "sk-abcdefghijklmnopqrstuvwxyz";"#), r#"const k = "[redacted]";"#);
+        assert_eq!(redact("export FOO=sk_live_abcdefghijklmnop done"), "export FOO=[redacted] done");
+        assert_eq!(redact("use npm_abcdefghijklmnopqrstuvwxyz0123456789 now"), "use [redacted] now");
+        assert_eq!(redact("npm_config_cache is fine"), "npm_config_cache is fine", "short words with the prefix are left alone");
+        assert_eq!(redact("a\n-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\ndef\n-----END RSA PRIVATE KEY-----\nb"), "a\n[private key hidden]\nb");
+        assert_eq!(redact("clone postgres://admin:hunter2@db.local:5432/app now"), "clone postgres://••••••@db.local:5432/app now");
+        assert_eq!(redact("see https://example.com/a@b and https://user@host/x"), "see https://example.com/a@b and https://user@host/x", "no password, nothing to hide");
         assert_eq!(strip_ansi("\x1b[1;32mgreen\x1b[0m\r\n\x1b]0;title\x07x"), "green\nx");
     }
 

@@ -2,6 +2,7 @@
 import { Check, X } from "lucide-react";
 import { errorMessage } from "../api";
 import type { Domain, Project, ProjectInput, Workspace } from "../types";
+import { useDialog } from "./ui";
 import { PROJECT_TYPES, emptyProjectInput, parseTags, toInput, validateProject } from "../lib";
 
 interface Props {
@@ -18,6 +19,7 @@ export function ProjectModal({ initial, workspaces, domains, defaultWorkspaceId,
   const [tagText, setTagText] = useState(form.tags.join(", "));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const dialog = useDialog<HTMLFormElement>(onClose);
   const set = <K extends keyof ProjectInput>(key: K, value: ProjectInput[K]) => setForm(f => ({ ...f, [key]: value }));
   const text = (key: "description" | "techStack" | "path" | "githubUrl" | "liveUrl" | "startDate" | "targetDate") => ({
     value: form[key] ?? "", onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => set(key, (e.target.value || null) as never),
@@ -38,7 +40,7 @@ export function ProjectModal({ initial, workspaces, domains, defaultWorkspaceId,
   const err = (k: string) => errors[k] && <span className="field-error" role="alert">{errors[k]}</span>;
   return (
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <form className="modal" onSubmit={submit} noValidate aria-label={initial ? "Edit project" : "New project"}>
+      <form ref={dialog} className="modal" onSubmit={submit} noValidate aria-label={initial ? "Edit project" : "New project"}>
         <div className="modal-head">
           <div><div className="eyebrow">{initial ? "EDIT PROJECT" : "NEW PROJECT"}</div><h2>{initial ? "Update project" : "Create a project"}</h2></div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button>

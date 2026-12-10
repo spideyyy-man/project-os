@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Copy, FileDiff } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { CommitDetail, HistoryEntry } from "../types";
@@ -29,9 +29,14 @@ function Expanded({ projectId, hash, onError, onNotice }: { projectId: string; h
   const [diff, setDiff] = useState("");
   const [mode, setMode] = useState<"unified" | "split">("unified");
   useEffect(() => { api.gitCommitDetail(projectId, hash).then(setDetail).catch(e => onError(errorMessage(e))); }, [projectId, hash, onError]);
-  useEffect(() => { setDiff(""); if (file) api.gitCommitFileDiff(projectId, hash, file).then(setDiff).catch(e => setDiff(String(errorMessage(e)))); }, [projectId, hash, file]);
+  useEffect(() => {
+    setDiff(""); if (!file) return;
+    let live = true; // only the file that is still selected may fill the diff
+    api.gitCommitFileDiff(projectId, hash, file).then(d => { if (live) setDiff(d); }).catch(e => { if (live) setDiff(errorMessage(e)); });
+    return () => { live = false; };
+  }, [projectId, hash, file]);
   const copy = () => navigator.clipboard.writeText(hash).then(() => onNotice("Commit hash copied")).catch(() => onError("Could not copy to the clipboard"));
-  if (!detail) return <div className="commit-expanded"><span className="hint">Loading commit…</span></div>;
+  if (!detail) return <div className="commit-expanded"><span className="hint">Loading commit…</span></div>; // a failure is reported through onError and the row can be collapsed
   const [subject, ...rest] = detail.message.split("\n");
   return (
     <div className="commit-expanded">
@@ -66,8 +71,12 @@ export function CommitTimeline({ projectId, refreshKey, onError, onNotice }: { p
   const [range, setRange] = useState<HistoryRange>("30d");
   const [items, setItems] = useState<HistoryEntry[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const load = useCallback(() => { setItems(null); api.gitHistory(projectId, rangeStart(range), 500).then(setItems).catch(e => { setItems([]); onError(errorMessage(e)); }); }, [projectId, range, onError]);
-  useEffect(() => { load(); }, [load, refreshKey]);
+  useEffect(() => {
+    let live = true; // switching the range quickly: only the newest answer is shown
+    setItems(null);
+    api.gitHistory(projectId, rangeStart(range), 500).then(h => { if (live) setItems(h); }).catch(e => { if (live) { setItems([]); onError(errorMessage(e)); } });
+    return () => { live = false; };
+  }, [projectId, range, onError, refreshKey]);
   return (
     <div className="panel commit-timeline">
       <div className="panel-heading"><div><h3>Commits</h3><p>{items ? `${plural(items.length, "commit")}${items.length >= 500 ? " (showing the newest 500)" : ""} · newest first` : "Loading…"}</p></div>

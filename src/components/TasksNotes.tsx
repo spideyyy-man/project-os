@@ -5,6 +5,7 @@ import type { PersonalTask, Priority, Project, Recurrence } from "../types";
 import { todayISO } from "../lib";
 import { MyTasks } from "./MyTasks";
 import { NotesDesk } from "./NotesDesk";
+import { Skeleton } from "./ui";
 
 // ---------- tiny, safe Markdown renderer (React elements only; never injects HTML) ----------
 function inline(text: string, key: string): React.ReactNode[] {
@@ -37,18 +38,29 @@ export function Markdown({ text }: { text: string }) {
   return <div className="md">{blocks}</div>;
 }
 
-/** Debounced autosave: saves 700 ms after the last real edit. Changing `resetKey` (e.g. opening another note) sets a new baseline instead of saving. */
-export function useAutosave<T>(value: T, save: (v: T) => Promise<unknown>, enabled: boolean, resetKey: string = "") {
+/**
+ * Debounced autosave: saves 700 ms after the last real edit. Changing `resetKey` (e.g. opening another note) sets a new baseline instead of saving.
+ * An edit still waiting out the delay is saved when the component goes away, and a failed save is reported through `onError`.
+ */
+export function useAutosave<T>(value: T, save: (v: T) => Promise<unknown>, enabled: boolean, resetKey: string = "", onError?: (e: unknown) => void) {
   const [state, setState] = useState<"saved" | "saving" | "unsaved" | "error">("saved");
   const base = useRef({ key: resetKey, json: JSON.stringify(value) });
+  const pending = useRef<T | null>(null);
+  const latest = useRef({ save, onError });
+  useEffect(() => { latest.current = { save, onError }; });
   useEffect(() => {
     const json = JSON.stringify(value);
-    if (!enabled || base.current.key !== resetKey) { base.current = { key: resetKey, json }; setState("saved"); return; }
+    if (!enabled || base.current.key !== resetKey) { base.current = { key: resetKey, json }; pending.current = null; setState("saved"); return; }
     if (json === base.current.json) return;
     setState("unsaved");
-    const t = setTimeout(() => { setState("saving"); save(value).then(() => { base.current = { key: resetKey, json }; setState("saved"); }).catch(() => setState("error")); }, 700);
+    pending.current = value;
+    const t = setTimeout(() => {
+      pending.current = null; setState("saving");
+      save(value).then(() => { base.current = { key: resetKey, json }; setState("saved"); }).catch(e => { setState("error"); onError?.(e); });
+    }, 700);
     return () => clearTimeout(t);
-  }, [value, enabled, resetKey]);
+  }, [value, enabled, resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (pending.current !== null) { const v = pending.current; pending.current = null; latest.current.save(v).catch(e => latest.current.onError?.(e)); } }, []);
   return state;
 }
 export const saveLabel = { saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes", error: "Not saved — check the error and try again" };
@@ -98,13 +110,14 @@ function PersonalTasks({ intent, onError }: { intent: number; onError: (s: strin
 
 function Scratchpad({ onError, onNotice }: { onError: (s: string) => void; onNotice: (s: string) => void }) {
   const [body, setBody] = useState<string | null>(null);
-  useEffect(() => { api.getScratchpad().then(setBody).catch(e => onError(errorMessage(e))); }, [onError]);
-  const state = useAutosave(body, b => api.saveScratchpad(b ?? ""), body !== null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { api.getScratchpad().then(setBody).catch(e => { setFailed(true); onError(errorMessage(e)); }); }, [onError]);
+  const state = useAutosave(body, b => api.saveScratchpad(b ?? ""), body !== null, "", e => onError(errorMessage(e)));
   const area = useRef<HTMLTextAreaElement>(null);
   const selection = () => { const a = area.current; const s = a ? a.value.slice(a.selectionStart, a.selectionEnd) : ""; return (s || body || "").trim(); };
   const toTask = () => { const t = selection().split("\n")[0].slice(0, 200); if (t) api.addPersonal(t, "medium", null, "", "none").then(() => onNotice("Added to personal tasks")).catch(e => onError(errorMessage(e))); };
   const toNote = () => { const t = selection(); if (t) api.saveNote(null, { title: t.split("\n")[0].slice(0, 80), body: t, folder: "", tags: "scratch", pinned: false, projectId: null }).then(() => onNotice("Saved as a note")).catch(e => onError(errorMessage(e))); };
-  if (body === null) return null;
+  if (body === null) return failed ? <div className="panel"><div className="panel-empty">The scratchpad could not be loaded, so it is not shown: typing here could overwrite what is saved.</div></div> : <Skeleton rows={2} />;
   return (
     <div className="panel note-editor">
       <div className="btn-row"><strong style={{ flex: 1 }}>Scratchpad</strong><span className="save-state">{saveLabel[state]}</span>

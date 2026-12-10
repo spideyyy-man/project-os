@@ -8,8 +8,9 @@ import { useMotionLevel } from "../motion";
 import { useImmersive3D } from "../scene/palette";
 import type { SceneCard, SceneController } from "./scenes/ProjectsScene";
 import { useTerminals } from "./TerminalDock";
-import { Empty } from "./ui";
+import { Empty, typingTarget } from "./ui";
 import { matchesProject, orderByActivity } from "../projectOrder";
+import { reuseUnchanged } from "../stable";
 
 const ProjectsScene = lazy(() => import("./scenes/ProjectsScene"));
 
@@ -85,15 +86,19 @@ export function ProjectsDepth({ projects, inboxCount, onOpen, onNew, onDiscover,
   const serverFor = (id: string) => terms.some(t => t.kind === "preview" && t.projectId === id && t.running);
 
   const thumb = useThumbs(captures);
-  const cards: SceneCard[] = useMemo(() => items.map(it => {
-    const f = facts(it, serverFor(it.project.id));
-    return {
-      id: it.project.id, name: it.project.name, description: it.project.description || "No description yet", image: thumb(it.capture),
-      initials: initials(it.project.name), fallbackNote: it.capture ? "Preview image unavailable" : f.preview,
-      status: f.status.t, statusKind: f.status.k as SceneCard["statusKind"], when: it.summary?.lastActivity ? timeAgo(it.summary.lastActivity) : "No recorded activity",
-      claudeActive: !!it.summary?.claudeActive, details: f.details, progress: it.summary?.progress ?? null,
-    };
-  }), [items, thumb, terms]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Each card owns a canvas texture that is redrawn when its object changes, so an unchanged card keeps the same object.
+  const lastCards = useRef(new Map<string, { key: string; item: SceneCard }>());
+  const cards: SceneCard[] = useMemo(() => reuseUnchanged(lastCards.current,
+    items.map(it => {
+      const f = facts(it, serverFor(it.project.id));
+      const card: SceneCard = {
+        id: it.project.id, name: it.project.name, description: it.project.description || "No description yet", image: thumb(it.capture),
+        initials: initials(it.project.name), fallbackNote: it.capture ? "Preview image unavailable" : f.preview,
+        status: f.status.t, statusKind: f.status.k as SceneCard["statusKind"], when: it.summary?.lastActivity ? timeAgo(it.summary.lastActivity) : "No recorded activity",
+        claudeActive: !!it.summary?.claudeActive, details: f.details, progress: it.summary?.progress ?? null,
+      };
+      return card;
+    })), [items, thumb, terms]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- WebGL scene: camera and cards live in the scene; the page keeps focus for the HUD ----
   const control = useRef<SceneController | null>(null);
@@ -102,11 +107,12 @@ export function ProjectsDepth({ projects, inboxCount, onOpen, onNew, onDiscover,
   const stage = useRef<HTMLDivElement>(null);
   const key = (e: React.KeyboardEvent) => {
     const c = control.current; if (!c) return;
+    if (typingTarget(e)) return; // the search box shares this handler: W, S, arrows, Home and End are text there
     if (["ArrowUp", "ArrowRight", "w", "W"].includes(e.key)) { e.preventDefault(); c.step(1); }
     else if (["ArrowDown", "ArrowLeft", "s", "S"].includes(e.key)) { e.preventDefault(); c.step(-1); }
     else if (e.key === "Home") { e.preventDefault(); c.goTo(0); }
     else if (e.key === "End") { e.preventDefault(); c.goTo(items.length - 1); }
-    else if (e.key === "Enter" && items[focus]) { e.preventDefault(); c.open(focus); }
+    else if (e.key === "Enter" && items[focus] && !(e.target as HTMLElement).closest("button")) { e.preventDefault(); c.open(focus); }
   };
 
   const matches = query.trim() ? items.map((it, i) => ({ it, i })).filter(({ it }) => matchesProject(it.project, query)) : [];

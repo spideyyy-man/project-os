@@ -5,7 +5,7 @@ import type { Capture, Project, RunConfig, RunConfigInput, TermInfo } from "../t
 import { stamp } from "../lib";
 import { terminals } from "../terminals";
 import { useTerminals } from "./TerminalDock";
-import { Empty, useConfirm } from "./ui";
+import { Empty, useConfirm, useDialog } from "./ui";
 
 /** Splits a command-line string into args, honouring "double quotes". */
 export function splitArgs(s: string): string[] {
@@ -52,16 +52,19 @@ function ConfigModal({ project, initial, onClose, onSaved }: { project: Project;
   const [env, setEnv] = useState(f.env.map(([k, v]) => `${k}=${v}`).join("\n"));
   const [suggest, setSuggest] = useState<RunConfigInput[]>([]);
   const [error, setError] = useState("");
-  useEffect(() => { api.suggestRunConfigs(project.id).then(setSuggest).catch(() => undefined); }, [project.id]);
+  const [saving, setSaving] = useState(false);
+  const dialog = useDialog<HTMLFormElement>(onClose);
+  useEffect(() => { api.suggestRunConfigs(project.id).then(setSuggest).catch(() => undefined); }, [project.id]); // suggestions are optional
   const use = (s: RunConfigInput) => { setF(s); setArgs(joinArgs(s.args)); setEnv(""); };
   const save = (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
     api.saveRunConfig(project.id, initial?.id ?? null, { ...f, args: splitArgs(args), env: parseEnv(env), healthUrl: f.healthUrl || null, previewUrl: f.previewUrl || null })
-      .then(() => { onSaved(); onClose(); }).catch(err => setError(errorMessage(err)));
+      .then(() => { onSaved(); onClose(); }).catch(err => { setError(errorMessage(err)); setSaving(false); });
   };
   return (
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <form className="modal wide" onSubmit={save} aria-label="Run configuration">
+      <form ref={dialog} className="modal wide" onSubmit={save} aria-label="Run configuration">
         <div className="modal-head"><div><div className="eyebrow">{project.name.toUpperCase()}</div><h2>{initial ? "Edit run configuration" : "New run configuration"}</h2></div><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button></div>
         {suggest.length > 0 && !initial && <div className="suggest-list" style={{ marginBottom: 12 }}><span className="hint"><Wand2 size={11} /> Detected (read-only, not approved):</span>{suggest.map(s => <button type="button" key={s.name} className="secondary-btn tiny" onClick={() => use(s)}>{s.name}</button>)}</div>}
         <div className="form-row"><label>Name<input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="Dev server" /></label><label>Program<input value={f.program} onChange={e => setF({ ...f, program: e.target.value })} placeholder="npm, cargo, python, or an absolute path" /></label></div>
@@ -73,7 +76,7 @@ function ConfigModal({ project, initial, onClose, onSaved }: { project: Project;
         <label>Environment variables (KEY=value per line)<textarea rows={3} value={env} onChange={e => setEnv(e.target.value)} className="mono" /></label>
         <p className="form-hint">Nothing runs until you approve the exact command. Changing the program, arguments, folder or environment withdraws the approval. Secrets in environment variables are stored in the local database; prefer a .env file your tool reads itself.</p>
         {error && <div className="error-banner modal-error" role="alert">{error}</div>}
-        <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" type="submit"><Check size={15} /> Save</button></div>
+        <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" type="submit" disabled={saving}><Check size={15} /> {saving ? "Saving…" : "Save"}</button></div>
       </form>
     </div>
   );

@@ -69,3 +69,10 @@ version, commit and push without asking, and settle the two leftover files.
   project, because the "workspace above projects" check only looked at tracked projects (none after a reset). Fixed: a
   folder above any inbox candidate is a workspace too. That stray project is still in the live database; remove it
   once the fixed build is installed (the 5.1.0 installer rebuild was stopped for low memory).
+- 2026-11-19: fixed build installed, "Automation and Agents" deleted. On restart the watcher created "server" from a
+  session in `EDIT2\apps\server` (EDIT2 is an inbox candidate). Fixed: a folder inside an inbox candidate is covered
+  too, so a monorepo's sub-package waits for its candidate to be approved. cargo test 103 passed. Built from a clean
+  worktree (HEAD + this fix only, another session was mid-edit in the repo) and installed 13:53; "server" deleted. On
+  restart the watcher registered EDIT2 itself (sessions ran in that folder), which is the intended behaviour. Not committed.
+- 2026-11-19 (later): multi-agent improvement pass — see `docs/EXECUTION_REPORT.md` and `docs/IMPROVEMENT_BACKLOG.md`.
+  cargo test 131 passed, cargo check clean, typecheck clean, vitest 63 passed, build ok; e2e not run (low memory). Uncommitted.

@@ -5,7 +5,7 @@ use crate::activity::project_dir;
 use crate::util::*;
 use rusqlite::Connection;
 use serde::Serialize;
-use std::path::Path;
+use std::{io::Read, path::Path, process::Stdio, time::{Duration, Instant}};
 
 type R<T> = Result<T, String>;
 
@@ -32,10 +32,39 @@ pub struct Branch { pub name: String, pub remote: bool, pub upstream: String, pu
 #[serde(rename_all = "camelCase")]
 pub struct LogEntry { pub hash: String, pub author: String, pub at: i64, pub subject: String, pub refs: String }
 
-fn run(dir: &Path, args: &[&str]) -> R<(bool, String, String)> {
-    let out = quiet_command("git").args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-C"]).arg(dir).args(args)
-        .env("GIT_TERMINAL_PROMPT", "0").output().map_err(|_| "Git is not installed or not on PATH".to_string())?;
-    Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+/// Reads (status, log, diff) are quick; writes may run hooks and pull/push/fetch use the network, so they get a long limit.
+const READ_LIMIT: Duration = Duration::from_secs(60);
+const WRITE_LIMIT: Duration = Duration::from_secs(600);
+
+fn run(dir: &Path, args: &[&str]) -> R<(bool, String, String)> { run_for(dir, args, READ_LIMIT) }
+
+/// Runs git without a shell and without prompts. A git that hangs (a credential helper window, a dead network share) is
+/// killed with its children after `limit`, because every caller holds the UI's database lock or a worker thread.
+/// `--literal-pathspecs`: file names from `git status` such as `a[1].txt` are never treated as patterns.
+fn run_for(dir: &Path, args: &[&str], limit: Duration) -> R<(bool, String, String)> {
+    let mut child = quiet_command("git").args(["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-C"]).arg(dir).args(args)
+        .env("GIT_TERMINAL_PROMPT", "0").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| "Git is not installed or not on PATH".to_string())?;
+    let drain = |mut p: Box<dyn Read + Send>| std::thread::spawn(move || { let mut v = Vec::new(); let _ = p.read_to_end(&mut v); String::from_utf8_lossy(&v).into_owned() });
+    let (out_t, err_t) = (drain(Box::new(child.stdout.take().ok_or("Git output unavailable")?)), drain(Box::new(child.stderr.take().ok_or("Git output unavailable")?)));
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) if start.elapsed() > limit => {
+                let _ = quiet_command("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).output();
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(x) => return Err(x.to_string()),
+        }
+    };
+    let (out, err) = (out_t.join().unwrap_or_default(), err_t.join().unwrap_or_default());
+    match status {
+        Some(st) => Ok((st.success(), out, err)),
+        None => Err(format!("git {} did not finish within {} s and was stopped. Check for a credential prompt or an unreachable remote and try again.", args.iter().find(|a| !a.starts_with('-') && !a.contains('=')).unwrap_or(&""), limit.as_secs())),
+    }
 }
 
 fn read(dir: &Path, args: &[&str]) -> R<String> {
@@ -51,7 +80,7 @@ fn repo(conn: &Connection, project_id: &str) -> R<std::path::PathBuf> {
 
 /// Runs a write operation, audits it with its output, and reports failure as data (the output explains recovery).
 fn op(conn: &Connection, project_id: &str, action: &str, dir: &Path, args: &[&str]) -> R<OpResult> {
-    let (ok, out, err) = run(dir, args)?;
+    let (ok, out, err) = run_for(dir, args, WRITE_LIMIT)?;
     let output = format!("{}{}", out, err).trim().to_string();
     crate::automation::audit(conn, "user", &format!("git.{action}"), project_id, &format!("{} → {}", args.join(" "), if ok { "ok" } else { "failed" }))?;
     if ok { crate::projects::event(conn, project_id, "git", &format!("Git {action}")).map_err(|e| e.to_string())?; }
@@ -66,7 +95,7 @@ pub fn parse_status(raw: &str) -> RepoStatus {
         if let Some(h) = rec.strip_prefix("## ") {
             let (head, track) = h.split_once(" [").map(|(a, b)| (a, Some(b.trim_end_matches(']')))).unwrap_or((h, None));
             let (branch, upstream) = head.split_once("...").map(|(a, b)| (a, Some(b))).unwrap_or((head, None));
-            let branch = branch.strip_prefix("No commits yet on ").unwrap_or(branch);
+            let branch = branch.strip_prefix("No commits yet on ").or_else(|| branch.strip_prefix("Initial commit on ")).unwrap_or(branch); // the second wording is older Git
             s.branch = (!branch.starts_with("HEAD (no branch)")).then(|| branch.to_string());
             s.upstream = upstream.map(String::from);
             for t in track.unwrap_or("").split(", ") {
@@ -77,7 +106,8 @@ pub fn parse_status(raw: &str) -> RepoStatus {
         }
         if rec.len() < 4 { continue; }
         let (x, y, path) = (&rec[0..1], &rec[1..2], rec[3..].to_string());
-        let orig_path = if x == "R" || x == "C" { parts.next().map(String::from) } else { None };
+        // the original path follows a rename/copy in either column (an unstaged one appears for files added with `git add -N`)
+        let orig_path = if matches!(x, "R" | "C") || matches!(y, "R" | "C") { parts.next().map(String::from) } else { None };
         let conflict = matches!(&rec[0..2], "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU");
         s.files.push(FileChange { path, orig_path, index: x.into(), worktree: y.into(), conflict });
     }
@@ -131,7 +161,8 @@ pub fn stage(conn: &Connection, project_id: &str, paths: &[String]) -> R<OpResul
 
 pub fn unstage(conn: &Connection, project_id: &str, paths: &[String]) -> R<OpResult> {
     let dir = repo(conn, project_id)?;
-    let mut args = vec!["restore", "--staged", "--"];
+    // Before the first commit there is no HEAD to restore from; the index entry is removed instead (the file itself stays).
+    let mut args = if run(&dir, &["rev-parse", "--verify", "-q", "HEAD"])?.0 { vec!["restore", "--staged", "--"] } else { vec!["rm", "--cached", "-f", "-q", "--"] };
     for p in paths { args.push(safe_rel(p)?); }
     op(conn, project_id, "unstage", &dir, &args)
 }
@@ -397,6 +428,42 @@ longer body");
         checkout(&c, &p.id, "main").unwrap();
         assert!(!delete_branch(&c, &p.id, "unmerged").unwrap().ok); // git -d refuses: the work survives
         assert!(branches(&c, &p.id).unwrap().iter().any(|b| b.name == "unmerged"));
+    }
+
+    #[test]
+    fn status_parser_handles_detached_head_unstaged_renames_and_odd_names() {
+        let s = parse_status("## HEAD (no branch)\0 R new name.rs\0old.rs\0?? dir/é ü.txt\0?? a[1].txt\0");
+        assert_eq!((s.branch, s.upstream), (None, None));
+        assert_eq!((s.files[0].path.as_str(), s.files[0].orig_path.as_deref(), s.files[0].worktree.as_str()), ("new name.rs", Some("old.rs"), "R"));
+        assert_eq!(s.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["new name.rs", "dir/é ü.txt", "a[1].txt"], "-z output has no quoting, so non-ASCII names arrive as they are");
+        assert_eq!(parse_status("## Initial commit on master\0").branch.as_deref(), Some("master"));
+        assert_eq!(parse_status("## main...origin/main [gone]\0").upstream.as_deref(), Some("origin/main"));
+    }
+
+    #[test]
+    fn a_hung_git_is_stopped_and_names_are_literal() {
+        let tmp = std::env::temp_dir();
+        let started = Instant::now();
+        let err = run_for(&tmp, &["-c", "alias.zz=!sleep 30", "zz"], Duration::from_secs(1)).unwrap_err();
+        assert!(err.contains("did not finish within 1 s") && err.starts_with("git zz"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(15));
+        // before the first commit: unstage works (there is no HEAD to restore from), and `a[1].txt` is not a pattern matching `a1.txt`
+        let dir = tmp.join(format!("projos-git-fresh-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Command::new("git").arg("-C").arg(&dir).args(["init", "-q", "-b", "main"]).output().unwrap();
+        std::fs::write(dir.join("a1.txt"), "x").unwrap();
+        std::fs::write(dir.join("a[1].txt"), "y").unwrap();
+        let c = memory();
+        let mut i = tests_input("Fresh"); i.path = Some(dir.to_string_lossy().into());
+        let p = create_project(&c, &i).unwrap();
+        assert!(stage(&c, &p.id, &["a[1].txt".into()]).unwrap().ok);
+        let staged = |c: &Connection| status(c, &p.id).unwrap().files.into_iter().filter(|f| f.index == "A").map(|f| f.path).collect::<Vec<_>>();
+        assert_eq!(staged(&c), vec!["a[1].txt".to_string()], "only the named file is staged");
+        let u = unstage(&c, &p.id, &["a[1].txt".into()]).unwrap();
+        assert!(u.ok, "{}", u.output);
+        assert!(staged(&c).is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("a[1].txt")).unwrap(), "y", "the file itself is untouched");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

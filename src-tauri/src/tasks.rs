@@ -223,7 +223,9 @@ pub fn get_task(conn: &Connection, id: &str) -> R<Task> {
     conn.query_row(&format!("{SELECT} WHERE id=?1"), [id], |r| read(conn, r)).optional().map_err(e)?.ok_or_else(|| "Task not found".into())
 }
 
-fn validate(conn: &Connection, i: &TaskInput, self_id: Option<&str>) -> R<String> {
+/// `stored_due` is the task's current due date when editing: an unchanged date is not re-validated, so a task saved by an
+/// older build with a day like 2026-02-30 can still be renamed or moved.
+fn validate(conn: &Connection, i: &TaskInput, self_id: Option<&str>, stored_due: Option<&str>) -> R<String> {
     let title = i.title.trim();
     if title.is_empty() { return Err("Task title is required".into()); }
     if title.chars().count() > 200 { return Err("Task title must be 200 characters or fewer".into()); }
@@ -232,7 +234,7 @@ fn validate(conn: &Connection, i: &TaskInput, self_id: Option<&str>) -> R<String
     if i.assignee.as_deref().is_some_and(|a| a.chars().count() > 80) { return Err("Assignee must be 80 characters or fewer".into()); }
     one_of("status", &i.status, TASK_STATUSES)?;
     one_of("priority", &i.priority, PRIORITIES)?;
-    valid_date("Due date", &i.due_date)?;
+    if i.due_date.as_deref().filter(|d| !d.is_empty()) != stored_due { valid_date("Due date", &i.due_date)?; }
     for (label, v) in [("Estimate", i.estimate_minutes), ("Actual time", i.actual_minutes)] {
         if v.is_some_and(|m| !(0..=100_000).contains(&m)) { return Err(format!("{label} must be between 0 and 100000 minutes")); }
     }
@@ -278,10 +280,17 @@ fn record_status(conn: &Connection, task_id: &str, from: Option<&str>, to: &str)
 }
 
 pub fn create_task(conn: &Connection, i: &TaskInput) -> R<Task> {
-    let title = validate(conn, i, None)?;
+    let tx = conn.unchecked_transaction().map_err(e)?;
+    let task = create_in_transaction(&tx, i)?;
+    tx.commit().map_err(e)?;
+    Ok(task)
+}
+
+pub(crate) fn create_in_transaction(tx: &rusqlite::Transaction<'_>, i: &TaskInput) -> R<Task> {
+    let conn: &Connection = tx;
+    let title = validate(conn, i, None, None)?;
     let id = uuid::Uuid::new_v4().to_string();
     let t = now();
-    let tx = conn.unchecked_transaction().map_err(e)?;
     tx.execute("INSERT INTO tasks(id,project_id,phase_id,parent_id,milestone_id,title,description,status,priority,due_date,estimate_minutes,actual_minutes,assignee,blocker,created_at,updated_at,completed_at)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?15,?16)",
         params![id, i.project_id, i.phase_id, i.parent_id, i.milestone_id, title, i.description, i.status, i.priority,
@@ -290,19 +299,25 @@ pub fn create_task(conn: &Connection, i: &TaskInput) -> R<Task> {
     record_status(&tx, &id, None, &i.status)?;
     event(&tx, &i.project_id, "task_created", &format!("Task added: {title}")).map_err(e)?;
     tx.execute("UPDATE projects SET updated_at=?1 WHERE id=?2", params![t, i.project_id]).map_err(e)?;
-    tx.commit().map_err(e)?;
     get_task(conn, &id)
 }
 
 pub fn update_task(conn: &Connection, id: &str, i: &TaskInput) -> R<Task> {
+    let tx = conn.unchecked_transaction().map_err(e)?;
+    let task = update_in_transaction(&tx, id, i)?;
+    tx.commit().map_err(e)?;
+    Ok(task)
+}
+
+fn update_in_transaction(tx: &rusqlite::Transaction<'_>, id: &str, i: &TaskInput) -> R<Task> {
+    let conn: &Connection = tx;
     let prev = get_task(conn, id)?;
     if prev.project_id != i.project_id { return Err("A task cannot move between projects".into()); }
-    let title = validate(conn, i, Some(id))?;
+    let title = validate(conn, i, Some(id), prev.due_date.as_deref())?;
     if i.status == "completed" && prev.status != "completed" {
         let open = unmet_dependencies(conn, id)?;
         if !open.is_empty() { return Err(format!("Finish its dependencies first: {}", open.join(", "))); }
     }
-    let tx = conn.unchecked_transaction().map_err(e)?;
     tx.execute("UPDATE tasks SET phase_id=?1,parent_id=?2,milestone_id=?3,title=?4,description=?5,status=?6,priority=?7,due_date=?8,estimate_minutes=?9,actual_minutes=?10,assignee=?11,blocker=?12,updated_at=?13,completed_at=?14 WHERE id=?15",
         params![i.phase_id, i.parent_id, i.milestone_id, title, i.description, i.status, i.priority, i.due_date.as_deref().filter(|d| !d.is_empty()),
             i.estimate_minutes, i.actual_minutes, i.assignee.as_deref().map(str::trim).filter(|a| !a.is_empty()), i.blocker.trim(), now(),
@@ -312,8 +327,13 @@ pub fn update_task(conn: &Connection, id: &str, i: &TaskInput) -> R<Task> {
         event(&tx, &i.project_id, "task_status", &format!("{title}: {} → {}", prev.status, i.status)).map_err(e)?;
     }
     tx.execute("UPDATE projects SET updated_at=?1 WHERE id=?2", params![now(), i.project_id]).map_err(e)?;
-    tx.commit().map_err(e)?;
     get_task(conn, id)
+}
+
+pub(crate) fn status_in_transaction(tx: &rusqlite::Transaction<'_>, id: &str, status: &str) -> R<Task> {
+    let mut input = TaskInput::from_task(get_task(tx, id)?);
+    input.status = status.into();
+    update_in_transaction(tx, id, &input)
 }
 
 pub fn set_task_status(conn: &Connection, id: &str, status: &str) -> R<Task> {
@@ -461,6 +481,22 @@ mod tests {
         let tasks = [t("1", None, Some("a"), "completed"), t("2", None, Some("b"), "ready")];
         assert_eq!(compute_progress(&tasks, &[ph("a", 1.0), ph("b", 1.0), ph("empty", 5.0)]).percent, Some(50.0));
         assert_eq!(compute_progress(&tasks, &[ph("a", 3.0), ph("b", 1.0)]).percent, Some(75.0));
+    }
+
+    #[test]
+    fn a_task_with_an_old_impossible_due_date_can_still_be_edited() {
+        let c = memory();
+        let p = create_project(&c, &tests_input("P")).unwrap();
+        let mut bad = TaskInput::new(&p.id, "New"); bad.due_date = Some("2026-02-30".into());
+        assert!(create_task(&c, &bad).is_err());
+        let t = create_task(&c, &TaskInput::new(&p.id, "Old")).unwrap();
+        c.execute("UPDATE tasks SET due_date='2026-02-30' WHERE id=?1", [&t.id]).unwrap(); // as stored by an older build
+        let moved = set_task_status(&c, &t.id, "in_progress").unwrap(); // the status change keeps the stored date
+        assert_eq!(moved.due_date.as_deref(), Some("2026-02-30"));
+        let mut i = TaskInput::from_task(moved); i.title = "Renamed".into();
+        assert_eq!(update_task(&c, &t.id, &i).unwrap().title, "Renamed");
+        i.due_date = Some("2026-02-31".into());
+        assert!(update_task(&c, &t.id, &i).is_err()); // a changed date is checked again
     }
 
     #[test]

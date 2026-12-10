@@ -13,7 +13,18 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
 }
 
-/// YYYY-MM-DD → day number.
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m { 2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29, 2 => 28, 4 | 6 | 9 | 11 => 30, _ => 31 }
+}
+
+/// True only for a real calendar day (2026-02-30 is not one). New input is held to this; see `valid_date`.
+pub fn is_real_date(s: &str) -> bool {
+    let (Some(y), Some(m), Some(d)) = (s.get(0..4).and_then(|x| x.parse::<i64>().ok()), s.get(5..7).and_then(|x| x.parse::<i64>().ok()), s.get(8..10).and_then(|x| x.parse::<i64>().ok())) else { return false };
+    s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' && (1..=12).contains(&m) && (1..=days_in_month(y, m)).contains(&d)
+}
+
+/// YYYY-MM-DD → day number. Deliberately lenient (day 1-31): dates stored by older builds, such as 2026-02-30, must still
+/// read (they roll into the next month) instead of silently dropping out of health, analytics and recommendations.
 pub fn day_number(s: &str) -> Option<i64> {
     let (y, m, d) = (s.get(0..4)?.parse().ok()?, s.get(5..7)?.parse().ok()?, s.get(8..10)?.parse().ok()?);
     if s.as_bytes().get(4) != Some(&b'-') || !(1..=12).contains(&m) || !(1..=31).contains(&d) { return None; }
@@ -51,8 +62,20 @@ pub fn quiet_command(program: &str) -> std::process::Command {
     c
 }
 
+/// Lower-cased, backslash-separated, no trailing separator, and `.` / `..` collapsed, so `D:\r\x\..\x` and `D:\r\x` are the
+/// same folder when comparing. UNC paths are left as written.
 pub fn normalize_path(path: &str) -> String {
-    path.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase()
+    let p = path.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+    if p.starts_with("\\\\") { return p; }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in p.split('\\') {
+        match seg {
+            "." => {}
+            ".." => match parts.last() { Some(l) if *l != ".." && !l.is_empty() && !l.ends_with(':') => { parts.pop(); } _ => parts.push("..") },
+            s => parts.push(s),
+        }
+    }
+    parts.join("\\")
 }
 
 pub const STATUSES: &[&str] = &["planning", "active", "paused", "completed", "archived"];
@@ -70,7 +93,7 @@ pub fn valid_date(field: &str, v: &Option<String>) -> Result<(), String> {
     let b = s.as_bytes();
     let ok = b.len() == 10 && b[4] == b'-' && b[7] == b'-'
         && s.char_indices().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
-        && matches!(s[5..7].parse::<u32>(), Ok(1..=12)) && matches!(s[8..10].parse::<u32>(), Ok(1..=31));
+        && is_real_date(s);
     if ok { Ok(()) } else { Err(format!("{field} must be a date in YYYY-MM-DD format")) }
 }
 
@@ -92,6 +115,12 @@ mod tests {
         assert!(valid_date("d", &Some("".into())).is_ok());
         assert!(valid_date("d", &Some("2026-13-10".into())).is_err());
         assert!(valid_date("d", &Some("10/11/2026".into())).is_err());
+        // calendar-impossible days are refused (they used to be accepted and silently roll into the next month)
+        for bad in ["2026-02-31", "2026-04-31", "2026-02-29", "2026-06-00"] { assert!(valid_date("d", &Some(bad.into())).is_err(), "{bad}"); }
+        assert!(valid_date("d", &Some("2028-02-29".into())).is_ok() && valid_date("d", &Some("2026-12-31".into())).is_ok());
+        // ...but reads stay lenient so a date stored by an older build is not dropped from calculations
+        assert!(day_number("2026-02-30").is_some() && !is_real_date("2026-02-30"));
+        assert_eq!(days_between("2026-02-28", "2026-02-30"), Some(2));
     }
 
     #[test]
@@ -115,5 +144,8 @@ mod tests {
     #[test]
     fn paths_normalize() {
         assert_eq!(normalize_path("D:/A/b/"), "d:\\a\\b");
+        assert_eq!(normalize_path(r"D:\r\x\..\x"), r"d:\r\x");
+        assert_eq!(normalize_path(r"D:\r\.\x\y\..\.."), r"d:\r");
+        assert_eq!(normalize_path(r"\\Host\Share\a\..\b"), r"\\host\share\a\..\b"); // UNC untouched
     }
 }

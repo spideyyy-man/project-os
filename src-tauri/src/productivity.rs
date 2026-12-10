@@ -28,7 +28,7 @@ fn read_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
 
 /// Notes (the scratchpad excluded), pinned first. `query` matches title, body and tags.
 pub fn list_notes(conn: &Connection, query: &str, archived: bool) -> R<Vec<Note>> {
-    let q = format!("%{}%", query.trim().replace('%', "\\%").replace('_', "\\_"));
+    let q = format!("%{}%", query.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")); // escape the escape character first
     let mut s = conn.prepare(&format!("SELECT {NOTE_COLS} FROM notes WHERE id<>'{SCRATCHPAD}' AND (title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\') AND archived=?2 ORDER BY pinned DESC, updated_at DESC LIMIT 500")).map_err(e)?;
     let rows = s.query_map(params![q, archived as i64], read_note).map_err(e)?;
     rows.collect::<rusqlite::Result<_>>().map_err(e)
@@ -85,35 +85,43 @@ pub fn add_personal(conn: &Connection, title: &str, priority: &str, due_date: Op
     one_of("priority", priority, PRIORITIES)?;
     one_of("recurrence", recurrence, &["none", "daily", "weekly", "monthly"])?;
     valid_date("Due date", &due_date)?;
+    let due_date = due_date.filter(|d| !d.is_empty()); // "" must not be stored: it sorts before every real date and reads as overdue
     if recurrence != "none" && due_date.is_none() { return Err("A recurring task needs a due date".into()); }
     conn.execute("INSERT INTO personal_tasks(title,priority,due_date,labels,recurrence,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
         params![title, priority, due_date, labels.trim(), recurrence, now()]).map_err(e)?;
     Ok(conn.last_insert_rowid())
 }
 
-/// Next occurrence of a recurring date.
-pub fn next_date(day: &str, recurrence: &str) -> Option<String> {
+/// The `k`-th occurrence after `day`, always counted from the original day so a month-end event does not drift
+/// (Jan 31 -> Feb 28 -> Mar 31, not Mar 28).
+pub fn nth_date(day: &str, recurrence: &str, k: i64) -> Option<String> {
     let n = day_number(day)?;
     match recurrence {
-        "daily" => Some(unix_to_day((n + 1) * 86400)),
-        "weekly" => Some(unix_to_day((n + 7) * 86400)),
+        "daily" => Some(unix_to_day((n + k) * 86400)),
+        "weekly" => Some(unix_to_day((n + 7 * k) * 86400)),
         "monthly" => {
             let (y, m, d): (i64, i64, i64) = (day[0..4].parse().ok()?, day[5..7].parse().ok()?, day[8..10].parse().ok()?);
-            let (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
-            // Clamp to the month's last day (Jan 31 → Feb 28/29).
-            (0..4).map(|k| format!("{y:04}-{m:02}-{:02}", d - k)).find(|s| day_number(s).map(|x| unix_to_day(x * 86400) == *s).unwrap_or(false))
+            let months = y * 12 + (m - 1) + k;
+            let (y, m) = (months.div_euclid(12), months.rem_euclid(12) + 1);
+            // Clamp to the month's last day (Jan 31 -> Feb 28/29).
+            (0..4).map(|j| format!("{y:04}-{m:02}-{:02}", d - j)).find(|s| is_real_date(s))
         }
         _ => None,
     }
 }
+
+/// Next occurrence of a recurring date.
+pub fn next_date(day: &str, recurrence: &str) -> Option<String> { nth_date(day, recurrence, 1) }
 
 /// Completing a recurring task completes this occurrence and creates the next one.
 pub fn set_personal_done(conn: &Connection, id: i64, done: bool) -> R<()> {
     let (title, priority, due, labels, rec): (String, String, Option<String>, String, String) = conn.query_row(
         "SELECT title,priority,due_date,labels,recurrence FROM personal_tasks WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(|_| "Task not found".to_string())?;
     let tx = conn.unchecked_transaction().map_err(e)?;
-    tx.execute("UPDATE personal_tasks SET done=?1, completed_at=?2 WHERE id=?3", params![done as i64, done.then(now), id]).map_err(e)?;
-    if done && rec != "none" {
+    // A retry or double click on an already-done task must not spawn another next occurrence.
+    let was_done = tx.query_row("SELECT done FROM personal_tasks WHERE id=?1", [id], |r| r.get::<_, i64>(0)).map_err(e)? == 1;
+    tx.execute("UPDATE personal_tasks SET done=?1, completed_at=CASE WHEN ?1=1 AND done=1 THEN completed_at ELSE ?2 END WHERE id=?3", params![done as i64, done.then(now), id]).map_err(e)?;
+    if done && !was_done && rec != "none" {
         if let Some(next) = due.as_deref().and_then(|d| next_date(d, &rec)) {
             tx.execute("INSERT INTO personal_tasks(title,priority,due_date,labels,recurrence,created_at) VALUES(?1,?2,?3,?4,?5,?6)", params![title, priority, next, labels, rec, now()]).map_err(e)?;
         }
@@ -132,16 +140,23 @@ pub struct Event { pub id: i64, pub title: String, pub day: String, pub start_ti
 #[serde(rename_all = "camelCase")]
 pub struct EventInput { pub title: String, pub day: String, pub start_time: Option<String>, pub minutes: i64, pub project_id: Option<String>, pub notes: String, pub recurrence: String }
 
-fn check_event(i: &EventInput) -> R<()> {
+/// `stored_day` is the event's current day when editing: an unchanged day is not re-validated, so an event saved by an older
+/// build with a day like 2026-02-30 can still have its title edited.
+fn check_event(i: &EventInput, stored_day: Option<&str>) -> R<()> {
     if i.title.trim().is_empty() { return Err("Event title is required".into()); }
-    valid_date("Day", &Some(i.day.clone()))?;
+    if i.day.is_empty() { return Err("Day is required".into()); }
+    if stored_day != Some(i.day.as_str()) { valid_date("Day", &Some(i.day.clone()))?; }
     crate::calendar::valid_time("Start time", &i.start_time)?;
     if i.minutes <= 0 || i.minutes > 24 * 60 { return Err("Duration must be between 1 minute and 24 hours".into()); }
     one_of("recurrence", &i.recurrence, &["none", "daily", "weekly", "monthly"])
 }
 
 pub fn save_event(conn: &Connection, id: Option<i64>, i: &EventInput) -> R<()> {
-    check_event(i)?;
+    let stored: Option<String> = match id {
+        Some(id) => conn.query_row("SELECT day FROM events WHERE id=?1", [id], |r| r.get(0)).optional().map_err(e)?,
+        None => None,
+    };
+    check_event(i, stored.as_deref())?;
     let st = i.start_time.clone().filter(|s| !s.is_empty());
     match id {
         Some(id) => { if conn.execute("UPDATE events SET title=?1,day=?2,start_time=?3,minutes=?4,project_id=?5,notes=?6,recurrence=?7 WHERE id=?8",
@@ -162,10 +177,11 @@ pub fn list_events(conn: &Connection, from: &str, to: &str) -> R<Vec<Event>> {
         .map_err(e)?.collect::<rusqlite::Result<Vec<_>>>().map_err(e)?;
     let mut out = Vec::new();
     for ev in base {
-        let mut d = ev.day.clone();
-        while d.as_str() <= to && out.len() < 500 {
-            if d.as_str() >= from { out.push(Event { day: d.clone(), ..ev.clone() }); }
-            match next_date(&d, &ev.recurrence) { Some(n) => d = n, None => break }
+        // Every occurrence is computed from the original day (k = 0, 1, 2 ...), never from the previous occurrence.
+        for k in 0.. {
+            let Some(d) = (if k == 0 { Some(ev.day.clone()) } else { nth_date(&ev.day, &ev.recurrence, k) }) else { break };
+            if d.as_str() > to || out.len() >= 500 { break; }
+            if d.as_str() >= from { out.push(Event { day: d, ..ev.clone() }); }
         }
     }
     out.sort_by(|a, b| (&a.day, &a.start_time).cmp(&(&b.day, &b.start_time)));
@@ -219,8 +235,8 @@ pub fn scan_due(conn: &Connection, today: &str) -> R<usize> {
     let rows: Vec<(String, String, String)> = conn.prepare("SELECT id,name,target_date FROM projects WHERE status IN ('active','planning') AND target_date IS NOT NULL AND target_date<=date(?1,'+3 days')").map_err(e)?
         .query_map([today], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e)?;
     for (id, name, d) in rows { once(format!("seen.deadline.{id}"), "deadline", format!("Deadline: {name}"), format!("Target date {d}"), format!("project:{id}"))?; }
-    let overdue: i64 = conn.query_row("SELECT COUNT(*) FROM tasks WHERE due_date<?1 AND status NOT IN ('completed','cancelled')", [today], |r| r.get(0)).map_err(e)?;
-    let personal: i64 = conn.query_row("SELECT COUNT(*) FROM personal_tasks WHERE done=0 AND due_date<?1", [today], |r| r.get(0)).map_err(e)?;
+    let overdue: i64 = conn.query_row("SELECT COUNT(*) FROM tasks WHERE due_date<?1 AND status NOT IN ('completed','cancelled') AND project_id IN (SELECT id FROM projects WHERE status<>'archived')", [today], |r| r.get(0)).map_err(e)?;
+    let personal: i64 = conn.query_row("SELECT COUNT(*) FROM personal_tasks WHERE done=0 AND due_date<>'' AND due_date<?1", [today], |r| r.get(0)).map_err(e)?;
     if overdue + personal > 0 { once("seen.overdue".into(), "task", format!("{} overdue task(s)", overdue + personal), "Open Tasks & Notes to review them".into(), "Tasks".into())?; }
     Ok(n)
 }
@@ -239,6 +255,10 @@ pub fn timer(conn: &Connection) -> R<Option<Timer>> {
 
 pub fn timer_start(conn: &Connection, project_id: &str, task_id: Option<String>, note: &str) -> R<Timer> {
     if timer(conn)?.is_some() { return Err("A timer is already running; stop it first".into()); }
+    if let Some(t) = task_id.as_deref() {
+        let ok: i64 = conn.query_row("SELECT COUNT(*) FROM tasks WHERE id=?1 AND project_id=?2", params![t, project_id], |r| r.get(0)).map_err(e)?;
+        if ok == 0 { return Err("Task does not belong to this project".into()); }
+    }
     conn.execute("INSERT INTO active_timer(id,project_id,task_id,note,running_since,accumulated,started_at) VALUES(1,?1,?2,?3,?4,0,?4)", params![project_id, task_id, note, now()])
         .map_err(|x| if x.to_string().contains("FOREIGN KEY") { "Project or task not found".into() } else { e(x) })?;
     timer(conn)?.ok_or("Timer did not start".into())
@@ -303,6 +323,58 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all.iter().find(|t| !t.done).unwrap().due_date.as_deref(), Some("2026-02-28"));
         assert_eq!(next_date("2026-12-15", "monthly").as_deref(), Some("2027-01-15"));
+        // completing again (retry / double click) does not create a second next occurrence; "" is not stored as a date
+        set_personal_done(&c, id, true).unwrap();
+        assert_eq!(list_personal(&c).unwrap().len(), 2);
+        let plain = add_personal(&c, "No date", "low", Some("".into()), "", "none").unwrap();
+        assert_eq!(list_personal(&c).unwrap().iter().find(|t| t.id == plain).unwrap().due_date, None);
+        assert!(add_personal(&c, "Rec", "low", Some("".into()), "", "daily").is_err());
+    }
+
+    #[test]
+    fn month_end_events_do_not_drift_and_events_need_a_day() {
+        let c = memory();
+        assert_eq!(nth_date("2026-01-31", "monthly", 1).as_deref(), Some("2026-02-28"));
+        assert_eq!(nth_date("2026-01-31", "monthly", 2).as_deref(), Some("2026-03-31"));
+        assert_eq!(nth_date("2026-11-30", "monthly", 3).as_deref(), Some("2027-02-28"));
+        let ev = |day: &str, rec: &str| EventInput { title: "Rent".into(), day: day.into(), start_time: None, minutes: 30, project_id: None, notes: "".into(), recurrence: rec.into() };
+        save_event(&c, None, &ev("2026-01-31", "monthly")).unwrap();
+        let days: Vec<String> = list_events(&c, "2026-01-01", "2026-05-31").unwrap().into_iter().map(|e| e.day).collect();
+        assert_eq!(days, vec!["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"]);
+        assert!(save_event(&c, None, &ev("", "none")).is_err() && save_event(&c, None, &ev("2026-02-30", "none")).is_err());
+        // an impossible day stored by an older build still reads, and the event can be edited without touching the day
+        c.execute("INSERT INTO events(title,day,minutes,created_at) VALUES('Old','2026-02-28',30,1)", []).unwrap();
+        let id: i64 = c.query_row("SELECT id FROM events WHERE title='Old'", [], |r| r.get(0)).unwrap();
+        c.execute("UPDATE events SET day='2026-02-30' WHERE id=?1", [id]).unwrap();
+        assert!(list_events(&c, "2026-02-01", "2026-03-31").unwrap().iter().any(|x| x.title == "Old")); // the stored row still reads
+        save_event(&c, Some(id), &ev("2026-02-30", "none")).unwrap();
+        assert!(save_event(&c, Some(id), &ev("2026-02-31", "none")).is_err()); // changing it to another impossible day is refused
+    }
+
+    #[test]
+    fn notes_search_treats_backslash_literally_and_timer_task_must_match_project() {
+        let c = memory();
+        let note = |t: &str| NoteInput { title: t.into(), body: "".into(), folder: "".into(), tags: "".into(), pinned: false, project_id: None, archived: false };
+        save_note(&c, None, &note(r"C:\temp")).unwrap();
+        save_note(&c, None, &note("C:temp")).unwrap();
+        assert_eq!(list_notes(&c, r"C:\temp", false).unwrap().len(), 1);
+        let p = create_project(&c, &tests_input("A")).unwrap();
+        let q = create_project(&c, &tests_input("B")).unwrap();
+        let t = crate::tasks::create_task(&c, &crate::tasks::TaskInput::new(&q.id, "other project's task")).unwrap();
+        assert!(timer_start(&c, &p.id, Some(t.id.clone()), "").unwrap_err().contains("does not belong"));
+        assert!(timer(&c).unwrap().is_none());
+        timer_start(&c, &q.id, Some(t.id), "").unwrap();
+    }
+
+    #[test]
+    fn due_scan_ignores_archived_projects() {
+        let c = memory();
+        let mut i = tests_input("Parked"); i.status = "archived".into();
+        let p = create_project(&c, &i).unwrap();
+        let mut t = crate::tasks::TaskInput::new(&p.id, "old"); t.due_date = Some("2020-01-01".into());
+        crate::tasks::create_task(&c, &t).unwrap();
+        c.execute("INSERT INTO personal_tasks(title,due_date,created_at) VALUES('legacy undated','',1)", []).unwrap(); // rows stored by older builds
+        assert_eq!(scan_due(&c, "2026-11-10").unwrap(), 0); // neither an archived project's task nor an undated one is overdue
     }
 
     #[test]

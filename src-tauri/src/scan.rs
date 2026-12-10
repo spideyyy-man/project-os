@@ -274,7 +274,9 @@ pub fn collect(roots: &[PathBuf], user_excludes: &HashSet<String>) -> ScanReport
 }
 
 /// Replaces the inbox with a scan's findings and returns how many are new: not in the inbox before, not tracked, not ignored.
-pub fn store_inbox(conn: &Connection, found: &[Candidate]) -> Result<usize, String> {
+/// `keep(normalized path)` protects entries the scan could not have seen (an offline drive, results cut off by the limit):
+/// they stay instead of vanishing and reappearing as "new" later.
+pub fn store_inbox(conn: &Connection, found: &[Candidate], keep: &dyn Fn(&str) -> bool) -> Result<usize, String> {
     let s = |x: rusqlite::Error| x.to_string();
     let before: HashSet<String> = conn.prepare("SELECT normalized_path FROM inbox_candidates").map_err(s)?
         .query_map([], |r| r.get(0)).map_err(s)?.collect::<rusqlite::Result<_>>().map_err(s)?;
@@ -288,7 +290,7 @@ pub fn store_inbox(conn: &Connection, found: &[Candidate]) -> Result<usize, Stri
             params![normalize_path(&c.path), c.path, c.name, c.language, serde_json::to_string(&c.markers).unwrap_or_default(), c.git_remote, c.last_modified, t]).map_err(s)?;
     }
     let now_found: HashSet<String> = marked.iter().map(|c| normalize_path(&c.path)).collect();
-    for gone in before.difference(&now_found) { // folders that are gone leave the inbox
+    for gone in before.difference(&now_found).filter(|g| !keep(g)) { // folders that are gone leave the inbox
         tx.execute("DELETE FROM inbox_candidates WHERE normalized_path=?1", [gone]).map_err(s)?;
     }
     tx.commit().map_err(s)?;
@@ -329,6 +331,13 @@ pub fn inbox_status(conn: &Connection) -> Result<InboxStatus, String> {
     })
 }
 
+/// Whether an inbox entry the scan did not find stays: it lies on a drive or folder that was offline, or the scan stopped at its
+/// result limit and the folder still exists. A folder under an excluded name (user or system) never stays: the scan would skip it anyway.
+fn keep_unseen(n: &str, offline: &[String], cut: bool, user_excludes: &HashSet<String>) -> bool {
+    if n.split('\\').skip(1).any(|c| c.starts_with('.') || user_excludes.contains(c) || SYSTEM_EXCLUDES.contains(&c)) { return false; }
+    offline.iter().any(|m| n == m || n.starts_with(&format!("{m}\\"))) || (cut && Path::new(n).exists())
+}
+
 /// One full inbox scan on the caller's connection (the background thread has its own). Returns the number of new finds,
 /// or `None` when a scan is already running.
 pub fn run_inbox_scan(conn: &Connection) -> Result<Option<usize>, String> {
@@ -337,8 +346,11 @@ pub fn run_inbox_scan(conn: &Connection) -> Result<Option<usize>, String> {
     let started = std::time::Instant::now();
     let result = (|| {
         let roots = inbox_roots(conn)?;
-        let report = collect(&roots, &excludes(conn).map_err(|e| e.to_string())?);
-        let new = store_inbox(conn, &report.candidates)?;
+        let ex = excludes(conn).map_err(|e| e.to_string())?;
+        let report = collect(&roots, &ex);
+        let offline: Vec<String> = report.missing.iter().map(|m| normalize_path(m)).collect();
+        let cut = report.stopped_at.is_some();
+        let new = store_inbox(conn, &report.candidates, &|n| keep_unseen(n, &offline, cut, &ex))?;
         let mut note = Vec::new();
         if report.stopped_at.is_some() { note.push(format!("Stopped at {} results on one drive or folder; approve narrower folders in Discovery to see the rest.", DEEP_RESULTS)); }
         if !report.too_deep.is_empty() { note.push(format!("{} folders deeper than {} levels were not opened.", report.too_deep.len(), DEEP_DEPTH)); }
@@ -475,6 +487,31 @@ mod tests {
         let st = inbox_status(&c).unwrap();
         assert!(!st.scanning && st.last_scan.is_some() && st.last_duration.is_some() && !st.drives);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unseen_entries_under_excluded_folders_do_not_stay_when_the_scan_is_cut() {
+        let ex: HashSet<String> = ["build".to_string()].into();
+        let here = normalize_path(env!("CARGO_MANIFEST_DIR")); // exists, and no part of its path is an excluded name
+        assert!(keep_unseen(&here, &[], true, &ex), "an existing folder stays while the scan hits its limit");
+        assert!(!keep_unseen(&here, &[], false, &ex), "a complete scan that did not find it drops it");
+        assert!(!keep_unseen(&format!("{here}\\build"), &[], true, &ex), "newly excluded by the user");
+        assert!(!keep_unseen(&format!("{here}\\appdata\\x"), &[], true, &ex), "system folder");
+        assert!(keep_unseen(r"z:\offline\app", &[r"z:\offline".to_string()], false, &ex));
+    }
+
+    #[test]
+    fn inbox_keeps_entries_the_scan_could_not_see() {
+        let c = memory();
+        for p in [r"z:\offline\app", r"c:\gone\app"] {
+            c.execute("INSERT INTO inbox_candidates(normalized_path,path,name,language,first_seen,seen_at) VALUES(?1,?1,'app','',0,0)", [p]).unwrap();
+        }
+        let keep_offline = |n: &str| n.starts_with(r"z:\");
+        store_inbox(&c, &[], &keep_offline).unwrap();
+        let left: Vec<String> = c.prepare("SELECT normalized_path FROM inbox_candidates").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(left, vec![r"z:\offline\app".to_string()], "an offline drive's entries stay; a really removed folder leaves");
+        store_inbox(&c, &[], &|_| false).unwrap();
+        assert!(inbox(&c).unwrap().is_empty());
     }
 
     /// Measures the real drive scan on this machine: `cargo test real_drive_scan_timing -- --ignored --nocapture`.

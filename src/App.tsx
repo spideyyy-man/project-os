@@ -1,4 +1,4 @@
-﻿import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { resolveMotion } from "./motion";
 import { BarChart3, CalendarClock, CalendarDays, Command, DoorOpen, Folder, GitBranch, ListChecks, Moon, Search, Settings2, SquareTerminal, Sun, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
@@ -28,7 +28,8 @@ const ProjectsDepth = lazy(() => import("./components/ProjectsDepth").then(m => 
 const TasksNotesPage = lazy(() => import("./components/TasksNotes").then(m => ({ default: m.TasksNotesPage })));
 const AnalyticsSpace = lazy(() => import("./components/AnalyticsSpace").then(m => ({ default: m.AnalyticsSpace })));
 
-/** The seven V1 destinations. Project Workspace is reached through Projects. */
+
+/** Host destinations. Project Workspace is reached through Projects. */
 type Page = "Projects" | "Git" | "Scheduler" | "Tasks" | "Calendar" | "Analytics" | "Settings";
 const NAV: { id: Page; label: string; icon: React.ReactNode }[] = [
   { id: "Projects", label: "Projects", icon: <Folder size={17} /> },

@@ -86,7 +86,9 @@ fn clean_stored_titles(conn: &Connection) -> R<i64> {
 /// Streams a transcript and keeps only metadata: id, cwd, first/last timestamp, prompt count, first prompt (≤200 chars).
 pub fn parse_transcript(reader: impl BufRead) -> Parsed {
     let mut p = Parsed::default();
-    for line in reader.lines().map_while(Result::ok) {
+    // A line that is not valid UTF-8 is skipped; any other read error ends the file (it would repeat forever).
+    let lines = reader.lines().map_while(|l| match l { Ok(s) => Some(Some(s)), Err(x) if x.kind() == std::io::ErrorKind::InvalidData => Some(None), Err(_) => None }).flatten();
+    for line in lines {
         if !line.contains("\"sessionId\"") { continue; }
         let Ok(l) = serde_json::from_str::<Line>(&line) else { continue };
         if p.id.is_none() { p.id = l.session_id; }
@@ -116,7 +118,8 @@ pub fn discover_sessions(conn: &Connection) -> R<DiscoveryResult> {
     }
     for dir in fs::read_dir(&projects).map_err(e)?.flatten() {
         if !dir.file_type().map(|t| t.is_dir()).unwrap_or(false) { continue; }
-        for f in fs::read_dir(dir.path()).map_err(e)?.flatten() {
+        let Ok(files) = fs::read_dir(dir.path()) else { continue }; // one unreadable folder must not stop discovery of the others
+        for f in files.flatten() {
             let path = f.path();
             if path.extension().and_then(|x| x.to_str()) != Some("jsonl") || !f.file_type().map(|t| t.is_file()).unwrap_or(false) { continue; }
             scanned += 1;
@@ -178,6 +181,9 @@ pub fn auto_create_projects(conn: &Connection) -> R<Vec<(String, String)>> {
     auto_create_with(conn, home.as_deref(), &system_folders())
 }
 
+/// Sessions whose project could not be created. The watcher runs every 20 s, so each is tried (and its error reported) once per app run.
+static CREATE_FAILED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
 fn auto_create_with(conn: &Connection, home: Option<&str>, system: &[String]) -> R<Vec<(String, String)>> {
     if crate::projects::get_setting(conn, "claude.auto_projects")?.as_deref() == Some("off") { return Ok(vec![]); }
     let since = match crate::projects::get_setting(conn, "claude.auto_projects_since")?.and_then(|v| v.parse::<i64>().ok()) {
@@ -188,9 +194,13 @@ fn auto_create_with(conn: &Connection, home: Option<&str>, system: &[String]) ->
         AND NOT EXISTS (SELECT 1 FROM session_project_links l WHERE l.session_id = s.id) ORDER BY s.started_at").map_err(e)?;
     let sessions: Vec<(String, String)> = s.query_map([since], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.filter_map(Result::ok).collect();
     let claude = normalize_path(&claude_root(conn)?.to_string_lossy());
+    // "Personal" may have been deleted: same fallback as `add_discovered` (first existing workspace, else none).
+    let workspace: Option<String> = conn.query_row("SELECT id FROM workspaces ORDER BY id='ws-personal' DESC, sort_order, name LIMIT 1", [], |r| r.get(0)).optional().map_err(e)?;
     let mut created = Vec::new();
+    let mut first_err = None;
     for (sid, cwd) in sessions {
         if created.len() >= 5 { break; }
+        if CREATE_FAILED.lock().is_ok_and(|g| g.as_ref().is_some_and(|f| f.contains(&sid))) { continue; }
         let Ok(real) = fs::canonicalize(&cwd) else { continue }; // folder gone: nothing to register
         let real = PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\").to_string());
         if !real.is_dir() { continue; }
@@ -199,26 +209,34 @@ fn auto_create_with(conn: &Connection, home: Option<&str>, system: &[String]) ->
         if refused_folder(&n, home, &claude, system) { continue; }
         let covered: bool = conn.query_row(
             // exact folder, inside a tracked folder, a workspace folder above tracked ones or above folders the drive scan found
-            // (after a reset nothing is tracked, so a department folder like `D:\Work` would otherwise become a project), or ignored
+            // (after a reset nothing is tracked, so a department folder like `D:\Work` would otherwise become a project),
+            // inside a folder the drive scan found (a monorepo's `apps\server` waits for the inbox), or ignored
             "SELECT EXISTS(SELECT 1 FROM project_locations WHERE normalized_path=?1
                 OR substr(?1,1,length(normalized_path)+1) = normalized_path || char(92)
                 OR substr(normalized_path,1,length(?1)+1) = ?1 || char(92))
-             OR EXISTS(SELECT 1 FROM inbox_candidates WHERE substr(normalized_path,1,length(?1)+1) = ?1 || char(92))
+             OR EXISTS(SELECT 1 FROM inbox_candidates WHERE substr(normalized_path,1,length(?1)+1) = ?1 || char(92)
+                OR substr(?1,1,length(normalized_path)+1) = normalized_path || char(92))
              OR EXISTS(SELECT 1 FROM ignored_candidates WHERE normalized_path=?1)", [&n], |r| r.get(0)).map_err(e)?;
         if covered { match_session(conn, &sid, Some(&cwd))?; continue; } // already tracked, inside one, a workspace above some, or ignored
-        let name = root.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled project".into());
+        // project names are limited to 80 characters; a longer folder name must not make every pass fail on this session
+        let name: String = root.file_name().map(|f| f.to_string_lossy().chars().take(80).collect()).unwrap_or_else(|| "Untitled project".into());
         let input = crate::projects::ProjectInput {
             name: name.clone(), description: "Created automatically when a Claude Code session started in this folder".into(),
             status: "active".into(), priority: "medium".into(), project_type: "other".into(), tech_stack: language,
-            workspace_id: Some("ws-personal".into()), domain_id: None, tags: vec![], start_date: None, target_date: None,
+            workspace_id: workspace.clone(), domain_id: None, tags: vec![], start_date: None, target_date: None,
             path: Some(root.to_string_lossy().to_string()), github_url: None, live_url: None, create_folder: false,
         };
-        let p = crate::projects::create_project(conn, &input)?;
-        crate::projects::event(conn, &p.id, "auto-created", &format!("Registered automatically from Claude session {}", &sid[..sid.len().min(8)])).map_err(e)?;
+        // a session that cannot become a project must not block the ones after it; the error is reported if nothing else was created
+        let p = match crate::projects::create_project(conn, &input) { Ok(p) => p, Err(x) => {
+            if let Ok(mut g) = CREATE_FAILED.lock() { g.get_or_insert_with(Default::default).insert(sid.clone()); }
+            first_err.get_or_insert(x);
+            continue;
+        } };
+        crate::projects::event(conn, &p.id, "auto-created", &format!("Registered automatically from Claude session {}", sid.chars().take(8).collect::<String>())).map_err(e)?;
         match_session(conn, &sid, Some(&cwd))?;
         created.push((p.id, name));
     }
-    Ok(created)
+    match first_err { Some(x) if created.is_empty() => Err(x), _ => Ok(created) }
 }
 
 /// Re-run matching for every known session (e.g. after adding a project).
@@ -406,6 +424,10 @@ not json at all
         c.execute("INSERT INTO inbox_candidates(normalized_path,path,name,language,first_seen,seen_at) VALUES(?1,?1,'app','',0,0)", [&app]).unwrap();
         s("hub", &hub, 3000);
         assert!(auto_create_with(&c, None, &[]).unwrap().is_empty(), "a folder above scanned projects is not registered");
+        // a sub-package inside a scanned project waits for that project to be approved in the inbox
+        let sub = hub.join("app").join("server"); fs::create_dir_all(&sub).unwrap(); fs::write(sub.join("package.json"), "{}").unwrap();
+        s("sub", &sub, 3000);
+        assert!(auto_create_with(&c, None, &[]).unwrap().is_empty(), "a folder inside a scanned project is not registered");
         // ignored folders and the off switch are respected
         s("plain-new", &plain, 3000);
         crate::projects::ignore_candidate(&c, &plain.to_string_lossy()).unwrap();
@@ -419,6 +441,49 @@ not json at all
         assert_eq!(auto_create_with(&c, None, &[]).unwrap().len(), 1, "a folder without markers is registered as-is");
         assert!(crate::projects::set_setting(&c, "claude.auto_projects", "maybe").is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn long_folder_names_and_odd_session_ids_do_not_block_automatic_projects() {
+        let c = memory();
+        let root = std::env::temp_dir().join(format!("projos-long-{}", uuid::Uuid::new_v4()));
+        let long = root.join("x".repeat(90));
+        fs::create_dir_all(&long).unwrap();
+        c.execute("INSERT INTO settings(key,value) VALUES('claude.dir',?1)", [root.join("cfg").to_string_lossy().to_string()]).unwrap();
+        c.execute("INSERT INTO settings(key,value) VALUES('claude.auto_projects_since','1000')", []).unwrap();
+        // the id is cut at 8 bytes in the event text: that falls inside the multi-byte "é"
+        c.execute("INSERT INTO claude_sessions(id,file_path,cwd,started_at,discovered_at) VALUES('aaaaaaaé','f',?1,2000,0)", [long.to_string_lossy().to_string()]).unwrap();
+        let made = auto_create_with(&c, None, &[]).unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].1.chars().count(), 80);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn automatic_projects_still_work_when_the_personal_workspace_was_deleted() {
+        let c = memory();
+        let root = std::env::temp_dir().join(format!("projos-ws-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("plain")).unwrap();
+        c.execute("INSERT INTO settings(key,value) VALUES('claude.dir',?1)", [root.join("cfg").to_string_lossy().to_string()]).unwrap();
+        c.execute("INSERT INTO settings(key,value) VALUES('claude.auto_projects_since','1000')", []).unwrap();
+        c.execute("DELETE FROM workspaces WHERE id='ws-personal'", []).unwrap();
+        c.execute("INSERT INTO claude_sessions(id,file_path,cwd,started_at,discovered_at) VALUES('no-personal','f',?1,2000,0)", [root.join("plain").to_string_lossy().to_string()]).unwrap();
+        let made = auto_create_with(&c, None, &[]).unwrap();
+        assert_eq!(made.len(), 1);
+        let ws: Option<String> = c.query_row("SELECT workspace_id FROM projects WHERE id=?1", [&made[0].0], |r| r.get(0)).unwrap();
+        let first: Option<String> = c.query_row("SELECT id FROM workspaces ORDER BY sort_order, name LIMIT 1", [], |r| r.get(0)).optional().unwrap();
+        assert_eq!(ws, first, "the first remaining workspace, or none when there is none");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn transcripts_with_invalid_utf8_keep_parsing() {
+        let mut raw = SAMPLE.as_bytes()[..SAMPLE.find("not json").unwrap()].to_vec();
+        raw.extend_from_slice(&[b'b', b'a', b'd', 0xff, 0xfe, 10]); // not valid UTF-8, then a newline
+        raw.extend_from_slice(&SAMPLE.as_bytes()[SAMPLE.find("not json").unwrap()..]);
+        raw.extend_from_slice(br#"{"type":"user","sessionId":"11111111-2222-3333-4444-555555555555","timestamp":"2026-11-09T10:30:00.000Z","message":{"content":"after the bad bytes"}}"#);
+        let p = parse_transcript(&raw[..]);
+        assert_eq!((p.user_messages, p.ended_at.unwrap() - p.started_at.unwrap()), (2, 1800), "lines after invalid bytes are still read");
     }
 
     #[test]

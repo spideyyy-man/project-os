@@ -30,15 +30,19 @@ pub fn output_of(program: &Path, args: &[&str], secs: u64) -> R<String> {
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
     let mut child = cmd.spawn().map_err(|x| format!("Could not start: {x}"))?;
+    // Drain both pipes while the program runs: a program that writes more than the pipe buffer (~64 KB) would otherwise
+    // block forever, look hung and be killed. Bytes are decoded lossily because Windows tools often print non-UTF-8.
+    fn drain<T: Read + Send + 'static>(pipe: Option<T>) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || { let mut b = Vec::new(); if let Some(mut p) = pipe { let _ = p.read_to_end(&mut b); } String::from_utf8_lossy(&b).into_owned() })
+    }
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let start = Instant::now();
     loop {
         if child.try_wait().map_err(e)?.is_some() { break; }
         if start.elapsed() > Duration::from_secs(secs) { let _ = child.kill(); return Err(format!("Timed out after {secs} s")); }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let (mut out, mut err) = (String::new(), String::new());
-    if let Some(mut o) = child.stdout.take() { let _ = o.read_to_string(&mut out); }
-    if let Some(mut x) = child.stderr.take() { let _ = x.read_to_string(&mut err); }
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
     Ok(if out.trim().is_empty() { err.trim().to_string() } else { out.trim().to_string() })
 }
 
@@ -151,6 +155,18 @@ mod tests {
         assert_eq!((d.preview_files, d.preview_bytes), (1, 10));
         assert_eq!(d.recent_errors.len(), 1); // only failures, not ordinary actions
         assert!(!d.app_version.is_empty());
+    }
+
+    #[test]
+    fn output_of_does_not_hang_on_large_output() {
+        let dir = std::env::temp_dir().join(format!("projos-big-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big.txt");
+        std::fs::write(&big, "x".repeat(300_000)).unwrap(); // far more than a pipe buffer holds
+        let cmd = crate::terminal::which("cmd").unwrap();
+        let out = output_of(&cmd, &["/C", "type", big.to_str().unwrap()], 10).unwrap();
+        assert_eq!(out.len(), 300_000);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

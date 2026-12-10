@@ -5,7 +5,7 @@ import type { Approval, AuditEntry, Execution, Job, JobInput, Policy, Project, S
 import { formatDate, stamp, todayISO } from "../lib";
 import { useMotionLevel } from "../motion";
 import { jobState, STATE_LABEL, type JobState } from "../jobState";
-import { useConfirm } from "./ui";
+import { useConfirm, useDialog } from "./ui";
 
 type OnError = (s: string) => void;
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -190,7 +190,7 @@ function Workbench({ projects, jobs, states, promptRef, onError, onDone }: { pro
   const [review, setReview] = useState(true);
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (!projectId && projects[0]) setProjectId(projects[0].id); }, [projects, projectId]);
-  useEffect(() => { setRepo(""); if (projectId) api.jobRepos(projectId).then(setRepos).catch(() => setRepos([])); }, [projectId]);
+  useEffect(() => { setRepo(""); if (!projectId) return; let live = true; api.jobRepos(projectId).then(r => live && setRepos(r)).catch(() => live && setRepos([])); return () => { live = false; }; }, [projectId]);
   const project = projects.find(p => p.id === projectId);
   const active = jobs.find(j => j.projectId === projectId && j.status === "scheduled");
   const busyHere = jobs.find(j => j.projectId === projectId && (states.get(j.id) === "running" || states.get(j.id) === "waiting"));
@@ -271,10 +271,12 @@ function ApprovalList({ approvals, execs, jobName, projectName, onDecide }: { ap
 function JobModal({ initial, isNew, projects, onClose, onSave }: { initial: JobInput; isNew: boolean; projects: Project[]; onClose: () => void; onSave: (i: JobInput) => Promise<unknown> }) {
   const [f, setF] = useState<JobInput>(initial);
   const [error, setError] = useState("");
-  const submit = (e: React.FormEvent) => { e.preventDefault(); onSave(f).catch(err => setError(errorMessage(err))); };
+  const [saving, setSaving] = useState(false);
+  const dialog = useDialog<HTMLFormElement>(onClose);
+  const submit = (e: React.FormEvent) => { e.preventDefault(); setSaving(true); onSave(f).catch(err => { setError(errorMessage(err)); setSaving(false); }); };
   return (
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <form className="modal wide" onSubmit={submit} aria-label="Job">
+      <form ref={dialog} className="modal wide" onSubmit={submit} aria-label="Job">
         <div className="modal-head"><div><div className="eyebrow">{isNew ? "NEW JOB" : "EDIT JOB"}</div><h2>{isNew ? "Schedule a Claude prompt" : "Edit job"}</h2></div><button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
         <div className="form-row">
           <label>Project<select value={f.projectId} onChange={e => setF({ ...f, projectId: e.target.value })}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
@@ -294,7 +296,7 @@ function JobModal({ initial, isNew, projects, onClose, onSave }: { initial: JobI
         </div>
         <p className="form-hint">Saving puts the job in draft. Scheduled runs only happen after you press “Schedule”. Editing a scheduled job removes its schedule until you schedule it again.</p>
         {error && <div className="error-banner modal-error" role="alert">{error}</div>}
-        <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button type="submit" className="primary-btn"><Check size={16} /> Save as draft</button></div>
+        <div className="modal-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button type="submit" className="primary-btn" disabled={saving}><Check size={16} /> {saving ? "Saving…" : "Save as draft"}</button></div>
       </form>
     </div>
   );

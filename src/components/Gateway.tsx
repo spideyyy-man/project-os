@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { LayoutGrid, X } from "lucide-react";
 import type { RingControl } from "./scenes/GatewayScene";
+import { useDialog } from "./ui";
 
 /** Signed steps from `sel` to `i` on a ring of `n`, in [-n/2, n/2): negative = left. */
 export const ringOffset = (i: number, sel: number, n: number) => { const d = (i - sel + n) % n; return d >= n / 2 ? d - n : d; };
@@ -37,6 +38,9 @@ export function Gateway({ portals, initial, flat, webgl, onEnter, onClose }: { p
   const [sel, setSel] = useState(Math.max(0, portals.findIndex(p => p.id === initial)));
   const [phase, setPhase] = useState<"arriving" | "idle" | "entering">(flat ? "idle" : "arriving");
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const dialog = useDialog<HTMLDivElement>();
+  const flight = useRef(0);
+  useEffect(() => () => clearTimeout(flight.current), []); // closing during the CSS flight must not navigate afterwards
   const gesture = useRef<WheelGesture>({ acc: 0, last: -Infinity, spent: false });
   // WebGL ring: the scene owns the motion (momentum, settling) and reports the gate in front through `setSel`
   const ring = useRef<RingControl | null>(null);
@@ -51,7 +55,7 @@ export function Gateway({ portals, initial, flat, webgl, onEnter, onClose }: { p
     if (phase === "entering") return;
     if (flat) { onEnter(portals[i].id); return; }
     setSel(i); setGoal(i); setPhase("entering");
-    if (!webgl) setTimeout(() => onEnter(portals[i].id), 480); // the WebGL scene calls back when its flight ends
+    if (!webgl) flight.current = window.setTimeout(() => onEnter(portals[i].id), 480); // the WebGL scene calls back when its flight ends
   };
   const turn = (dir: number) => { if (spin && ring.current) ring.current.step(dir); else setSel(s => (s + dir + portals.length) % portals.length); };
   const pick = (i: number) => { if (i === sel) enter(i); else if (spin && ring.current) ring.current.goTo(i); else setSel(i); };
@@ -70,7 +74,7 @@ export function Gateway({ portals, initial, flat, webgl, onEnter, onClose }: { p
   };
 
   if (webgl && !flat) return (
-    <div className={`gateway gateway-3d${phase === "entering" ? " gw-going" : ""}`} role="dialog" aria-modal="true" aria-label="Project OS gateway" onKeyDown={key} onWheel={wheel}>
+    <div ref={dialog} className={`gateway gateway-3d${phase === "entering" ? " gw-going" : ""}`} role="dialog" aria-modal="true" aria-label="Project OS gateway" onKeyDown={key} onWheel={wheel}>
       <Suspense fallback={<div className="scene-fill scene-loading" />}>
         <GatewayScene dests={portals} sel={sel} goal={goal} entering={phase === "entering"} control={ring} onSelect={i => { if (phase !== "entering") setSel(i); }} onPick={pick} onEntered={() => onEnter(portals[goal].id)} />
       </Suspense>
@@ -88,7 +92,7 @@ export function Gateway({ portals, initial, flat, webgl, onEnter, onClose }: { p
   );
 
   return (
-    <div className={`gateway ${phase === "idle" ? "" : "entering"}`} role="dialog" aria-modal="true" aria-label="Project OS gateway" onKeyDown={key} onWheel={wheel}>
+    <div ref={dialog} className={`gateway ${phase === "idle" ? "" : "entering"}`} role="dialog" aria-modal="true" aria-label="Project OS gateway" onKeyDown={key} onWheel={wheel}>
       {!flat && <div className="gateway-floor" aria-hidden="true" />}
       <div className="gateway-head"><div className="eyebrow">DEVELOPER COMMAND CENTER</div><h1>Where are we going?</h1><p>Choose a gateway. ← → to browse, Enter to go, Esc to close.</p></div>
       <div className="gateway-stage">

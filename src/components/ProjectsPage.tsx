@@ -48,20 +48,23 @@ function Card({ p, x, onOpen }: { p: Project; x: Extra; onOpen: () => void }) {
 }
 
 export function ProjectsPage({ projects, inboxCount, onOpen, onNew, onDiscover, onDepth, onChanged, onError }: { projects: Project[]; inboxCount: number; onOpen: (id: string) => void; onNew: () => void; onDiscover: () => void; onDepth: () => void; onChanged: () => void; onError: (s: string) => void }) {
-  const [view, setView] = useState<"grid" | "list" | "kanban">(() => { try { return (localStorage.getItem("projects.view") as "grid") || "grid"; } catch { return "grid"; } });
+  const [view, setView] = useState<"grid" | "list" | "kanban">(() => { try { const v = localStorage.getItem("projects.layout"); return v === "list" || v === "kanban" ? v : "grid"; } catch { return "grid"; } });
   const [f, setF] = useState<Filters>({ q: "", status: "", priority: "", type: "", stack: "", tag: "", sort: "updated" });
   const [x, setX] = useState<Extra>({ progress: {}, nextMilestone: {}, session: {} });
   const [drop, setDrop] = useState<string | null>(null);
-  useEffect(() => { try { localStorage.setItem("projects.view", view); } catch { /* unavailable */ } }, [view]);
+  useEffect(() => { try { localStorage.setItem("projects.layout", view); } catch { /* unavailable */ } }, [view]);
   useEffect(() => {
+    let live = true; // the project list can change while this loads; only the newest answer is used
     const t = todayISO();
     Promise.all([api.analytics(t, t, null), api.listMilestones(null), api.listSessions(null)]).then(([a, ms, ss]) => {
+      if (!live) return;
       const nextMilestone: Record<string, Milestone> = {};
       for (const m of ms.filter(m => !m.completedAt).sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"))) nextMilestone[m.projectId] ??= m;
       const session: Record<string, Session> = {};
       for (const s of ss) { const pid = s.links.find(l => l.status === "confirmed")?.projectId; if (pid && !session[pid]) session[pid] = s; }
       setX({ progress: Object.fromEntries(a.projects.map(p => [p.projectId, p.progress])), nextMilestone, session });
-    }).catch(e => onError(errorMessage(e)));
+    }).catch(e => { if (live) onError(errorMessage(e)); });
+    return () => { live = false; };
   }, [projects, onError]);
   const shown = useMemo(() => applyFilters(projects, f, x.progress), [projects, f, x.progress]);
   const tags = [...new Set(projects.flatMap(p => p.tags))].sort();
@@ -92,7 +95,7 @@ export function ProjectsPage({ projects, inboxCount, onOpen, onNew, onDiscover, 
         : shown.length === 0 ? <Empty icon={<Search size={20} />} title="No matching projects" body="Clear a filter or change the workspace." />
         : view === "grid" ? <div className="project-grid three">{shown.map(p => <Card key={p.id} p={p} x={x} onOpen={() => onOpen(p.id)} />)}</div>
         : view === "list" ? <div className="panel" style={{ padding: 0 }}><table className="data-table"><thead><tr><th>Project</th><th>Status</th><th>Priority</th><th>Progress</th><th>Stack</th><th>Target</th><th>Next milestone</th><th>Updated</th></tr></thead><tbody>
-            {shown.map(p => <tr key={p.id} className="clickable" onClick={() => onOpen(p.id)}><td><strong>{p.name}</strong><div className="hint mono">{p.primaryPath ?? "no folder"}</div></td>
+            {shown.map(p => <tr key={p.id} className="clickable" onClick={() => onOpen(p.id)}><td><button className="link-btn" onClick={e => { e.stopPropagation(); onOpen(p.id); }}><strong>{p.name}</strong></button><div className="hint mono">{p.primaryPath ?? "no folder"}</div></td>
               <td><span className={`status-pill ${p.status}`}>{STATUS_LABEL[p.status]}</span></td><td><span className={`prio ${p.priority}`}>{p.priority}</span></td>
               <td>{x.progress[p.id] == null ? <span className="hint">No data</span> : `${Math.round(x.progress[p.id]!)}%`}</td><td className="hint">{p.techStack}</td><td>{p.targetDate ?? "—"}</td>
               <td className="hint">{x.nextMilestone[p.id]?.title ?? "—"}</td><td className="hint">{timeAgo(p.updatedAt)}</td></tr>)}

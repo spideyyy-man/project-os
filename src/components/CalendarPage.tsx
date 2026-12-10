@@ -5,6 +5,7 @@ import type { Block, CalEvent, Conflict, EventInput, Milestone, Project, Reminde
 import { formatMinutes, todayISO, weekStart } from "../lib";
 import { CalendarView, type CalItem } from "./CalendarView";
 import { TimeTravel } from "./TimeTravel";
+import { useConfirm, useDialog } from "./ui";
 
 const KINDS = [
   { value: "event", label: "Events" }, { value: "deadline", label: "Project deadlines" }, { value: "milestone", label: "Milestones" }, { value: "task", label: "Task due dates" },
@@ -34,6 +35,10 @@ export function CalendarPage({ projects, onOpenProject, onError }: { projects: P
     .then(([t, m, b, c, r, j, ev]) => { setTasks(t); setMilestones(m); setBlocks(b); setConflicts(c); setReminders(r); setJobs(j); setEvents(ev); }).catch(e => onError(errorMessage(e))), [from, to, onError]);
   useEffect(() => { void load(); }, [load]);
   const scope = new Set(projects.map(p => p.id));
+  // The remembered choice can point at a project outside the current workspace; fall back to one that is listed.
+  const blockProject = scope.has(block.projectId) ? block.projectId : projects[0]?.id ?? "";
+  const blockTask = tasks.some(t => t.id === block.taskId && t.projectId === blockProject) ? block.taskId : "";
+  const remProject = scope.has(rem.projectId) ? rem.projectId : "";
   const name = (id: string | null) => projects.find(p => p.id === id)?.name ?? "";
   const taskTitle = (id: string | null) => tasks.find(t => t.id === id)?.title;
 
@@ -73,25 +78,25 @@ export function CalendarPage({ projects, onOpenProject, onError }: { projects: P
             {eventClashes.length > 0 && <div className="conflicts"><AlertTriangle size={13} /> {eventClashes.length} overlapping event(s)/block(s){eventClashes.slice(0, 4).map((c, i) => <small key={i}>{c.day}: {c.a} overlaps {c.b}</small>)}</div>}
             {scopedConflicts.length > 0 && <div className="conflicts"><AlertTriangle size={13} /> {scopedConflicts.length} scheduling conflict(s){scopedConflicts.slice(0, 4).map((c, i) => <small key={i}>{c.day}: {blockLabel(c.a)} overlaps {blockLabel(c.b)} by {c.overlapMinutes} min</small>)}</div>}
           </div>
-          <form className="panel stack-form" onSubmit={e => { e.preventDefault(); void run(() => api.addBlock(block.projectId, block.taskId || null, block.day, block.start, Number(block.minutes), "")); }}>
+          <form className="panel stack-form" onSubmit={e => { e.preventDefault(); void run(() => api.addBlock(blockProject, blockTask || null, block.day, block.start, Number(block.minutes), "")); }}>
             <div className="panel-heading"><div><h3>Block time</h3><p>Allocate time to a project or task</p></div></div>
-            <select value={block.projectId} onChange={e => setBlock({ ...block, projectId: e.target.value, taskId: "" })} aria-label="Project">{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-            <select value={block.taskId} onChange={e => setBlock({ ...block, taskId: e.target.value })} aria-label="Task"><option value="">Whole project</option>{tasks.filter(t => t.projectId === block.projectId && t.status !== "completed" && t.status !== "cancelled").map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
+            <select value={blockProject} onChange={e => setBlock({ ...block, projectId: e.target.value, taskId: "" })} aria-label="Project">{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+            <select value={blockTask} onChange={e => setBlock({ ...block, taskId: e.target.value })} aria-label="Task"><option value="">Whole project</option>{tasks.filter(t => t.projectId === blockProject && t.status !== "completed" && t.status !== "cancelled").map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
             <div className="form-row three">
               <input type="date" value={block.day} onChange={e => setBlock({ ...block, day: e.target.value })} aria-label="Day" />
               <input type="time" value={block.start} onChange={e => setBlock({ ...block, start: e.target.value })} aria-label="Start" />
               <input type="number" min={5} max={1440} value={block.minutes} onChange={e => setBlock({ ...block, minutes: e.target.value })} aria-label="Minutes" />
             </div>
-            <button className="primary-btn small" type="submit" disabled={!block.projectId}><Plus size={14} /> Add block</button>
+            <button className="primary-btn small" type="submit" disabled={!blockProject}><Plus size={14} /> Add block</button>
           </form>
           <div className="panel">
             <div className="panel-heading"><div><h3>Reminders</h3></div><Bell size={16} /></div>
-            <form className="stack-form" onSubmit={e => { e.preventDefault(); if (rem.title.trim()) void run(async () => { await api.addReminder(rem.projectId || null, rem.title, rem.day, rem.time || null); setRem({ ...rem, title: "" }); }); }}>
+            <form className="stack-form" onSubmit={e => { e.preventDefault(); if (rem.title.trim()) void run(async () => { await api.addReminder(remProject || null, rem.title, rem.day, rem.time || null); setRem({ ...rem, title: "" }); }); }}>
               <input value={rem.title} onChange={e => setRem({ ...rem, title: e.target.value })} placeholder="Remind me to…" aria-label="Reminder" />
               <div className="form-row three">
                 <input type="date" value={rem.day} onChange={e => setRem({ ...rem, day: e.target.value })} aria-label="Day" />
                 <input type="time" value={rem.time} onChange={e => setRem({ ...rem, time: e.target.value })} aria-label="Time" />
-                <select value={rem.projectId} onChange={e => setRem({ ...rem, projectId: e.target.value })} aria-label="Project"><option value="">No project</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+                <select value={remProject} onChange={e => setRem({ ...rem, projectId: e.target.value })} aria-label="Project"><option value="">No project</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
               </div>
               <button className="secondary-btn small" type="submit"><Plus size={14} /> Add reminder</button>
             </form>
@@ -121,10 +126,18 @@ export function timedOverlaps(items: { id: string; day: string; time: string | n
 function EventModal({ initial, projects, onClose, onDone }: { initial: { id: number | null; input: EventInput }; projects: Project[]; onClose: () => void; onDone: () => void }) {
   const [f, setF] = useState<EventInput>(initial.input);
   const [error, setError] = useState("");
-  const save = (e: React.FormEvent) => { e.preventDefault(); api.saveEvent(initial.id, { ...f, startTime: f.startTime || null }).then(onDone).catch(err => setError(errorMessage(err))); };
+  const [saving, setSaving] = useState(false);
+  const dialog = useDialog<HTMLFormElement>(onClose);
+  const confirm = useConfirm();
+  const save = (e: React.FormEvent) => { e.preventDefault(); setSaving(true); api.saveEvent(initial.id, { ...f, startTime: f.startTime || null }).then(onDone).catch(err => { setError(errorMessage(err)); setSaving(false); }); };
+  const remove = async () => {
+    const all = f.recurrence !== "none";
+    if (await confirm({ title: `Delete “${f.title || "this event"}”?`, body: all ? "This repeating event is deleted for every day it occurs." : "This cannot be undone.", confirmLabel: all ? "Delete all" : "Delete", danger: true }))
+      api.deleteEvent(initial.id!).then(onDone).catch(err => setError(errorMessage(err)));
+  };
   return (
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <form className="modal" onSubmit={save} aria-label="Event">
+      <form ref={dialog} className="modal" onSubmit={save} aria-label="Event">
         <div className="modal-head"><div><div className="eyebrow">{initial.id ? "EDIT EVENT" : "NEW EVENT"}</div><h2>{f.title || "Event"}</h2></div><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button></div>
         <label>Title<input autoFocus value={f.title} onChange={e => setF({ ...f, title: e.target.value })} /></label>
         <div className="form-row three"><label>Day<input type="date" value={f.day} onChange={e => setF({ ...f, day: e.target.value })} /></label>
@@ -136,8 +149,8 @@ function EventModal({ initial, projects, onClose, onDone }: { initial: { id: num
         {initial.id && f.recurrence !== "none" && <p className="form-hint">Changes apply to every occurrence of this repeating event.</p>}
         {error && <div className="error-banner modal-error" role="alert">{error}</div>}
         <div className="modal-actions">
-          {initial.id && <button type="button" className="danger-btn" style={{ marginRight: "auto" }} onClick={() => api.deleteEvent(initial.id!).then(onDone).catch(err => setError(errorMessage(err)))}><Trash2 size={13} /> Delete{f.recurrence !== "none" ? " all" : ""}</button>}
-          <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" type="submit"><Check size={15} /> Save</button></div>
+          {initial.id && <button type="button" className="danger-btn" style={{ marginRight: "auto" }} onClick={() => void remove()}><Trash2 size={13} /> Delete{f.recurrence !== "none" ? " all" : ""}</button>}
+          <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" type="submit" disabled={saving}><Check size={15} /> {saving ? "Saving…" : "Save"}</button></div>
       </form>
     </div>
   );
