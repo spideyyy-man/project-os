@@ -16,6 +16,7 @@ Migrations live in `src-tauri/src/db.rs` (`PRAGMA user_version`, one transaction
 | v10 | v3 | Scheduler rules in the database. Partial unique index `idx_one_active_job_per_project` allows one `scheduled` job per project. Trigger `trg_one_running_prompt_per_project` refuses a second executing or pending-approval run in the same project. Older duplicate scheduled jobs are paused (newest kept) and the pause is audited before the index is created. New columns: `scheduled_jobs.repo_path` (optional nested Git repo, the run's working folder) and `job_executions.session_used` (the session a run continued; NULL means a new Claude session). |
 | v11 | v3 | Notes desk: `notes.archived` plus `notes.pos_x`/`pos_y` (desk position; NULL means auto-placed). `notes.folder` is the note's category (Ideas, Learning, Tasks, Random Thoughts or custom). Moving a note does not change `updated_at`. |
 | v12 | v5 | `inbox_candidates`: what the automatic drive scan found (path, name, language, markers JSON, git remote, last modified, first/last seen). Replaced by each scan; folders no longer found are removed. Tracked and ignored state is not stored here; it is read from `project_locations` and `ignored_candidates`. |
+| v13 | audit 2026-11-19 | Indexes only (`IF NOT EXISTS`, no data rewritten): date-range lookups for calendar, analytics and history, the one-running-prompt trigger, and foreign-key child lookups on delete. |
 
 ## Key rules (enforced in Rust, tested)
 - A project belongs to one workspace; extra grouping is via tags. A folder belongs to at most one project.
@@ -28,6 +29,12 @@ Migrations live in `src-tauri/src/db.rs` (`PRAGMA user_version`, one transaction
 - A run configuration runs only while `approved_hash` equals its current fingerprint; any change to what runs revokes approval. `approved_hash` is `<fingerprint>\n<package.json scripts at approval>`; if the scripts in the working folder differ at start (e.g. after a pull), approval is cleared and the user must approve again. Approvals stored before this format have no scripts part, so for npm projects they are revoked on the first run.
 - Completing a recurring personal task creates the next occurrence; recurring events are expanded at read time (no copies stored).
 - Settings keys are whitelisted (v4 adds `claude.auto_projects` = on/off; `claude.auto_projects_since` is written by the backend only); `automation.permission` and `health.weights` are validated, and automation setting changes are audited.
+
+- A database written by a newer build (`user_version` above this build's migrations) is refused, untouched.
+- Dates are checked strictly (real calendar day) on new or changed input but read leniently, so rows older builds stored with e.g. `2026-02-30` stay visible and can still be edited when their date is left unchanged.
+- New project folders must be full local paths: no relative path, UNC share or bare drive root; `.`/`..` are collapsed before the duplicate check, which also compares the canonical path. An existing project's unchanged folder is not re-checked.
+- Settings that pick an executable or a scan path (`terminal.custom_shell`, `env.video_player`, `claude.dir`, `preview.apps`, `scan.exclude`) are audited like `automation.*`.
+- Exports never overwrite: an existing file gets ` (n)` added; Windows device names (CON, NUL, COM1…) are refused.
 
 ## Not modelled (deliberately)
 `ProjectGroup`/`ProjectRelationship` (tags cover this), `ArchitectureRecord` (a knowledge kind), `RecurrenceRule` (job schedule columns), `PermissionPolicy` table (a single setting), `AgentAssignment` table (`tasks.assignee` + `scheduled_jobs.task_id`).

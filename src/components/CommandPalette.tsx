@@ -3,6 +3,7 @@ import { Bot, Camera, CalendarClock, CheckSquare, Folder, GitBranch, Globe, List
 import { api } from "../api";
 import type { Project, SearchHit, Session } from "../types";
 import { timeAgo } from "../lib";
+import { useDialog } from "./ui";
 
 export interface PaletteActions {
   go: (page: string) => void;
@@ -32,11 +33,13 @@ export function CommandPalette({ pages, projects, contextProjectId, actions, onC
   const [sessions, setSessions] = useState<Session[]>([]);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { api.listSessions(null).then(s => setSessions(s.slice(0, 40))).catch(() => undefined); }, []);
+  const dialog = useDialog<HTMLDivElement>();
+  useEffect(() => { api.listSessions(null).then(s => setSessions(s.slice(0, 40))).catch(() => undefined); }, []); // sessions are an optional extra in the list
   useEffect(() => {
     if (q.trim().length < 2) { setHits([]); return; }
-    const t = setTimeout(() => api.search(q).then(setHits).catch(() => setHits([])), 150);
-    return () => clearTimeout(t);
+    let live = true; // a slow answer for an older query must not replace the newest one
+    const t = setTimeout(() => api.search(q).then(h => { if (live) setHits(h); }).catch(() => { if (live) setHits([]); }), 150);
+    return () => { live = false; clearTimeout(t); };
   }, [q]);
 
   const items = useMemo<Item[]>(() => {
@@ -94,14 +97,14 @@ export function CommandPalette({ pages, projects, contextProjectId, actions, onC
   let lastSection = "";
   return (
     <div className="palette-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onKeyDown={key}>
-        <div className="palette-input"><Search size={16} /><input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Search projects, sessions, tasks, or run a command…" aria-label="Command" role="combobox" aria-expanded="true" aria-controls="palette-list" /><span className="kbd">Esc</span></div>
+      <div className="palette" ref={dialog} role="dialog" aria-modal="true" aria-label="Command palette" onKeyDown={key}>
+        <div className="palette-input"><Search size={16} /><input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Search projects, sessions, tasks, or run a command…" aria-label="Command" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={shown[sel] ? `pal-${sel}` : undefined} /><span className="kbd">Esc</span></div>
         <div className="palette-list" id="palette-list" role="listbox" ref={listRef}>
           {shown.length === 0 && <div className="panel-empty" style={{ padding: 16 }}>Nothing matches “{q}”.</div>}
           {shown.map((i, n) => {
             const head = i.section !== lastSection ? <div className="palette-section">{i.section.toUpperCase()}</div> : null;
             lastSection = i.section;
-            return <div key={i.id}>{head}<button className="palette-item" role="option" aria-selected={n === sel} onMouseEnter={() => setSel(n)} onClick={() => pick(i)}>{i.icon}<span>{i.label}</span>{i.hint && <small>{i.hint}</small>}</button></div>;
+            return <div key={i.id}>{head}<button id={`pal-${n}`} className="palette-item" role="option" aria-selected={n === sel} onMouseEnter={() => setSel(n)} onClick={() => pick(i)}>{i.icon}<span>{i.label}</span>{i.hint && <small>{i.hint}</small>}</button></div>;
           })}
         </div>
         <div className="palette-foot"><span>↑↓ navigate</span><span>Enter run</span><span>Ctrl+K toggle</span><span>Ctrl+` terminals</span><span>Ctrl+G gateway</span></div>

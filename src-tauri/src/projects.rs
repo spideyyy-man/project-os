@@ -105,6 +105,7 @@ pub fn list_domains(conn: &Connection) -> R<Vec<Domain>> {
 
 pub fn create_domain(conn: &Connection, workspace_id: &str, name: &str) -> R<Domain> {
     let name = clean_name("Domain name", name)?;
+    if conn.query_row("SELECT COUNT(*) FROM workspaces WHERE id=?1", [workspace_id], |r| r.get::<_, i64>(0)).map_err(e)? == 0 { return Err("Workspace not found".into()); }
     let id = uuid::Uuid::new_v4().to_string();
     conn.execute("INSERT INTO domains(id,workspace_id,name) VALUES(?1,?2,?3)", params![id, workspace_id, name])
         .map_err(|x| if x.to_string().contains("UNIQUE") { "That domain already exists in this workspace".into() } else { e(x) })?;
@@ -141,14 +142,18 @@ pub fn get_project(conn: &Connection, id: &str) -> R<Project> {
     conn.query_row(&format!("{SELECT} WHERE p.id=?1"), [id], |r| read_project(conn, r)).optional().map_err(e)?.ok_or_else(|| "Project not found".into())
 }
 
-fn validate(i: &ProjectInput) -> R<String> {
+/// `stored` = the project's current (start, target) when editing: unchanged dates are not re-validated, so a project saved by an
+/// older build with a day like 2026-02-30 can still be edited.
+fn validate(i: &ProjectInput, stored: Option<(Option<String>, Option<String>)>) -> R<String> {
     let name = clean_name("Project name", &i.name)?;
     if i.description.chars().count() > 4000 { return Err("Description is too long (max 4000 characters)".into()); }
     one_of("status", &i.status, STATUSES)?;
     one_of("priority", &i.priority, PRIORITIES)?;
     one_of("project type", &i.project_type, PROJECT_TYPES)?;
-    valid_date("Start date", &i.start_date)?;
-    valid_date("Target date", &i.target_date)?;
+    let (old_start, old_target) = stored.unwrap_or_default();
+    let same = |new: &Option<String>, old: &Option<String>| new.as_deref().filter(|s| !s.is_empty()) == old.as_deref();
+    if !same(&i.start_date, &old_start) { valid_date("Start date", &i.start_date)?; }
+    if !same(&i.target_date, &old_target) { valid_date("Target date", &i.target_date)?; }
     if let (Some(a), Some(b)) = (i.start_date.as_deref().filter(|s| !s.is_empty()), i.target_date.as_deref().filter(|s| !s.is_empty())) {
         if b < a { return Err("Target date cannot be before the start date".into()); }
     }
@@ -158,11 +163,28 @@ fn validate(i: &ProjectInput) -> R<String> {
     Ok(name)
 }
 
-fn apply_relations(conn: &Connection, id: &str, i: &ProjectInput) -> R<()> {
-    if let Some(ws) = i.workspace_id.as_deref().filter(|s| !s.is_empty()) {
+/// A project folder must be a full path on a local drive: not relative, not a network share, not a whole drive.
+fn check_local_folder(path: &str) -> R<()> {
+    let n = normalize_path(path);
+    let b = n.as_bytes();
+    if n.starts_with("\\\\") { return Err("Network folders (\\\\host\\share) are not supported; use a folder on a local drive".into()); }
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    if drive && b.len() == 2 { return Err("Choose a folder, not a whole drive".into()); }
+    if !(drive && b.get(2) == Some(&b'\\')) || n.split('\\').any(|s| s == "..") { return Err("Use a full folder path, such as D:/projects/my-app".into()); }
+    Ok(())
+}
+
+/// Checked before the project row is written, so a missing workspace reads "Workspace not found", not a raw foreign-key error.
+fn check_workspace(conn: &Connection, i: &ProjectInput) -> R<()> {
+    if let Some(ws) = empty_to_none(&i.workspace_id) {
         let ok: i64 = conn.query_row("SELECT COUNT(*) FROM workspaces WHERE id=?1", [ws], |r| r.get(0)).map_err(e)?;
         if ok == 0 { return Err("Workspace not found".into()); }
     }
+    Ok(())
+}
+
+fn apply_relations(conn: &Connection, id: &str, i: &ProjectInput) -> R<()> {
+    check_workspace(conn, i)?;
     if let Some(d) = i.domain_id.as_deref().filter(|s| !s.is_empty()) {
         let ok: i64 = conn.query_row("SELECT COUNT(*) FROM domains WHERE id=?1 AND workspace_id IS ?2", params![d, i.workspace_id], |r| r.get(0)).map_err(e)?;
         if ok == 0 { return Err("Domain does not belong to the selected workspace".into()); }
@@ -171,9 +193,10 @@ fn apply_relations(conn: &Connection, id: &str, i: &ProjectInput) -> R<()> {
         let n = normalize_path(path);
         let owner: Option<String> = conn.query_row("SELECT project_id FROM project_locations WHERE normalized_path=?1", [&n], |r| r.get(0)).optional().map_err(e)?;
         if owner.as_deref().is_some_and(|o| o != id) { return Err("This folder is already assigned to another project".into()); }
+        // A folder the project already has (saved by an older build) is not re-checked, so the project stays editable.
+        if owner.as_deref() != Some(id) { check_local_folder(path)?; }
         let dir = std::path::Path::new(path);
         if i.create_folder && !dir.exists() {
-            if !dir.is_absolute() { return Err("Use a full folder path, such as D:/projects/my-app".into()); }
             std::fs::create_dir_all(dir).map_err(|x| format!("Could not create the folder: {x}"))?;
         }
         conn.execute("DELETE FROM project_locations WHERE project_id=?1", [id]).map_err(e)?;
@@ -199,7 +222,8 @@ fn apply_relations(conn: &Connection, id: &str, i: &ProjectInput) -> R<()> {
 fn empty_to_none(v: &Option<String>) -> Option<&str> { v.as_deref().map(str::trim).filter(|s| !s.is_empty()) }
 
 pub fn create_project(conn: &Connection, i: &ProjectInput) -> R<Project> {
-    let name = validate(i)?;
+    let name = validate(i, None)?;
+    check_workspace(conn, i)?;
     let tx = conn.unchecked_transaction().map_err(e)?;
     let id = uuid::Uuid::new_v4().to_string();
     let t = now();
@@ -214,7 +238,9 @@ pub fn create_project(conn: &Connection, i: &ProjectInput) -> R<Project> {
 }
 
 pub fn update_project(conn: &Connection, id: &str, i: &ProjectInput) -> R<Project> {
-    let name = validate(i)?;
+    let stored = conn.query_row("SELECT start_date,target_date FROM projects WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(e)?;
+    let name = validate(i, stored)?;
+    check_workspace(conn, i)?;
     let tx = conn.unchecked_transaction().map_err(e)?;
     let n = tx.execute("UPDATE projects SET name=?1,description=?2,status=?3,priority=?4,project_type=?5,tech_stack=?6,workspace_id=?7,domain_id=?8,start_date=?9,target_date=?10,updated_at=?11 WHERE id=?12",
         params![name, i.description, i.status, i.priority, i.project_type, i.tech_stack.trim(),
@@ -239,12 +265,15 @@ pub fn add_discovered(conn: &Connection, c: &Candidate, workspace_id: Option<&st
     // The app's own inbox scan (fixed drives) counts as approval for the folders it found.
     let found = crate::scan::in_inbox(conn, &n)? || crate::scan::in_inbox(conn, &real_n)?;
     if !inside && !found { return Err("Folder is not inside an approved scan location".into()); }
-    let exists: Option<String> = conn.query_row("SELECT project_id FROM project_locations WHERE normalized_path=?1", [&n], |r| r.get(0)).optional().map_err(e)?;
+    // Compare the collapsed path and the real one (links, junctions), so `D:\r\x\..\x` is not tracked a second time.
+    let exists: Option<String> = conn.query_row("SELECT project_id FROM project_locations WHERE normalized_path IN (?1, ?2) LIMIT 1", params![&n, &real_n], |r| r.get(0)).optional().map_err(e)?;
     if exists.is_some() { return Err("This folder is already tracked".into()); }
+    // "Personal" may have been deleted (it is only protected while it has projects); fall back to the first workspace, else none.
+    let default_ws: Option<String> = conn.query_row("SELECT id FROM workspaces ORDER BY id='ws-personal' DESC, sort_order, name LIMIT 1", [], |r| r.get(0)).optional().map_err(e)?;
     let input = ProjectInput {
         name: c.name.clone(), description: format!("Discovered {} project", c.language), status: "active".into(),
         priority: "medium".into(), project_type: "other".into(), tech_stack: c.language.clone(),
-        workspace_id: workspace_id.map(String::from).or(Some("ws-personal".into())), domain_id: None, tags: vec![],
+        workspace_id: workspace_id.map(String::from).or(default_ws), domain_id: None, tags: vec![],
         start_date: None, target_date: None, path: Some(c.path.clone()),
         github_url: c.git_remote.clone().filter(|r| r.starts_with("http") || r.starts_with("git@")), live_url: None, create_folder: false,
     };
@@ -276,9 +305,10 @@ pub fn dashboard(conn: &Connection, today: &str) -> R<DashboardStats> {
     let recently_updated = list_projects(conn)?.into_iter().take(5).collect();
     Ok(DashboardStats {
         total: count("SELECT COUNT(*) FROM projects", &[])?, active: by("active")?, paused: by("paused")?, completed: by("completed")?,
-        open_tasks: count("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled')", &[])?,
-        blocked_tasks: count("SELECT COUNT(*) FROM tasks WHERE status='blocked'", &[])?,
-        overdue_tasks: count("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled') AND due_date IS NOT NULL AND due_date<?1", &[&today])?,
+        // Tasks of archived projects are parked work: they are not "open", "blocked" or "overdue" (same rule as My Tasks).
+        open_tasks: count("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled') AND project_id IN (SELECT id FROM projects WHERE status<>'archived')", &[])?,
+        blocked_tasks: count("SELECT COUNT(*) FROM tasks WHERE status='blocked' AND project_id IN (SELECT id FROM projects WHERE status<>'archived')", &[])?,
+        overdue_tasks: count("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled') AND due_date IS NOT NULL AND due_date<?1 AND project_id IN (SELECT id FROM projects WHERE status<>'archived')", &[&today])?,
         recently_updated,
     })
 }
@@ -350,7 +380,9 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> R<()> {
         _ => {}
     }
     conn.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).map_err(e)?;
-    if key.starts_with("automation.") { crate::automation::audit(conn, "user", "setting.change", key, value)?; }
+    // Settings that choose a program to run or a folder to read are audited like the automation ones.
+    const AUDITED: &[&str] = &["terminal.custom_shell", "env.video_player", "claude.dir", "preview.apps", "scan.exclude"];
+    if key.starts_with("automation.") || AUDITED.contains(&key) { crate::automation::audit(conn, "user", "setting.change", key, value)?; }
     // Switching automatic projects on starts from now: sessions from while it was off stay untouched.
     if key == "claude.auto_projects" && value == "on" {
         conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('claude.auto_projects_since',?1)", [now().to_string()]).map_err(e)?;
@@ -419,8 +451,20 @@ mod tests {
         let mut i = input("X"); i.live_url = Some("javascript:alert(1)".into());
         assert!(create_project(&c, &i).is_err());
         let mut i = input("X"); i.workspace_id = Some("missing".into());
-        assert!(create_project(&c, &i).is_err());
+        assert_eq!(create_project(&c, &i).unwrap_err(), "Workspace not found");
         assert_eq!(list_projects(&c).unwrap().len(), 0); // failed creates roll back fully
+    }
+
+    #[test]
+    fn a_project_with_an_old_impossible_date_can_still_be_edited() {
+        let c = memory();
+        let p = create_project(&c, &input("Old")).unwrap();
+        c.execute("UPDATE projects SET start_date='2026-02-30', target_date='2026-06-31' WHERE id=?1", [&p.id]).unwrap(); // as stored by an older build
+        let mut i = input("Renamed"); i.start_date = Some("2026-02-30".into()); i.target_date = Some("2026-06-31".into());
+        assert_eq!(update_project(&c, &p.id, &i).unwrap().name, "Renamed");
+        i.start_date = Some("2026-02-31".into());
+        assert!(update_project(&c, &p.id, &i).is_err());
+        assert!(create_project(&c, &ProjectInput { start_date: Some("2026-02-30".into()), ..input("New") }).is_err());
     }
 
     #[test]
@@ -476,6 +520,26 @@ mod tests {
         crate::tasks::create_task(&c, &t).unwrap();
         let d = dashboard(&c, "2026-01-01").unwrap();
         assert_eq!((d.total, d.active, d.open_tasks, d.overdue_tasks), (1, 1, 1, 1));
+        let mut old = input("Parked"); old.status = "archived".into();
+        let q = create_project(&c, &old).unwrap();
+        let mut t = crate::tasks::TaskInput::new(&q.id, "ignored"); t.due_date = Some("2020-01-01".into()); t.status = "blocked".into();
+        crate::tasks::create_task(&c, &t).unwrap();
+        let d = dashboard(&c, "2026-01-01").unwrap();
+        assert_eq!((d.open_tasks, d.blocked_tasks, d.overdue_tasks), (1, 0, 1)); // archived project's tasks are not counted
+    }
+
+    #[test]
+    fn discovered_projects_still_work_after_personal_workspace_is_deleted() {
+        let c = memory();
+        delete_workspace(&c, "ws-personal").unwrap();
+        let root = std::env::temp_dir().join(format!("projos-ws-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("proj")).unwrap();
+        std::fs::write(root.join("proj").join("go.mod"), "").unwrap();
+        let r = crate::scan::add_root(&c, root.to_str().unwrap()).unwrap();
+        let found = crate::scan::scan_root(&c, r.id).unwrap().candidates;
+        assert_eq!(add_discovered(&c, &found[0], None).unwrap().workspace_id, None); // no workspace left: unassigned, not an error
+        std::fs::remove_dir_all(&root).ok();
+        assert!(create_domain(&c, "missing", "Design").unwrap_err().contains("Workspace not found"));
     }
 
     #[test]
@@ -497,7 +561,36 @@ mod tests {
         let p = add_discovered(&c, &found[0], None).unwrap();
         assert_eq!(p.workspace_id.as_deref(), Some("ws-personal"));
         assert!(add_discovered(&c, &found[0], None).unwrap_err().contains("already tracked"));
+        assert!(add_discovered(&c, &cand(&proj.join("..").join("proj")), None).unwrap_err().contains("already tracked")); // `..` spelling of the same folder
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn project_folders_must_be_full_local_paths() {
+        let c = memory();
+        for bad in [r"\\host\share\app", "D:/", "D:", "relative/folder", "/rooted", "D:rel", r"D:\..\..\x"] {
+            let mut i = input("X"); i.path = Some(bad.into());
+            assert!(create_project(&c, &i).is_err(), "{bad}");
+        }
+        assert_eq!(list_projects(&c).unwrap().len(), 0);
+        let mut ok = input("Ok"); ok.path = Some(r"D:\dev\r\x\..\x".into());
+        let p = create_project(&c, &ok).unwrap();
+        let mut dup = input("Dup"); dup.path = Some(r"d:/dev/r/x".into());
+        assert!(create_project(&c, &dup).unwrap_err().contains("already assigned")); // `..` collapses before the duplicate check
+        // a relative folder saved by an older build stays editable while it is unchanged
+        c.execute("UPDATE project_locations SET path='old/rel', normalized_path='old\\rel' WHERE project_id=?1", [&p.id]).unwrap();
+        ok.name = "Renamed".into(); ok.path = Some("old/rel".into());
+        assert_eq!(update_project(&c, &p.id, &ok).unwrap().name, "Renamed");
+    }
+
+    #[test]
+    fn executable_and_scan_path_settings_are_audited() {
+        let c = memory();
+        for (k, v) in [("terminal.custom_shell", r"C:\tools\sh.exe"), ("env.video_player", r"C:\Program Files\vlc.exe"), ("claude.dir", r"D:\claude"), ("scan.exclude", "node_modules"), ("ui.theme", "dark")] {
+            set_setting(&c, k, v).unwrap();
+        }
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM audit_log WHERE action='setting.change'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 4); // the theme is not security-relevant
     }
 
     #[test]

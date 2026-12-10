@@ -119,7 +119,12 @@ pub fn plain(p: PathBuf) -> PathBuf {
     match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) { Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest), _ => p }
 }
 
-pub fn port_in_use(port: u16) -> bool { TcpListener::bind(("127.0.0.1", port)).is_err() }
+/// True when something already listens on the port on IPv4 or IPv6 loopback (a dev server may bind either; `localhost` can resolve to ::1).
+pub fn port_in_use(port: u16) -> bool {
+    use std::io::ErrorKind::{AddrInUse, PermissionDenied};
+    // a machine without IPv6 fails the second bind for other reasons; that is not "in use"
+    TcpListener::bind(("127.0.0.1", port)).is_err() || TcpListener::bind(("::1", port)).is_err_and(|e| matches!(e.kind(), AddrInUse | PermissionDenied))
+}
 
 /// HTTP GET against a local URL; returns the status code. Only localhost is probed.
 pub fn health(url: &str) -> R<u16> {
@@ -129,8 +134,8 @@ pub fn health(url: &str) -> R<u16> {
     let host = hostport.rsplit_once(':').map(|(h, _)| h).unwrap_or(hostport);
     if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") { return Err("Health checks are limited to localhost".into()); }
     let addr_s = if hostport.contains(':') { hostport.to_string() } else { format!("{hostport}:80") };
-    let addr = addr_s.to_socket_addrs().map_err(e)?.next().ok_or("Cannot resolve address")?;
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|_| "Not responding".to_string())?;
+    // `localhost` resolves to both ::1 and 127.0.0.1, and a dev server listens on only one of them: try every address.
+    let mut s = addr_s.to_socket_addrs().map_err(e)?.find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).ok()).ok_or("Not responding".to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(3))).map_err(e)?;
     write!(s, "GET {path} HTTP/1.0\r\nHost: {hostport}\r\nConnection: close\r\n\r\n").map_err(e)?;
     let mut head = [0u8; 64];
@@ -311,13 +316,28 @@ mod tests {
         assert_eq!(plain(PathBuf::from(r"C:\x")), PathBuf::from(r"C:\x"));
     }
 
+    /// Answers one connection after reading the whole request (closing with unread data would reset the connection).
+    fn serve_once(l: TcpListener, response: &'static [u8]) {
+        std::thread::spawn(move || if let Ok((mut s, _)) = l.accept() {
+            let (mut req, mut b) = (Vec::new(), [0u8; 256]);
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") { match s.read(&mut b) { Ok(n) if n > 0 => req.extend_from_slice(&b[..n]), _ => break } }
+            let _ = s.write_all(response);
+        });
+    }
+
     #[test]
     fn health_and_ports() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         assert!(port_in_use(port));
-        std::thread::spawn(move || { if let Ok((mut s, _)) = l.accept() { let mut b = [0u8; 256]; let _ = s.read(&mut b); let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n"); } });
+        if let Ok(v6) = TcpListener::bind("[::1]:0") { assert!(port_in_use(v6.local_addr().unwrap().port()), "a listener on ::1 counts"); }
+        serve_once(l, b"HTTP/1.1 200 OK\r\n\r\n");
         assert_eq!(health(&format!("http://127.0.0.1:{port}/")).unwrap(), 200);
+        // a server bound to IPv4 only is found through the name `localhost`, even when that resolves to ::1 first
+        let l2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port2 = l2.local_addr().unwrap().port();
+        serve_once(l2, b"HTTP/1.1 204 No Content\r\n\r\n");
+        assert_eq!(health(&format!("http://localhost:{port2}/")).unwrap(), 204);
         assert!(health("http://example.com/").is_err());
         assert!(health("https://localhost/").is_err());
         assert_eq!(health("http://localhost/a\r\nX: y").unwrap_err(), "Invalid URL");

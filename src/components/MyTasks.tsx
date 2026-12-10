@@ -5,12 +5,13 @@ import type { Milestone, Project, Task, TaskStatus } from "../types";
 import { TASK_STATUSES, todayISO } from "../lib";
 import { Board } from "./Board";
 import { CalendarView } from "./CalendarView";
+import { Skeleton } from "./ui";
 
 interface Props { projects: Project[]; onOpenProject: (id: string) => void; onError: (s: string) => void }
 
 /** Cross-project task views. Editing details happens in the project; here you can triage status. */
 export function MyTasks({ projects, onOpenProject, onError }: Props) {
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasks, setTasks] = useState<Task[] | null>(null); // null until the first answer, so "nothing here" never flashes while loading
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [view, setView] = useState<"list" | "board" | "calendar">("list");
   const [filter, setFilter] = useState<"open" | "today" | "overdue" | "blocked" | "all">("open");
@@ -21,7 +22,7 @@ export function MyTasks({ projects, onOpenProject, onError }: Props) {
   const name = (id: string) => projects.find(p => p.id === id)?.name ?? "—";
   const today = todayISO();
   const open = (t: Task) => t.status !== "completed" && t.status !== "cancelled";
-  const shown = useMemo(() => tasks.filter(t => scope.has(t.projectId) && (!projectId || t.projectId === projectId)).filter(t => {
+  const shown = useMemo(() => (tasks ?? []).filter(t => scope.has(t.projectId) && (!projectId || t.projectId === projectId)).filter(t => {
     if (filter === "all") return true;
     if (!open(t)) return false;
     if (filter === "today") return t.dueDate === today;
@@ -40,7 +41,8 @@ export function MyTasks({ projects, onOpenProject, onError }: Props) {
         <select value={projectId} onChange={e => setProjectId(e.target.value)} aria-label="Project"><option value="">All projects</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <span className="result-count">{shown.length} TASKS</span>
       </div>
-      {shown.length === 0 && view !== "calendar" && <div className="empty-state compact"><ListChecks size={24} /><h3>Nothing here</h3><p>No tasks match this filter.</p></div>}
+      {tasks === null && <Skeleton rows={3} />}
+      {tasks !== null && shown.length === 0 && view !== "calendar" && <div className="empty-state compact"><ListChecks size={24} /><h3>Nothing here</h3><p>No tasks match this filter.</p></div>}
       {view === "board" && shown.length > 0 && <Board tasks={shown} projectName={name} onOpen={t => onOpenProject(t.projectId)} onMove={move} />}
       {view === "calendar" && <CalendarView kinds={[{ value: "task", label: "Tasks" }, { value: "done", label: "Done" }, { value: "milestone", label: "Milestones" }]} items={[
         ...shown.filter(t => t.dueDate).map(t => ({ id: t.id, day: t.dueDate!, label: t.title, kind: open(t) ? "task" : "done", detail: `${name(t.projectId)} · ${t.title}`, onClick: () => onOpenProject(t.projectId) })),

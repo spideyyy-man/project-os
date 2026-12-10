@@ -1,4 +1,4 @@
-﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod activity;
 mod analytics;
@@ -222,20 +222,26 @@ fn shell_program(c: &Connection, shell: &str) -> R<PathBuf> {
 #[tauri::command] fn term_buffer(id: String, t: State<terminal::Terminals>) -> R<(String, u64)> { t.buffer(&id) }
 
 // ---------- v2: git ----------
-#[tauri::command] fn git_status(project_id: String, db: State<Db>) -> R<gitops::RepoStatus> { with(&db, |c| gitops::status(c, &project_id)) }
-#[tauri::command] fn git_diff(project_id: String, path: String, staged: bool, db: State<Db>) -> R<String> { with(&db, |c| gitops::diff(c, &project_id, &path, staged)) }
-#[tauri::command] fn git_stage(project_id: String, paths: Vec<String>, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::stage(c, &project_id, &paths)) }
-#[tauri::command] fn git_unstage(project_id: String, paths: Vec<String>, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::unstage(c, &project_id, &paths)) }
-#[tauri::command] fn git_commit(project_id: String, message: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::commit(c, &project_id, &message)) }
-#[tauri::command] fn git_branches(project_id: String, db: State<Db>) -> R<Vec<gitops::Branch>> { with(&db, |c| gitops::branches(c, &project_id)) }
-#[tauri::command] fn git_create_branch(project_id: String, name: String, switch: bool, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::create_branch(c, &project_id, &name, switch)) }
-#[tauri::command] fn git_checkout(project_id: String, name: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::checkout(c, &project_id, &name)) }
-#[tauri::command] fn git_merge(project_id: String, branch: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::merge(c, &project_id, &branch)) }
-#[tauri::command] fn git_merge_abort(project_id: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::merge_abort(c, &project_id)) }
-#[tauri::command] fn git_log(project_id: String, rev: Option<String>, limit: i64, db: State<Db>) -> R<Vec<gitops::LogEntry>> { with(&db, |c| gitops::log(c, &project_id, rev.as_deref(), limit)) }
-#[tauri::command] fn git_show(project_id: String, hash: String, db: State<Db>) -> R<String> { with(&db, |c| gitops::show(c, &project_id, &hash)) }
-#[tauri::command] fn git_compare(project_id: String, a: String, b: String, db: State<Db>) -> R<(String, String)> { with(&db, |c| gitops::compare(c, &project_id, &a, &b)) }
-#[tauri::command] fn git_add_remote(project_id: String, name: String, url: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::add_remote(c, &project_id, &name, &url)) }
+#[tauri::command] async fn git_status(project_id: String, db: State<'_, Db>) -> R<gitops::RepoStatus> { worker(db.1.clone(), move |c| gitops::status(c, &project_id)).await }
+#[tauri::command] async fn git_diff(project_id: String, path: String, staged: bool, db: State<'_, Db>) -> R<String> { worker(db.1.clone(), move |c| gitops::diff(c, &project_id, &path, staged)).await }
+#[tauri::command] async fn git_stage(project_id: String, paths: Vec<String>, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::stage(c, &project_id, &paths)).await }
+#[tauri::command] async fn git_unstage(project_id: String, paths: Vec<String>, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::unstage(c, &project_id, &paths)).await }
+#[tauri::command] async fn git_commit(project_id: String, message: String, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::commit(c, &project_id, &message)).await }
+#[tauri::command] async fn git_branches(project_id: String, db: State<'_, Db>) -> R<Vec<gitops::Branch>> { worker(db.1.clone(), move |c| gitops::branches(c, &project_id)).await }
+#[tauri::command] async fn git_create_branch(project_id: String, name: String, switch: bool, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::create_branch(c, &project_id, &name, switch)).await }
+#[tauri::command] async fn git_checkout(project_id: String, name: String, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::checkout(c, &project_id, &name)).await }
+#[tauri::command] async fn git_merge(project_id: String, branch: String, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::merge(c, &project_id, &branch)).await }
+#[tauri::command] async fn git_merge_abort(project_id: String, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::merge_abort(c, &project_id)).await }
+#[tauri::command] async fn git_log(project_id: String, rev: Option<String>, limit: i64, db: State<'_, Db>) -> R<Vec<gitops::LogEntry>> { worker(db.1.clone(), move |c| gitops::log(c, &project_id, rev.as_deref(), limit)).await }
+#[tauri::command] async fn git_show(project_id: String, hash: String, db: State<'_, Db>) -> R<String> { worker(db.1.clone(), move |c| gitops::show(c, &project_id, &hash)).await }
+#[tauri::command] async fn git_compare(project_id: String, a: String, b: String, db: State<'_, Db>) -> R<(String, String)> { worker(db.1.clone(), move |c| gitops::compare(c, &project_id, &a, &b)).await }
+#[tauri::command] async fn git_add_remote(project_id: String, name: String, url: String, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::add_remote(c, &project_id, &name, &url)).await }
+
+/// Runs a Git command on a worker thread with its own connection: a slow or hung git never holds the shared database lock
+/// (which every other command waits for).
+async fn worker<T: Send + 'static>(path: PathBuf, f: impl FnOnce(&Connection) -> R<T> + Send + 'static) -> R<T> {
+    tauri::async_runtime::spawn_blocking(move || f(&db::open(&path).map_err(|e| e.to_string())?)).await.map_err(|e| e.to_string())?
+}
 
 /// Network operations (fetch/pull/push) can take a while; they run on a worker with their own connection.
 async fn network_op(path: PathBuf, project_id: String, f: fn(&Connection, &str) -> R<gitops::OpResult>) -> R<gitops::OpResult> {
@@ -327,7 +333,8 @@ fn capture_project(app: &AppHandle, project_id: &str, hints: &capture::Hints, tr
     let (db, t) = (app.state::<Db>(), app.state::<terminal::Terminals>());
     let _busy = capture::Busy::take(project_id)?;
     let live = live_for(&t, project_id);
-    let plan = with(&db, |c| capture::plan(c, project_id, hints, &live))?;
+    // planning may probe several local URLs (seconds): on its own connection, not under the shared database lock
+    let plan = capture::plan(&db::open(&db.1).map_err(|e| e.to_string())?, project_id, hints, &live)?;
     let root = previews_root(&db);
     let id = uuid::Uuid::new_v4().to_string();
     let outcome = capture::execute(&plan, &root.join(project_id), &id);
@@ -356,10 +363,10 @@ fn auto_capture(app: &AppHandle, url: &str) {
     tauri::async_runtime::spawn_blocking(move || capture_project(&app, &project_id, &hints.unwrap_or_default(), "manual")).await.map_err(|e| e.to_string())?
 }
 #[tauri::command] fn list_previews(project_id: String, db: State<Db>) -> R<Vec<capture::Capture>> { with(&db, |c| capture::history(c, &project_id)) }
-#[tauri::command] fn git_history(project_id: String, since: Option<i64>, limit: i64, db: State<Db>) -> R<Vec<gitops::HistoryEntry>> { with(&db, |c| gitops::history(c, &project_id, since, limit)) }
-#[tauri::command] fn git_commit_detail(project_id: String, hash: String, db: State<Db>) -> R<gitops::CommitDetail> { with(&db, |c| gitops::commit_detail(c, &project_id, &hash)) }
-#[tauri::command] fn git_commit_file_diff(project_id: String, hash: String, path: String, db: State<Db>) -> R<String> { with(&db, |c| gitops::commit_file_diff(c, &project_id, &hash, &path)) }
-#[tauri::command] fn git_delete_branch(project_id: String, name: String, db: State<Db>) -> R<gitops::OpResult> { with(&db, |c| gitops::delete_branch(c, &project_id, &name)) }
+#[tauri::command] async fn git_history(project_id: String, since: Option<i64>, limit: i64, db: State<'_, Db>) -> R<Vec<gitops::HistoryEntry>> { worker(db.1.clone(), move |c| gitops::history(c, &project_id, since, limit)).await }
+#[tauri::command] async fn git_commit_detail(project_id: String, hash: String, db: State<'_, Db>) -> R<gitops::CommitDetail> { worker(db.1.clone(), move |c| gitops::commit_detail(c, &project_id, &hash)).await }
+#[tauri::command] async fn git_commit_file_diff(project_id: String, hash: String, path: String, db: State<'_, Db>) -> R<String> { worker(db.1.clone(), move |c| gitops::commit_file_diff(c, &project_id, &hash, &path)).await }
+#[tauri::command] async fn git_delete_branch(project_id: String, name: String, db: State<'_, Db>) -> R<gitops::OpResult> { worker(db.1.clone(), move |c| gitops::delete_branch(c, &project_id, &name)).await }
 #[tauri::command] fn job_repos(project_id: String, db: State<Db>) -> R<Vec<String>> { with(&db, |c| automation::project_repos(c, &project_id)) }
 #[tauri::command] fn calendar_history(from: i64, to: i64, db: State<Db>) -> R<Vec<calendar::HistoryItem>> { with(&db, |c| calendar::history(c, from, to)) }
 #[tauri::command] async fn run_diagnostics(db: State<'_, Db>) -> R<diagnostics::Diagnostics> {
@@ -405,7 +412,7 @@ fn watch_sessions(app: tauri::AppHandle, path: PathBuf) {
     std::thread::spawn(move || {
         let Ok(conn) = db::open(&path) else { return };
         loop {
-            let updated = claude::discover_sessions(&conn).map(|r| r.updated).unwrap_or(0);
+            let updated = claude::discover_sessions(&conn).map(|r| r.updated).unwrap_or_else(|err| { eprintln!("session discovery failed: {err}"); 0 });
             let created = claude::auto_create_projects(&conn).unwrap_or_else(|err| { eprintln!("automatic projects skipped: {err}"); vec![] });
             for (_, name) in &created {
                 let _ = productivity::notify(&conn, "system", &format!("New project: {name}"), "Registered automatically from a new Claude Code session", "", "low");

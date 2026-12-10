@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Database, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Agent, Diagnostics, Domain, Project, Tool, Workspace } from "../types";
@@ -51,9 +51,12 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const runDiag = useCallback(() => { setDiagBusy(true); api.runDiagnostics().then(setDiag).catch(e => onError(errorMessage(e))).finally(() => setDiagBusy(false)); }, [onError]);
   const needsDiag = section === "Integrations" || section === "Scheduler & execution" || section === "Data & storage" || section === "Diagnostics";
-  useEffect(() => { if (needsDiag && !diag && !diagBusy) runDiag(); }, [needsDiag, diag, diagBusy, runDiag]);
+  // One automatic attempt: if the check fails the error is shown and "Check again" retries, instead of looping.
+  const diagTried = useRef(false);
+  useEffect(() => { if (needsDiag && !diag && !diagBusy && !diagTried.current) { diagTried.current = true; runDiag(); } }, [needsDiag, diag, diagBusy, runDiag]);
 
-  const run = async (fn: () => Promise<unknown>, ok?: string) => { try { await fn(); onChanged(); if (ok) onNotice(ok); } catch (e) { onError(errorMessage(e)); } };
+  /** Resolves true when the action worked; failures are shown and resolve false so forms keep what was typed. */
+  const run = async (fn: () => Promise<unknown>, ok?: string) => { try { await fn(); onChanged(); if (ok) onNotice(ok); return true; } catch (e) { onError(errorMessage(e)); return false; } };
   const saveKeys = (keys: string[]) => run(async () => { for (const k of keys) await api.setSetting(k, cfg[k] ?? ""); }, "Settings saved");
   const field = (key: string, label: string, placeholder: string, type = "text") => (
     <label className="setting-field">{label}<input type={type} value={cfg[key] ?? ""} placeholder={placeholder} onChange={e => setCfg({ ...cfg, [key]: e.target.value })} /></label>);
@@ -78,7 +81,7 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
               {field("claude.dir", "Transcript folder (session discovery, and CLAUDE_CONFIG_DIR for integrated sessions)", "default: %CLAUDE_CONFIG_DIR% or ~/.claude")}
               {field("automation.claude_path", "claude executable", "default: claude (from PATH)")}
               {field("automation.claude_config_dir", "CLAUDE_CONFIG_DIR for scheduled jobs", "default: not set")}
-              <div className="btn-row"><button className="primary-btn tiny" onClick={() => void saveKeys(["claude.dir", "automation.claude_path", "automation.claude_config_dir"]).then(runDiag)}><Check size={14} /> Save</button>{diagRefresh}</div></div>)}
+              <div className="btn-row"><button className="primary-btn tiny" onClick={() => void saveKeys(["claude.dir", "automation.claude_path", "automation.claude_config_dir"]).then(ok => { if (ok) runDiag(); })}><Check size={14} /> Save</button>{diagRefresh}</div></div>)}
             {panel("New Claude sessions", "Project OS checks for new Claude Code transcripts every 20 seconds while it is open. When a new session starts in a folder no project covers, that folder (or the Git repository/project folder above it) is registered as a project and the session is linked. Never for drive roots, your home folder, system or temp folders, workspace folders that already contain projects, or folders you ignored in discovery. Sessions from before this was switched on are left alone.", <div className="stack-form">
               {seg("claude.auto_projects", "Create projects automatically", [["on", "On"], ["off", "Off"]], "on")}</div>)}
             {panel("Git & GitHub", "Local Git always works without GitHub. Credentials stay in Git's own credential store.", <div className="stack-form">
@@ -120,19 +123,19 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
             {panel("Editors & external terminals", "Detected on this computer; offered under “Open with” in each project", tools.length ? tools.map(t => <div key={t.id} className="attn-row"><span>{t.name} <small>· {t.kind}</small></span><small className="mono">{t.path}</small></div>) : <div className="panel-empty">None detected.</div>)}
             {panel("Workspaces", "Top-level groups for your projects", <>
               {workspaces.map(w => <div className="attn-row" key={w.id}>
-                {renaming?.id === w.id ? <form className="task-add" style={{ margin: 0, flex: 1 }} onSubmit={e => { e.preventDefault(); void run(() => api.renameWorkspace(w.id, renaming.name), "Workspace renamed").then(() => setRenaming(null)); }}>
+                {renaming?.id === w.id ? <form className="task-add" style={{ margin: 0, flex: 1 }} onSubmit={e => { e.preventDefault(); void run(() => api.renameWorkspace(w.id, renaming.name), "Workspace renamed").then(ok => ok && setRenaming(null)); }}>
                     <input autoFocus value={renaming.name} onChange={e => setRenaming({ ...renaming, name: e.target.value })} aria-label="Workspace name" /><button className="icon-btn" type="submit" aria-label="Save"><Check size={14} /></button><button className="icon-btn" type="button" aria-label="Cancel" onClick={() => setRenaming(null)}><X size={14} /></button></form>
                   : <span>{w.name} <small>· {w.projectCount} projects</small></span>}
                 <span className="row-actions">
                   <button className="icon-btn" aria-label={`Rename ${w.name}`} onClick={() => setRenaming({ id: w.id, name: w.name })}><Pencil size={14} /></button>
                   <button className="icon-btn" aria-label={`Delete ${w.name}`} disabled={w.projectCount > 0} title={w.projectCount > 0 ? "Only empty workspaces can be deleted" : "Delete workspace"} onClick={async () => { if (await confirm({ title: `Delete workspace “${w.name}”?`, confirmLabel: "Delete" })) void run(() => api.deleteWorkspace(w.id), "Workspace deleted"); }}><Trash2 size={14} /></button>
                 </span></div>)}
-              <form className="task-add" onSubmit={e => { e.preventDefault(); if (name.trim()) void run(() => api.createWorkspace(name), "Workspace created").then(() => setName("")); }}>
+              <form className="task-add" onSubmit={e => { e.preventDefault(); if (name.trim()) void run(() => api.createWorkspace(name), "Workspace created").then(ok => ok && setName("")); }}>
                 <input value={name} onChange={e => setName(e.target.value)} placeholder="New workspace (e.g. Business)" aria-label="New workspace name" /><button className="secondary-btn small" type="submit"><Plus size={15} /> Add</button></form></>)}
             {panel("Domains / groups", "Optional grouping inside a workspace", <>
               {domains.length === 0 && <div className="panel-empty">No domains yet.</div>}
               {domains.map(d => <div className="attn-row" key={d.id}><span>{d.name} <small>· {workspaces.find(w => w.id === d.workspaceId)?.name}</small></span></div>)}
-              <form className="task-add" onSubmit={e => { e.preventDefault(); if (domainName.trim() && domainWs) void run(() => api.createDomain(domainWs, domainName), "Domain created").then(() => setDomainName("")); }}>
+              <form className="task-add" onSubmit={e => { e.preventDefault(); if (domainName.trim() && domainWs) void run(() => api.createDomain(domainWs, domainName), "Domain created").then(ok => ok && setDomainName("")); }}>
                 <select value={domainWs} onChange={e => setDomainWs(e.target.value)} aria-label="Workspace for new domain">{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
                 <input value={domainName} onChange={e => setDomainName(e.target.value)} placeholder="New domain" aria-label="New domain name" /><button className="secondary-btn small" type="submit"><Plus size={15} /> Add</button></form></>)}
             {panel("Progress & health", "Global defaults; each project can override them", <div className="field-grid">
@@ -142,7 +145,7 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
           </>}
           {section === "Scheduler & execution" && <>
             {panel("Execution policy", "The global rule every scheduled prompt passes through. Prompts that may edit files always need approval before they run.", <div className="view-switch" role="radiogroup" aria-label="Automation policy">
-              {POLICIES.map(([v, l]) => <button key={v} role="radio" aria-checked={policy === v} className={policy === v ? "active" : ""} onClick={() => void run(() => api.setSetting("automation.permission", v), "Policy updated").then(() => setPolicy(v))}>{l}</button>)}</div>)}
+              {POLICIES.map(([v, l]) => <button key={v} role="radio" aria-checked={policy === v} className={policy === v ? "active" : ""} onClick={() => void run(() => api.setSetting("automation.permission", v), "Policy updated").then(ok => ok && setPolicy(v))}>{l}</button>)}</div>)}
             {panel("Background scheduler", "Windows Task Scheduler runs prompts even when this window is closed", <div className="stack-form">
               <Health ok={schedulerOk} label="Task Scheduler" detail={!diag ? "Checking…" : diag.registeredTasks === null ? "Could not query Windows Task Scheduler" : `${diag.registeredTasks} Project OS task(s) registered for ${diag.scheduledJobs} scheduled prompt(s)${diag.registeredTasks < diag.scheduledJobs ? ": some schedules are missing; reschedule them from the Scheduler" : ""}`} />
               <Health ok={diag ? true : null} label="Concurrency" detail={!diag ? "Checking…" : `${diag.runningRuns} running · ${diag.waitingRuns} waiting for approval · one active prompt per project (enforced by the database)`} />
@@ -170,7 +173,6 @@ export function Settings({ workspaces, domains, prefs, setPref, onChanged, onErr
             </div>)}
             {panel("Navigation & window", "How you move around and what closing the window does", <div className="field-grid">
               {seg("ui.nav_mode", "Start in", [["gateway", "3D gateway"], ["sidebar", "Projects page"]], "sidebar")}
-              {seg("ui.sidebar", "Sidebar", [["expanded", "Expanded"], ["collapsed", "Icons only"]], "expanded")}
               {seg("ui.close_to_tray", "Closing the window", [["1", "Hide to tray"], ["0", "Quit the app"]], "1")}
               <p className="hint" style={{ gridColumn: "1/-1", margin: 0 }}>Hidden to the tray, terminals and dev servers keep running and notifications still appear. Quitting stops terminals and dev servers. Times are shown in this computer's time zone ({Intl.DateTimeFormat().resolvedOptions().timeZone}).</p>
             </div>)}

@@ -58,13 +58,21 @@ impl Drop for Server {
     }
 }
 
-/// Starts the command hidden and waits (up to `wait`) for it to print a local URL. The server stops when the result is dropped.
-pub fn start(cmd: &RunConfigInput, dir: &Path, wait: Duration) -> R<(Server, String)> {
+/// The hidden dev server's process: program resolved to an absolute path on PATH (never the project folder), no console, piped output.
+/// `NoDefaultCurrentDirectoryInExePath=1` (as in the integrated terminal) keeps `npm.cmd` from running a `node.exe` planted in the repo.
+fn server_command(cmd: &RunConfigInput, dir: &Path) -> R<std::process::Command> {
     let cwd = dir.join(&cmd.cwd);
     let mut c = crate::util::quiet_command(&crate::terminal::resolve_program(cmd.program.trim())?.to_string_lossy());
     c.args(&cmd.args).current_dir(&cwd).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .env("BROWSER", "none").env("FORCE_COLOR", "0").env("NO_COLOR", "1"); // no browser tab, plain output
+        .env("BROWSER", "none").env("FORCE_COLOR", "0").env("NO_COLOR", "1") // no browser tab, plain output
+        .env("NoDefaultCurrentDirectoryInExePath", "1");
     for (k, v) in &cmd.env { c.env(k, v); }
+    Ok(c)
+}
+
+/// Starts the command hidden and waits (up to `wait`) for it to print a local URL. The server stops when the result is dropped.
+pub fn start(cmd: &RunConfigInput, dir: &Path, wait: Duration) -> R<(Server, String)> {
+    let mut c = server_command(cmd, dir)?;
     let mut child = c.spawn().map_err(|e| format!("Could not start {}: {e}", cmd.name))?;
     let log = Arc::new(Mutex::new(String::new()));
     let pipes: Vec<Box<dyn Read + Send>> = [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)]
@@ -117,6 +125,17 @@ mod tests {
         assert_eq!(local_url("http://localhost:/broken"), None);
         assert_eq!(local_url("  ➜  Local:   http://localhost:\x1b[1m5299\x1b[22m/dev/factory-dc/\n"), Some("http://localhost:5299/dev/factory-dc/".into()));
         assert_eq!(local_url("listening (http://localhost:4200/app), ready"), Some("http://localhost:4200/app".into()));
+    }
+
+    #[test]
+    fn the_hidden_server_is_protected_from_planted_executables() {
+        let input = RunConfigInput { name: "dev".into(), program: "cmd".into(), args: vec!["/C".into(), "echo".into()], cwd: String::new(), env: vec![("X".into(), "1".into())], port: None, health_url: None, preview_url: None };
+        let c = server_command(&input, &std::env::temp_dir()).unwrap();
+        let env: std::collections::HashMap<_, _> = c.get_envs().map(|(k, v)| (k.to_string_lossy().to_string(), v.map(|v| v.to_string_lossy().to_string()))).collect();
+        assert_eq!(env.get("NoDefaultCurrentDirectoryInExePath"), Some(&Some("1".to_string())));
+        assert_eq!(env.get("X"), Some(&Some("1".to_string())));
+        assert!(Path::new(c.get_program()).is_absolute(), "the program is resolved on PATH, not looked up in the project folder");
+        assert!(server_command(&RunConfigInput { program: "definitely-not-a-program-xyz".into(), ..input }, &std::env::temp_dir()).is_err());
     }
 
     #[test]

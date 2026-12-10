@@ -10,13 +10,14 @@ import { LineChart } from "./Charts";
 /** Linked Claude sessions for the Work tab; Resume opens the session in a real terminal (Windows Terminal when installed). */
 export function ClaudeSessions({ project, onError, onNotice, onAll }: { project: Project; onError: (s: string) => void; onNotice: (s: string) => void; onAll: () => void }) {
   const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    api.listSessions(project.id).then(s => setSessions(s.filter(x => x.links.some(l => l.projectId === project.id && l.status === "confirmed")))).catch(e => onError(errorMessage(e)));
+    api.listSessions(project.id).then(s => setSessions(s.filter(x => x.links.some(l => l.projectId === project.id && l.status === "confirmed")))).catch(e => { setFailed(true); onError(errorMessage(e)); });
   }, [project.id, onError]);
   const resume = (id: string) => api.launchClaude(project.id, id).then(() => onNotice("Claude opened in a terminal")).catch(e => onError(errorMessage(e)));
   return (
     <div className="panel">
-      <div className="panel-heading"><div><h3>Claude sessions</h3><p>{sessions === null ? "Loading…" : sessions.length ? "Most recent first" : "None linked to this project yet"}</p></div>{!!sessions?.length && <button className="link-btn" onClick={onAll}>All</button>}</div>
+      <div className="panel-heading"><div><h3>Claude sessions</h3><p>{sessions === null ? (failed ? "Could not load sessions" : "Loading…") : sessions.length ? "Most recent first" : "None linked to this project yet"}</p></div>{!!sessions?.length && <button className="link-btn" onClick={onAll}>All</button>}</div>
       {sessions?.slice(0, 5).map(s => (
         <div key={s.id} className="session-row">
           <span className="session-main"><strong>{(s.summary || s.firstPrompt || "Untitled session").slice(0, 90)}</strong><small>{s.userMessages} prompts{s.endedAt ? ` · ${timeAgo(s.endedAt)}` : ""}</small></span>
@@ -107,7 +108,7 @@ export function ProgressPanel({ project, progress, onChanged, onError }: { proje
   return (
     <div className="panel" style={{ marginTop: 12 }}>
       <div className="panel-heading"><div><h3>How progress is calculated</h3><p>Displayed {formatPercent(progress.percent)} · automatic {formatPercent(progress.automatic)}{progress.overridePercent !== null ? " · manual override active" : ""}</p></div>
-        <button className="secondary-btn tiny" onClick={() => setOpen(!open)}><SlidersHorizontal size={12} /> Configure</button></div>
+        <button className="secondary-btn tiny" aria-expanded={open} onClick={() => setOpen(!open)}><SlidersHorizontal size={12} /> Configure</button></div>
       <ul className="hint" style={{ margin: 0, paddingLeft: 16 }}>{progress.explanation.map(x => <li key={x}>{x}</li>)}</ul>
       {open && <div className="field-grid" style={{ marginTop: 12 }}>
         <label className="setting-field">Task share of automatic progress (%)<input type="number" min={0} max={100} value={tw} onChange={e => setTw(e.target.value)} placeholder="global default" /></label>

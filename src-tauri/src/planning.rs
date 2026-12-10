@@ -163,7 +163,8 @@ pub fn recommend(conn: &Connection, today: &str, available_minutes: Option<i64>,
     let status: HashMap<&str, &str> = tasks.iter().map(|t| (t.id.as_str(), t.status.as_str())).collect();
     let open_parents: HashSet<&str> = tasks.iter().filter(|t| !matches!(t.status.as_str(), "completed" | "cancelled")).filter_map(|t| t.parent_id.as_deref()).collect();
     let mut dependents: HashMap<&str, usize> = HashMap::new();
-    for t in &tasks { for d in &t.depends_on { *dependents.entry(d.as_str()).or_default() += 1; } }
+    // Only dependents that are still open can be unblocked; finished or cancelled ones must not inflate the score.
+    for t in tasks.iter().filter(|t| !matches!(t.status.as_str(), "completed" | "cancelled")) { for d in &t.depends_on { *dependents.entry(d.as_str()).or_default() += 1; } }
     let mut out: Vec<Recommendation> = tasks.iter()
         .filter(|t| matches!(t.status.as_str(), "backlog" | "ready" | "in_progress"))
         .filter(|t| !open_parents.contains(t.id.as_str()))
@@ -220,6 +221,10 @@ mod tests {
         let r = recommend(&c, "2026-11-10", None, 10).unwrap();
         assert_eq!(r.iter().map(|x| x.task.title.as_str()).collect::<Vec<_>>(), vec!["first"]);
         assert!(r[0].reasons.iter().any(|w| w.contains("unblocks 1")));
+        let again = create_task(&c, &TaskInput::new(&p.id, "third")).unwrap();
+        set_dependencies(&c, &again.id, &[a.id.clone()]).unwrap();
+        set_task_status(&c, &again.id, "cancelled").unwrap();
+        assert!(recommend(&c, "2026-11-10", None, 10).unwrap()[0].reasons.iter().any(|w| w.contains("unblocks 1 task")), "a cancelled dependent is not unblocked");
         set_task_status(&c, &a.id, "completed").unwrap();
         assert_eq!(recommend(&c, "2026-11-10", None, 10).unwrap()[0].task.title, "second");
     }

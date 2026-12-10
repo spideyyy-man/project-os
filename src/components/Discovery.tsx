@@ -70,7 +70,7 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError, onN
   return (
     <div className="page-wrap">
       <div className="page-heading">
-        <div><div className="eyebrow">AUTOMATIC + MANUAL</div><h1>Project discovery</h1><p>Approve folders to scan, then add the repositories you want, one by one or all at once. New Claude Code sessions can also register their folder (Settings → AI & agents).</p></div>
+        <div><div className="eyebrow">AUTOMATIC + MANUAL</div><h1>Project discovery</h1><p>Approve folders to scan, then add the repositories you want, one by one or all at once. New Claude Code sessions can also register their folder (Settings → Integrations).</p></div>
         <div className="discovery-badge"><FolderSearch size={16} /> Read-only scan</div>
       </div>
       <div className="scan-panel">
@@ -98,7 +98,7 @@ export function Discovery({ workspaces, activeWorkspaceId, onAdded, onError, onN
         <div className="section-row discovery-results">
           <div><h2>Discovered folders</h2><p>{visible.length} candidates · {visible.filter(c => c.alreadyTracked).length} already tracked{hidden.length ? ` · ${hidden.length} ignored` : ""}</p></div>
           {newCount > 0 && <button className="primary-btn small" disabled={adding !== null} onClick={addAll}>{adding ? `Adding ${adding.done} / ${adding.total}…` : <><ListPlus size={14} /> Add all new ({newCount})</>}</button>}
-          <label className="inline-select">Add to workspace <select value={workspaceId} onChange={e => setWorkspaceId(e.target.value)}>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+          <label className="inline-select">Add to workspace <select aria-label="Workspace for added projects" value={workspaceId} onChange={e => setWorkspaceId(e.target.value)}>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
         </div>
         {limits.map(l => <div className="unavailable" role="status" key={l}>{l}</div>)}
         {visible.length

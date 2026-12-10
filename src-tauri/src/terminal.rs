@@ -81,6 +81,14 @@ fn take_utf8(carry: &mut Vec<u8>, chunk: &[u8]) -> String {
     text
 }
 
+/// Kills a process and everything it started (a dev server's node children included).
+pub fn kill_tree(pid: Option<u32>) {
+    #[cfg(windows)]
+    if let Some(pid) = pid { let _ = crate::util::quiet_command("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status(); }
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
 impl Terminals {
     pub fn spawn(&self, app: &AppHandle, db_path: PathBuf, conn: &Connection, s: Spawn, rows: u16, cols: u16) -> R<TermInfo> {
         if !s.cwd.is_dir() { return Err(format!("Working folder does not exist: {}", s.cwd.display())); }
@@ -97,10 +105,13 @@ impl Terminals {
         let id = uuid::Uuid::new_v4().to_string();
         let info = TermInfo { id: id.clone(), project_id: s.project_id.clone(), kind: s.kind.clone(), title: s.title.clone(), cwd: s.cwd.to_string_lossy().into(),
             pid: child.process_id(), running: true, exit_code: None, started_at: crate::util::now() };
-        conn.execute("INSERT INTO terminal_log(id,project_id,kind,title,cwd,pid,started_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-            params![info.id, info.project_id, info.kind, info.title, info.cwd, info.pid, info.started_at]).map_err(|e| e.to_string())?;
-        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        // The process is already running: if the log or the pipes cannot be set up, stop it instead of leaving it unmanaged and invisible.
+        let setup = (|| -> R<_> {
+            conn.execute("INSERT INTO terminal_log(id,project_id,kind,title,cwd,pid,started_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![info.id, info.project_id, info.kind, info.title, info.cwd, info.pid, info.started_at]).map_err(|e| e.to_string())?;
+            Ok((pair.master.try_clone_reader().map_err(|e| e.to_string())?, pair.master.take_writer().map_err(|e| e.to_string())?))
+        })();
+        let (mut reader, writer) = match setup { Ok(x) => x, Err(err) => { kill_tree(info.pid); let _ = child.kill(); return Err(err); } };
         let killer = child.clone_killer();
         let out = Arc::new(Mutex::new(Output { bytes: Vec::new(), seq: 0 }));
         let shared = Arc::new(Mutex::new(info.clone()));
@@ -161,8 +172,7 @@ impl Terminals {
         self.with(id, |t| {
             let (running, pid) = { let i = t.info.lock().unwrap(); (i.running, i.pid) };
             if !running { return Ok(()); }
-            #[cfg(windows)]
-            if let Some(pid) = pid { let _ = crate::util::quiet_command("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status(); }
+            kill_tree(pid);
             let _ = t.killer.kill();
             Ok(())
         })
@@ -204,6 +214,18 @@ mod tests {
         assert!(argv(&launcher, &["%PATH%".into()]).is_err());
         let exe = std::env::temp_dir().join("x.exe");
         assert_eq!(argv(&exe, &["a&b".into()]).unwrap().1, vec!["a&b".to_string()]); // no shell involved
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kill_tree_stops_the_process_and_its_children() {
+        // cmd starts a long-running child (ping); killing only cmd would leave ping behind
+        let mut child = crate::util::quiet_command("cmd").args(["/C", "ping", "-n", "30", "127.0.0.1"]).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        kill_tree(Some(child.id()));
+        let start = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() { assert!(start.elapsed() < std::time::Duration::from_secs(5), "still running"); std::thread::sleep(std::time::Duration::from_millis(50)); }
+        kill_tree(None); // nothing to stop is not an error
     }
 
     #[test]

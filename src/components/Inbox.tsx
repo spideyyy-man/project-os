@@ -4,6 +4,7 @@ import { Check, FolderSearch, Github, RefreshCw, Search, X } from "lucide-react"
 import { api, errorMessage } from "../api";
 import type { Candidate, InboxStatus, Workspace } from "../types";
 import { timeAgo } from "../lib";
+import { useDialog } from "./ui";
 
 /** How long a scan took, from whole seconds: "under a second", "48 s", "3 min 05 s". */
 export const scanTook = (s: number) => s < 1 ? "under a second" : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
@@ -34,6 +35,7 @@ export function Inbox({ workspaces, activeWorkspaceId, onClose, onAdded, onError
   workspaces: Workspace[]; activeWorkspaceId: string | null; onClose: () => void; onAdded: () => void; onError: (s: string) => void; onNotice: (s: string) => void;
 }) {
   const [items, setItems] = useState<Candidate[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [status, setStatus] = useState<InboxStatus | null>(null);
   const [q, setQ] = useState("");
   const [showIgnored, setShowIgnored] = useState(false);
@@ -41,16 +43,13 @@ export function Inbox({ workspaces, activeWorkspaceId, onClose, onAdded, onError
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null);
   const [workspaceId, setWorkspaceId] = useState(activeWorkspaceId ?? workspaces[0]?.id ?? "");
 
-  const load = useCallback(() => Promise.all([api.inbox(), api.inboxStatus()]).then(([i, s]) => { setItems(i); setStatus(s); }).catch(e => onError(errorMessage(e))), [onError]);
+  const load = useCallback(() => Promise.all([api.inbox(), api.inboxStatus()]).then(([i, s]) => { setItems(i); setStatus(s); setLoadFailed(false); }).catch(e => { setLoadFailed(true); onError(errorMessage(e)); }), [onError]);
   useEffect(() => {
     void load();
     const un = listen("inbox-changed", () => void load());
     return () => { void un.then(f => f()); };
   }, [load]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
-  }, [onClose, busy]);
+  const dialog = useDialog<HTMLDivElement>(() => { if (!busy) onClose(); });
 
   const shown = useMemo(() => pending(items ?? [], q, showIgnored), [items, q, showIgnored]);
   const waiting = useMemo(() => pending(items ?? [], "").length, [items]);
@@ -61,6 +60,9 @@ export function Inbox({ workspaces, activeWorkspaceId, onClose, onAdded, onError
   /** Runs `act` on each chosen folder one by one; failures are listed, never skipped silently. */
   async function each(act: (c: Candidate) => Promise<unknown>, verb: string) {
     const todo = chosen, failed: string[] = [];
+    // Applying the action disables its button and may remove the focused row.
+    // Move focus to the persistent filter so Tab and Escape stay in the dialog.
+    dialog.current?.querySelector<HTMLInputElement>(".search-box input")?.focus();
     setBusy({ done: 0, total: todo.length });
     for (const [i, c] of todo.entries()) {
       try { await act(c); } catch (e) { failed.push(`${c.name}: ${errorMessage(e)}`); }
@@ -86,7 +88,7 @@ export function Inbox({ workspaces, activeWorkspaceId, onClose, onAdded, onError
 
   return (
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="modal inbox" role="dialog" aria-modal="true" aria-label="Projects inbox">
+      <div ref={dialog} className="modal inbox" role="dialog" aria-modal="true" aria-label="Projects inbox">
         <div className="modal-head">
           <div><div className="eyebrow">PROJECTS INBOX</div><h2>{waiting ? `${waiting} folder${waiting === 1 ? "" : "s"} to review` : "Nothing to review"}</h2>
             <p className="hint" style={{ margin: "6px 0 0" }}>Found by scanning {status?.drives ? "every drive" : "your approved folders"} (read-only). Tick the real projects and add them, ignore the rest.</p></div>
@@ -100,7 +102,7 @@ export function Inbox({ workspaces, activeWorkspaceId, onClose, onAdded, onError
         </div>
 
         <div className="inbox-list" role="list" aria-busy={items === null}>
-          {items === null ? <div className="panel-empty">Loading…</div>
+          {items === null ? <div className="panel-empty">{loadFailed ? <>The inbox could not be loaded. <button className="text-btn" onClick={() => void load()}>Try again</button></> : "Loading…"}</div>
             : shown.length === 0 ? <div className="panel-empty">{showIgnored ? "No ignored folders." : q ? `No folder matches “${q}”.` : status?.scanning ? "Scanning… folders appear here when the scan finishes." : "Every folder found so far is tracked or ignored."}</div>
             : shown.map(c => (
               <label key={c.path} className={`inbox-row${picked.has(c.path) ? " on" : ""}`} role="listitem">

@@ -18,6 +18,7 @@ const longDay = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString(
 const monthTitle = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
 const shiftMonth = (iso: string, n: number) => { const [y, m] = iso.split("-").map(Number); return isoOf(new Date(y, m - 1 + n, 1)); };
 
+const NONE: HistoryItem[] = [];
 type Phase = "month" | "warping" | "day" | "leaving" | "returning";
 
 /** Monthly calendar with a forward "time travel" into a day. Past days are a read-only record built only from stored data. */
@@ -25,7 +26,9 @@ export function TimeTravel({ planned, onAddEvent, onError }: { planned: CalItem[
   const today = todayISO();
   const motion = useMotionLevel();
   const [month, setMonth] = useState(today.slice(0, 8) + "01");
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+  // The records are tagged with their month, so a month whose load is pending or failed is never drawn with another month's data.
+  const [loaded, setLoaded] = useState<{ month: string; items: HistoryItem[] }>({ month: "", items: NONE });
+  const wanted = useRef("");
   const [day, setDay] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("month");
   const [origin, setOrigin] = useState("50% 50%");
@@ -35,7 +38,11 @@ export function TimeTravel({ planned, onAddEvent, onError }: { planned: CalItem[
 
   // Load the month being looked at (or the selected day's month). Today's view refreshes every minute so "so far" stays true.
   const viewMonth = day ? day.slice(0, 8) + "01" : month;
-  const load = useCallback(() => { const [a, b] = localMonthRange(viewMonth); return api.calendarHistory(a, b).then(setHistory).catch(e => onError(errorMessage(e))); }, [viewMonth, onError]);
+  const history = loaded.month === viewMonth ? loaded.items : NONE;
+  const load = useCallback(() => {
+    const [a, b] = localMonthRange(viewMonth); wanted.current = viewMonth;
+    return api.calendarHistory(a, b).then(items => { if (wanted.current === viewMonth) setLoaded({ month: viewMonth, items }); }).catch(e => onError(errorMessage(e)));
+  }, [viewMonth, onError]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (day !== today) return; const t = setInterval(() => void load(), 60000); return () => clearInterval(t); }, [day, today, load]);
 

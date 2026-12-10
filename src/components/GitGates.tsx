@@ -6,7 +6,7 @@ import { timeAgo } from "../lib";
 import { useImmersive3D } from "../scene/palette";
 import type { GateController, SceneGate, SceneInsets } from "./scenes/GitScene";
 import { matchesProject } from "../projectOrder";
-import { Empty } from "./ui";
+import { Empty, typingTarget } from "./ui";
 
 const GitScene = lazy(() => import("./scenes/GitScene"));
 /** Portal light and list dot per local state; the same soft palette as the gateway (jade = clean, amber = changes, coral = conflicts). */
@@ -75,11 +75,12 @@ export function GitGates({ repos, onOpen, onError }: { repos: Project[]; onOpen:
   const enter = (i: number) => { if (ordered[i]) control.current?.open(i); };
   const key = (e: React.KeyboardEvent) => {
     const c = control.current; if (!c) return;
+    if (typingTarget(e)) return; // the search box shares this handler: W, S, arrows, Home and End are text there
     if (["ArrowUp", "ArrowRight", "w", "W"].includes(e.key)) { e.preventDefault(); c.step(1); }
     else if (["ArrowDown", "ArrowLeft", "s", "S"].includes(e.key)) { e.preventDefault(); c.step(-1); }
     else if (e.key === "Home") { e.preventDefault(); c.goTo(0); }
     else if (e.key === "End") { e.preventDefault(); c.goTo(ordered.length - 1); }
-    else if (e.key === "Enter") { e.preventDefault(); enter(focus); }
+    else if (e.key === "Enter" && !(e.target as HTMLElement).closest("button")) { e.preventDefault(); enter(focus); } // a focused button keeps its own Enter
   };
   const matches = query.trim() ? ordered.map((p, i) => ({ p, i })).filter(({ p }) => matchesProject(p, query)) : [];
   const pick = (i: number) => { setQuery(""); if (immersive) { control.current?.goTo(i); stage.current?.focus(); } else document.getElementById(`gate-${ordered[i]?.id}`)?.scrollIntoView({ block: "center" }); };

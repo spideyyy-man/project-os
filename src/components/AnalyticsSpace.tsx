@@ -30,16 +30,20 @@ export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: {
   const [range, setRange] = useState<(typeof RANGES)[number]>(30);
   const [history, setHistory] = useState<HistoryItem[] | null>(null);
   const [summaries, setSummaries] = useState<ProjectSummary[]>([]);
+  const [failed, setFailed] = useState(false);
   const [focus, setFocus] = useState<Node | null>(null);
   const [open, setOpen] = useState<Node | null>(null);
   const [entering, setEntering] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const days = useMemo(() => lastDays(range), [range]);
+  const request = useRef(0);
   const load = useCallback(() => {
+    const id = ++request.current; // answers that arrive after a newer request are ignored
     const from = localDayRange(days[0])[0], to = localDayRange(days[days.length - 1])[1];
-    return Promise.all([api.calendarHistory(from, to), api.projectSummaries()]).then(([h, s]) => { setHistory(h); setSummaries(s); }).catch(e => onError(errorMessage(e)));
+    return Promise.all([api.calendarHistory(from, to), api.projectSummaries()]).then(([h, s]) => { if (id === request.current) { setHistory(h); setSummaries(s); setFailed(false); } }).catch(e => { if (id === request.current) { setFailed(true); onError(errorMessage(e)); } });
   }, [days, onError]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setHistory(null); void load(); }, [load]); // a new range never shows the previous range's numbers
+  const loadingText = failed ? "Recorded activity could not be loaded." : "Loading…";
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []); // no transition outlives the page
 
@@ -47,8 +51,8 @@ export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: {
   const items = useMemo(() => (history ?? []).filter(h => !h.projectName || scope.has(h.projectName)), [history, scope]);
   const series = useMemo(() => daySeries(items, days), [items, days]);
   const repos = useMemo(() => repoActivity(items, days), [items, days]);
-  const sessions = items.filter(h => h.kind === "claude").sort((a, b) => b.at - a.at);
-  const outcomes = promptOutcomes(items);
+  const sessions = useMemo(() => items.filter(h => h.kind === "claude").sort((a, b) => b.at - a.at), [items]);
+  const outcomes = useMemo(() => promptOutcomes(items), [items]);
   const ordered = summaries.filter(s => projects.some(p => p.id === s.projectId));
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
   const preview: Record<Node, string> = {
@@ -60,12 +64,12 @@ export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: {
 
   const activeProjects = ordered.filter(s => s.lastActivity && s.lastActivity >= localDayRange(days[0])[0]).length;
   const runs = outcomes.completed + outcomes.failed + outcomes.other;
-  const nodes: SceneNode[] = useMemo(() => history === null ? ORDER.map(id => ({ id, label: NODE[id].label, value: "…", caption: "Loading recorded activity" })) : [
+  const nodes: SceneNode[] = useMemo(() => history === null ? ORDER.map(id => ({ id, label: NODE[id].label, value: "…", caption: failed ? "Could not load recorded activity" : "Loading recorded activity" })) : [
     { id: "projects", label: "Projects", value: String(activeProjects), caption: `with recorded activity in ${range} days` },
     { id: "repos", label: "Repositories", value: String(sum(series.commits)), caption: `commits across ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}` },
     { id: "sessions", label: "Claude sessions", value: String(sessions.length), caption: sessions.some(s => s.ongoing) ? "one in progress now" : `in the last ${range} days` },
     { id: "insights", label: "Development insights", value: String(sum(series.tasks) + runs), caption: `${sum(series.tasks)} tasks completed · ${runs} prompt runs` },
-  ], [history, activeProjects, range, series, repos.length, sessions, runs]); // eslint-disable-line react-hooks/exhaustive-deps
+  ], [history, failed, activeProjects, range, series, repos.length, sessions, runs]); // eslint-disable-line react-hooks/exhaustive-deps
   const totals = useMemo(() => series.commits.map((c, i) => c + series.sessions[i] + series.prompts[i]), [series]);
 
   const go = (n: Node) => {
@@ -105,11 +109,11 @@ export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: {
         <h2>{NODE[open].label}</h2>
         {rangePicker}
       </div>
-      {history === null ? <p className="hint">Loading recorded activity…</p> : <>
+      {history === null ? <p className="hint" role="status">{loadingText} {failed && <button className="text-btn" onClick={() => void load()}>Try again</button>}</p> : <>
         {open === "projects" && <div className="panel">
           <table className="data-table"><thead><tr><th>Project</th><th>Last recorded activity</th><th>Branch</th><th>Claude</th><th>Progress</th></tr></thead><tbody>
             {ordered.map(s => { const p = projects.find(x => x.id === s.projectId)!; return (
-              <tr key={s.projectId} className="clickable" onClick={() => onOpenProject(s.projectId)}><td><strong>{p.name}</strong></td>
+              <tr key={s.projectId} className="clickable" onClick={() => onOpenProject(s.projectId)}><td><button className="link-btn" onClick={e => { e.stopPropagation(); onOpenProject(s.projectId); }}><strong>{p.name}</strong></button></td>
                 <td>{s.lastActivity ? <>{s.lastActivityKind} · <span className="mono">{timeAgo(s.lastActivity)}</span></> : <span className="hint">Nothing recorded</span>}</td>
                 <td className="mono">{s.branch ?? <span className="hint">—</span>}</td>
                 <td>{s.claudeActive ? <span className="chip ok">active</span> : s.claudeLast ? timeAgo(s.claudeLast) : <span className="hint">none linked</span>}</td>
@@ -160,7 +164,7 @@ export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: {
       </div></div>
       <div className="scene-hud-bottom an-hud">
         {ORDER.map(n => <button key={n} className={`an-node side-${NODE[n].side}${focus === n ? " focus" : ""}`} onFocus={() => setFocus(n)} onClick={() => go(n)}
-          aria-label={`${NODE[n].label}: ${preview[n]}`}><span className="an-icon">{NODE[n].icon}</span><span><strong>{NODE[n].label}</strong><small>{history === null ? "Loading…" : preview[n]}</small></span></button>)}
+          aria-label={`${NODE[n].label}: ${preview[n]}`}><span className="an-icon">{NODE[n].icon}</span><span><strong>{NODE[n].label}</strong><small>{history === null ? loadingText : preview[n]}</small></span></button>)}
         {focus && <button className="primary-btn" onClick={() => go(focus)}>Open {NODE[focus].label} <ArrowRight size={15} /></button>}
       </div>
     </div>
@@ -175,7 +179,7 @@ export function AnalyticsSpace({ projects, onOpenProject, onError, onNotice }: {
           <div className="an-center" aria-hidden="true"><span className="an-beacon" /><span className="an-you">You</span><span className="an-platform" /></div>
           {ORDER.map(n => <button key={n} className={`an-node side-${NODE[n].side}${focus === n ? " focus" : ""}`} onFocus={() => setFocus(n)} onClick={() => go(n)}
             aria-label={`${NODE[n].label}: ${preview[n]}`}>
-            <span className="an-icon">{NODE[n].icon}</span><strong>{NODE[n].label}</strong><small>{history === null ? "Loading…" : preview[n]}</small></button>)}
+            <span className="an-icon">{NODE[n].icon}</span><strong>{NODE[n].label}</strong><small>{history === null ? loadingText : preview[n]}</small></button>)}
         </div>
       </div>
     </div></div>

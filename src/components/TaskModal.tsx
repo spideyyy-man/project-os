@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { Milestone, Phase, Task, TaskHistory, TaskInput } from "../types";
+import { useDialog } from "./ui";
 import { TASK_STATUSES, formatDate, statusLabel, toTaskInput, validateTask } from "../lib";
 
 interface Props {
@@ -16,7 +17,8 @@ export function TaskModal({ task, tasks, phases, milestones, onClose, onSaved }:
   const [history, setHistory] = useState<TaskHistory[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  useEffect(() => { api.taskHistory(task.id).then(setHistory).catch(() => setHistory([])); }, [task.id]);
+  const dialog = useDialog<HTMLFormElement>(onClose);
+  useEffect(() => { api.taskHistory(task.id).then(setHistory).catch(() => setHistory([])); }, [task.id]); // history is optional detail
   const set = <K extends keyof TaskInput>(k: K, v: TaskInput[K]) => setForm(f => ({ ...f, [k]: v }));
   const num = (v: string) => (v === "" ? null : Number(v));
   const others = tasks.filter(t => t.id !== task.id);
@@ -40,7 +42,7 @@ export function TaskModal({ task, tasks, phases, milestones, onClose, onSaved }:
 
   return (
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <form className="modal wide" onSubmit={save} noValidate aria-label="Edit task">
+      <form ref={dialog} className="modal wide" onSubmit={save} noValidate aria-label="Edit task">
         <div className="modal-head"><div><div className="eyebrow">TASK · REFERENCE <code className="task-ref" title="Put this in a commit message to link the commit to this task">[{task.id.slice(0, 8)}]</code></div><h2>Edit task</h2></div><button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
         <label>Title<input autoFocus value={form.title} aria-invalid={!!errors.title} onChange={e => set("title", e.target.value)} />{errors.title && <span className="field-error" role="alert">{errors.title}</span>}</label>
         <label>Description<textarea rows={3} value={form.description} onChange={e => set("description", e.target.value)} /></label>
@@ -55,8 +57,8 @@ export function TaskModal({ task, tasks, phases, milestones, onClose, onSaved }:
           <label>Parent task<select value={form.parentId ?? ""} disabled={hasChildren} onChange={e => set("parentId", e.target.value || null)}><option value="">None</option>{others.filter(t => !t.parentId).map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</select></label>
         </div>
         <div className="form-row three">
-          <label>Estimate (min)<input type="number" min={0} value={form.estimateMinutes ?? ""} onChange={e => set("estimateMinutes", num(e.target.value))} />{errors.estimate && <span className="field-error">{errors.estimate}</span>}</label>
-          <label>Actual (min, recorded)<input type="number" min={0} value={form.actualMinutes ?? ""} onChange={e => set("actualMinutes", num(e.target.value))} />{errors.actual && <span className="field-error">{errors.actual}</span>}</label>
+          <label>Estimate (min)<input type="number" min={0} value={form.estimateMinutes ?? ""} onChange={e => set("estimateMinutes", num(e.target.value))} />{errors.estimate && <span className="field-error" role="alert">{errors.estimate}</span>}</label>
+          <label>Actual (min, recorded)<input type="number" min={0} value={form.actualMinutes ?? ""} onChange={e => set("actualMinutes", num(e.target.value))} />{errors.actual && <span className="field-error" role="alert">{errors.actual}</span>}</label>
           <label>Assignee / agent<input value={form.assignee ?? ""} placeholder="me, claude, …" onChange={e => set("assignee", e.target.value || null)} /></label>
         </div>
         <label>Progress weight<input type="number" min={0.1} max={100} step={0.5} value={weight} onChange={e => setWeight(e.target.value)} aria-describedby="w-hint" /><small id="w-hint" className="hint">Relative to other tasks in the same phase (default 1)</small></label>

@@ -100,8 +100,10 @@ pub fn analytics(conn: &Connection, from: &str, to: &str, project: Option<&str>)
 
     let approval_wait_minutes: Option<f64> = conn.query_row("SELECT AVG(decided_at-created_at)/60.0 FROM approval_requests WHERE decided_at IS NOT NULL AND created_at>=?1 AND created_at<?2 AND (?3 IS NULL OR project_id=?3)",
         params![fs, ts, project], |r| r.get(0)).map_err(e)?;
-    let open_tasks = conn.query_row(&format!("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled') {pf}").replace("?3", "?1"), params![project], |r| r.get(0)).map_err(e)?;
-    let overdue_tasks = conn.query_row(&format!("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled') AND due_date<?2 {}", pf.replace("?3", "?1")), params![project, unix_to_day(now())], |r| r.get(0)).map_err(e)?;
+    // Portfolio-wide counts skip archived projects (same rule as the dashboard); asking for one project always answers for it.
+    let live = "AND (?1 IS NOT NULL OR project_id IN (SELECT id FROM projects WHERE status<>'archived'))";
+    let open_tasks = conn.query_row(&format!("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled') AND (?1 IS NULL OR project_id=?1) {live}"), params![project], |r| r.get(0)).map_err(e)?;
+    let overdue_tasks = conn.query_row(&format!("SELECT COUNT(*) FROM tasks WHERE status NOT IN ('completed','cancelled') AND due_date<?2 AND (?1 IS NULL OR project_id=?1) {live}"), params![project, unix_to_day(now())], |r| r.get(0)).map_err(e)?;
     let mut s = conn.prepare("SELECT status, COUNT(*) FROM projects WHERE ?1 IS NULL OR id=?1 GROUP BY status").map_err(e)?;
     let status_counts = s.query_map([project], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e)?;
     let mut s = conn.prepare("SELECT p.id, p.name,
@@ -124,19 +126,40 @@ pub fn analytics(conn: &Connection, from: &str, to: &str, project: Option<&str>)
     Ok(Analytics { days, projects, approval_wait_minutes, open_tasks, overdue_tasks, status_counts, provenance })
 }
 
+/// Windows device names are not files: opening `CON.csv` or `NUL.json` talks to the device (the extension is ignored).
+fn is_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || ["COM", "LPT"].iter().any(|p| stem.strip_prefix(p).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")))
+}
+
+/// Writes `content` to `<dir>/<name>`, or `<dir>/<stem> (n).<ext>` when that exists. An existing file is never overwritten.
+fn export_to(dir: &std::path::Path, name: &str, content: &str) -> R<String> {
+    use std::io::Write;
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") || name.ends_with(['.', ' ']) { return Err("Invalid file name".into()); }
+    if is_reserved_name(name) { return Err("That file name is reserved by Windows; choose another".into()); }
+    if ![".csv", ".json", ".md"].iter().any(|x| name.to_ascii_lowercase().ends_with(x)) { return Err("Exports must be .csv, .json or .md files".into()); }
+    std::fs::create_dir_all(dir).map_err(e)?;
+    let dot = name.rfind('.').unwrap_or(name.len());
+    let (stem, ext) = name.split_at(dot);
+    for n in 0..1000 {
+        let file = dir.join(if n == 0 { name.to_string() } else { format!("{stem} ({n}){ext}") });
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
+            Ok(mut f) => { f.write_all(content.as_bytes()).map_err(e)?; return Ok(file.to_string_lossy().into()); }
+            Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(x) => return Err(e(x)),
+        }
+    }
+    Err("Too many exports with that name; delete some from Downloads".into())
+}
+
 /// Writes an export into the user's Downloads folder (file name only; no paths from the caller).
 pub fn write_export(name: &str, content: &str) -> R<String> {
-    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") { return Err("Invalid file name".into()); }
-    if ![".csv", ".json", ".md"].iter().any(|x| name.to_ascii_lowercase().ends_with(x)) { return Err("Exports must be .csv, .json or .md files".into()); }
     // PROJECT_OS_EXPORT_DIR lets end-to-end tests keep exports out of the real Downloads folder.
     let dir = match std::env::var_os("PROJECT_OS_EXPORT_DIR") {
         Some(d) => std::path::PathBuf::from(d),
         None => std::path::Path::new(&std::env::var("USERPROFILE").map_err(|_| "Cannot find the Downloads folder".to_string())?).join("Downloads"),
     };
-    std::fs::create_dir_all(&dir).map_err(e)?;
-    let file = dir.join(name);
-    std::fs::write(&file, content).map_err(e)?;
-    Ok(file.to_string_lossy().into())
+    export_to(&dir, name, content)
 }
 
 #[cfg(test)]
@@ -168,6 +191,34 @@ mod tests {
         let d = a.days.iter().find(|d| d.day == "2026-11-03").unwrap();
         assert_eq!((d.commits, d.terminal_sessions, d.measured_minutes), (1, 1, 30));
         assert!(analytics(&c, "2026-11-07", "2026-11-01", None).is_err());
+    }
+
+    #[test]
+    fn open_and_overdue_counts_skip_archived_projects_unless_asked_for() {
+        let c = memory();
+        let mut i = tests_input("Parked"); i.status = "archived".into();
+        let parked = create_project(&c, &i).unwrap();
+        let live = create_project(&c, &tests_input("Live")).unwrap();
+        for p in [&parked, &live] {
+            let mut t = crate::tasks::TaskInput::new(&p.id, "late"); t.due_date = Some("2020-01-01".into());
+            crate::tasks::create_task(&c, &t).unwrap();
+        }
+        let all = analytics(&c, "2026-11-01", "2026-11-02", None).unwrap();
+        assert_eq!((all.open_tasks, all.overdue_tasks), (1, 1));
+        let one = analytics(&c, "2026-11-01", "2026-11-02", Some(&parked.id)).unwrap();
+        assert_eq!((one.open_tasks, one.overdue_tasks), (1, 1));
+    }
+
+    #[test]
+    fn exports_never_overwrite_and_refuse_device_names() {
+        let dir = std::env::temp_dir().join(format!("projos-export-{}", uuid::Uuid::new_v4()));
+        let a = export_to(&dir, "report.csv", "one").unwrap();
+        let b = export_to(&dir, "report.csv", "two").unwrap();
+        assert!(a.ends_with("report.csv") && b.ends_with("report (1).csv"));
+        assert_eq!((std::fs::read_to_string(&a).unwrap(), std::fs::read_to_string(&b).unwrap()), ("one".into(), "two".into()));
+        for bad in ["CON.csv", "nul.json", "Com1.md", "lpt9.csv", "aux .csv", "report.csv."] { assert!(export_to(&dir, bad, "").is_err(), "{bad}"); }
+        assert!(export_to(&dir, "console.csv", "").is_ok() && export_to(&dir, "com10.csv", "").is_ok()); // only the exact device names
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -88,9 +88,9 @@ export function TerminalDock({ projects, contextProjectId, defaultShell, open, s
         <SquareTerminal size={13} style={{ color: "var(--text-3)" }} />
         {list.length === 0 && <span className="hint">No terminals running</span>}
         {list.map(t => { const Icon = KIND_ICON[t.kind] ?? SquareTerminal; return (
-          <button key={t.id} className={`dock-tab${t.id === current?.id ? " active" : ""}`} onClick={() => { setActive(t.id); setOpen(true); }} title={t.cwd}>
+          <button key={t.id} className={`dock-tab${t.id === current?.id ? " active" : ""}`} onClick={() => { setActive(t.id); setOpen(true); }} onKeyDown={e => { if (e.key === "Delete") { e.preventDefault(); void closeTab(t); } }} title={`${t.cwd} (Delete closes this terminal)`}>
             <span className={`dot ${t.running ? "ok" : t.exitCode ? "bad" : ""}`} /><Icon size={11} />{t.title}{name(t.projectId) ? ` · ${name(t.projectId)}` : ""}
-            <span className="x" role="button" aria-label={`Close ${t.title}`} onClick={e => { e.stopPropagation(); void closeTab(t); }}><X size={11} /></span>
+            <span className="x" role="presentation" aria-hidden="true" onClick={e => { e.stopPropagation(); void closeTab(t); }}><X size={11} /></span>
           </button>); })}
         <div className="dock-actions">
           <select aria-label="New terminal" value="" onChange={e => { if (e.target.value) void newTerm(e.target.value); }}>

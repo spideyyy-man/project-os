@@ -4,6 +4,7 @@ import { api, errorMessage } from "../api";
 import type { Debt, Decision, Health, Knowledge, KnowledgeInput, Milestone, Project, Reliability, Revision, Task } from "../types";
 import { HEALTH_LABEL, formatDate, todayISO } from "../lib";
 import { ClassBadge } from "./Engineering";
+import { useDialog } from "./ui";
 
 type OnError = (s: string) => void;
 const KINDS = ["architecture", "stack", "api", "schema", "component", "environment", "deployment", "lesson", "bug", "solution", "limitation", "note"];
@@ -15,8 +16,9 @@ export const HealthPill = ({ h }: { h: Health | null }) => h
 // ---------- Health ----------
 export function HealthTab({ project, onError }: { project: Project; onError: OnError }) {
   const [h, setH] = useState<Health | null>(null);
-  useEffect(() => { api.projectHealth(project.id, todayISO()).then(setH).catch(e => onError(errorMessage(e))); }, [project.id, onError]);
-  if (!h) return <div className="panel-empty">Calculating…</div>;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); api.projectHealth(project.id, todayISO()).then(setH).catch(e => { setFailed(true); onError(errorMessage(e)); }); }, [project.id, onError]);
+  if (!h) return <div className="panel-empty">{failed ? "Health could not be calculated." : "Calculating…"}</div>;
   return (
     <div>
       <div className="health-head"><HealthPill h={h} /><p>Each dimension starts at 100 and loses the points shown. Dimensions without data are left out, not counted as healthy; at least two are needed for a composite score. Weights can be changed in Settings.</p></div>
@@ -183,13 +185,15 @@ function DebtList({ projectId, debt, onChanged, onError }: { projectId: string; 
 export function ReportModal({ project, onClose, onError }: { project: Project; onClose: () => void; onError: OnError }) {
   const [md, setMd] = useState("");
   const [copied, setCopied] = useState(false);
-  useEffect(() => { api.projectReport(project.id, todayISO()).then(setMd).catch(e => onError(errorMessage(e))); }, [project.id, onError]);
+  const [failed, setFailed] = useState(false);
+  const dialog = useDialog<HTMLDivElement>(onClose);
+  useEffect(() => { api.projectReport(project.id, todayISO()).then(setMd).catch(e => { setFailed(true); onError(errorMessage(e)); }); }, [project.id, onError]);
   const copy = () => navigator.clipboard.writeText(md).then(() => setCopied(true)).catch(() => onError("Clipboard is not available"));
   return (
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal wide" role="dialog" aria-label="Project report">
+      <div ref={dialog} className="modal wide" role="dialog" aria-modal="true" aria-label="Project report">
         <div className="modal-head"><div><div className="eyebrow">REPORT · CONTEXT FOR A NEW SESSION</div><h2>{project.name}</h2></div><button className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
-        <pre className="report">{md || "Building report…"}</pre>
+        <pre className="report">{md || (failed ? "The report could not be built." : "Building report…")}</pre>
         <div className="modal-actions"><span className="ok-note">{copied ? "Copied as Markdown" : ""}</span><button className="primary-btn" onClick={copy} disabled={!md}><Copy size={15} /> Copy Markdown</button></div>
       </div>
     </div>

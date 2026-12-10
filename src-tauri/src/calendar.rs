@@ -31,8 +31,11 @@ pub fn valid_time(field: &str, v: &Option<String>) -> R<()> {
 
 pub fn add_block(conn: &Connection, project_id: &str, task_id: Option<String>, day: &str, start_time: &str, minutes: i64, note: &str) -> R<Block> {
     if minutes_of(start_time).is_none() { return Err("Start time must be HH:MM".into()); }
-    let s = crate::planning::add_work_session(conn, &crate::planning::WorkSessionInput { project_id: project_id.into(), task_id, kind: "planned".into(), day: day.into(), minutes, note: note.into() })?;
-    conn.execute("UPDATE work_sessions SET start_time=?1 WHERE id=?2", params![start_time, s.id]).map_err(e)?;
+    // One transaction: a failed start-time write must not leave a planned session without its time behind.
+    let tx = conn.unchecked_transaction().map_err(e)?;
+    let s = crate::planning::add_work_session(&tx, &crate::planning::WorkSessionInput { project_id: project_id.into(), task_id, kind: "planned".into(), day: day.into(), minutes, note: note.into() })?;
+    tx.execute("UPDATE work_sessions SET start_time=?1 WHERE id=?2", params![start_time, s.id]).map_err(e)?;
+    tx.commit().map_err(e)?;
     Ok(Block { id: s.id, project_id: s.project_id, task_id: s.task_id, day: s.day, start_time: Some(start_time.into()), minutes: s.minutes, kind: s.kind, note: s.note })
 }
 
@@ -104,6 +107,15 @@ mod tests {
             b(4, "2026-11-11", Some("09:00"), 60), b(5, "2026-11-10", None, 600)]);
         assert_eq!(c, vec![Conflict { day: "2026-11-10".into(), a: 1, b: 2, overlap_minutes: 30 }, Conflict { day: "2026-11-10".into(), a: 2, b: 3, overlap_minutes: 30 }]);
         assert!(conflicts(&[b(1, "d", Some("09:00"), 60), b(2, "d", Some("10:00"), 60)]).is_empty()); // touching is fine
+    }
+
+    #[test]
+    fn a_failed_block_leaves_no_half_written_session() {
+        let c = memory();
+        let p = create_project(&c, &tests_input("P")).unwrap();
+        c.execute_batch("CREATE TRIGGER fail_start BEFORE UPDATE OF start_time ON work_sessions BEGIN SELECT RAISE(ABORT,'boom'); END;").unwrap();
+        assert!(add_block(&c, &p.id, None, "2026-11-10", "09:00", 60, "").is_err());
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM work_sessions", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
     #[test]

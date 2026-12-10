@@ -8,6 +8,7 @@ import { CalendarView } from "./CalendarView";
 import { TaskModal } from "./TaskModal";
 import { ActivityTab, EvidenceTab, SessionsTab } from "./Engineering";
 import { HealthTab, KnowledgeTab, ReportModal } from "./Intel";
+import { useConfirm } from "./ui";
 
 /** Secondary views, reached from the More tab. */
 const MORE = [
@@ -29,6 +30,9 @@ interface Props {
   /** Side column of the Work tab (Claude sessions and the like). */
   workAside?: (goTab: (tab: string) => void) => React.ReactNode;
 }
+
+/** External links open in the system browser through the backend; a plain target=_blank may stay inside the WebView or do nothing. */
+const openExternal = (e: React.MouseEvent, url: string, onError: (s: string) => void) => { e.preventDefault(); api.openUrl(url).catch(err => onError(errorMessage(err))); };
 
 const Field = ({ label, value }: { label: string; value: string | null }) => <div className="field"><small>{label}</small><strong>{value || "Not set"}</strong></div>;
 
@@ -64,7 +68,8 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
     return () => { window.removeEventListener("keydown", key, true); window.removeEventListener("mouseup", mouse); };
   }, [onBack]);
   const changed = async () => { await load(); onChanged(); };
-  const run = async (fn: () => Promise<unknown>) => { try { await fn(); await changed(); } catch (e) { onError(errorMessage(e)); } };
+  /** Resolves true when the action worked; a failure is shown and resolves false so forms keep what was typed. */
+  const run = async (fn: () => Promise<unknown>) => { try { await fn(); await changed(); return true; } catch (e) { onError(errorMessage(e)); return false; } };
   const progress = data.progress;
   const today = todayISO();
   const openMilestones = data.milestones.filter(m => !m.completedAt).sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"));
@@ -124,8 +129,8 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
                   <Field label="CREATED" value={formatDate(p.createdAt)} /><Field label="LAST UPDATED" value={formatDate(p.updatedAt)} />
                 </div>
                 <div className="link-list">
-                  {p.githubUrl && <a href={p.githubUrl} target="_blank" rel="noreferrer"><Github size={15} /> Repository <ExternalLink size={13} /></a>}
-                  {p.liveUrl && <a href={p.liveUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Deployment <ExternalLink size={13} /></a>}
+                  {p.githubUrl && <a href={p.githubUrl} target="_blank" rel="noreferrer" onClick={e => openExternal(e, p.githubUrl!, onError)}><Github size={15} /> Repository <ExternalLink size={13} /></a>}
+                  {p.liveUrl && <a href={p.liveUrl} target="_blank" rel="noreferrer" onClick={e => openExternal(e, p.liveUrl!, onError)}><ExternalLink size={15} /> Deployment <ExternalLink size={13} /></a>}
                 </div>
               </div>
               {overviewExtra?.(data, load)}
@@ -146,13 +151,14 @@ export function ProjectDetail({ project: p, workspaceName, onBack, onEdit, onCha
   );
 }
 
-type Run = (fn: () => Promise<unknown>) => Promise<void>;
+type Run = (fn: () => Promise<unknown>) => Promise<boolean>;
 
 function RoadmapTab({ project, data, run, onError }: { project: Project; data: ProjectData; run: Run; onError: (s: string) => void }) {
   const [suggestion, setSuggestion] = useState<string[] | null>(null);
   const [phaseName, setPhaseName] = useState("");
   const [ms, setMs] = useState({ title: "", due: "", phase: "" });
   const today = todayISO();
+  const confirm = useConfirm();
   const pp = (id: string) => data.progress?.phases.find(x => x.phaseId === id);
 
   return (
@@ -180,10 +186,10 @@ function RoadmapTab({ project, data, run, onError }: { project: Project; data: P
                 onBlur={e => { const w = Number(e.target.value); if (w !== ph.weight) void run(() => api.updatePhase(ph.id, ph.name, w)); }} /></label>
               <button className="icon-btn" disabled={i === 0} aria-label={`Move ${ph.name} up`} onClick={() => run(() => api.movePhase(ph.id, -1))}><ArrowUp size={14} /></button>
               <button className="icon-btn" disabled={i === data.phases.length - 1} aria-label={`Move ${ph.name} down`} onClick={() => run(() => api.movePhase(ph.id, 1))}><ArrowDown size={14} /></button>
-              <button className="icon-btn" aria-label={`Remove phase ${ph.name}`} title="Removes the phase; its tasks are kept" onClick={() => { if (window.confirm(`Remove phase “${ph.name}”? Its tasks are kept.`)) void run(() => api.deletePhase(ph.id)); }}><Trash2 size={14} /></button>
+              <button className="icon-btn" aria-label={`Remove phase ${ph.name}`} title="Removes the phase; its tasks are kept" onClick={async () => { if (await confirm({ title: `Remove phase “${ph.name}”?`, body: "Its tasks are kept.", confirmLabel: "Remove phase" })) void run(() => api.deletePhase(ph.id)); }}><Trash2 size={14} /></button>
             </span>
           </div>))}
-        <form className="task-add" onSubmit={e => { e.preventDefault(); if (phaseName.trim()) void run(() => api.addPhase(project.id, phaseName)).then(() => setPhaseName("")); }}>
+        <form className="task-add" onSubmit={e => { e.preventDefault(); if (phaseName.trim()) void run(() => api.addPhase(project.id, phaseName)).then(ok => ok && setPhaseName("")); }}>
           <input value={phaseName} onChange={e => setPhaseName(e.target.value)} placeholder="Add a phase…" aria-label="New phase name" />
           <button className="secondary-btn small" type="submit"><Plus size={15} /> Add phase</button>
         </form>
@@ -202,11 +208,11 @@ function RoadmapTab({ project, data, run, onError }: { project: Project; data: P
               <span className="row-actions">
                 <label className="weight" title="Weight in milestone progress">weight<input type="number" min={0.1} max={100} step={0.5} defaultValue={m.weight} aria-label={`Weight of ${m.title}`} onBlur={e => { const w = Number(e.target.value); if (w !== m.weight) void run(() => api.setWeight("milestone", m.id, w)); }} /></label>
                 <button className="secondary-btn tiny" onClick={() => run(() => api.setMilestoneDone(m.id, !m.completedAt))}>{m.completedAt ? "Reopen" : <><Check size={13} /> Confirm complete</>}</button>
-                <button className="icon-btn" aria-label={`Delete milestone ${m.title}`} onClick={() => { if (window.confirm(`Delete milestone “${m.title}”? Linked tasks are kept.`)) void run(() => api.deleteMilestone(m.id)); }}><Trash2 size={14} /></button>
+                <button className="icon-btn" aria-label={`Delete milestone ${m.title}`} onClick={async () => { if (await confirm({ title: `Delete milestone “${m.title}”?`, body: "Linked tasks are kept.", confirmLabel: "Delete milestone" })) void run(() => api.deleteMilestone(m.id)); }}><Trash2 size={14} /></button>
               </span>
             </div>);
         })}
-        <form className="task-add" onSubmit={e => { e.preventDefault(); if (ms.title.trim()) void run(() => api.addMilestone(project.id, ms.title, ms.due || null, ms.phase || null)).then(() => setMs({ title: "", due: "", phase: "" })); }}>
+        <form className="task-add" onSubmit={e => { e.preventDefault(); if (ms.title.trim()) void run(() => api.addMilestone(project.id, ms.title, ms.due || null, ms.phase || null)).then(ok => ok && setMs({ title: "", due: "", phase: "" })); }}>
           <input value={ms.title} onChange={e => setMs({ ...ms, title: e.target.value })} placeholder="Add a milestone…" aria-label="New milestone title" />
           <select value={ms.phase} onChange={e => setMs({ ...ms, phase: e.target.value })} aria-label="Milestone phase"><option value="">No phase</option>{data.phases.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
           <input type="date" value={ms.due} onChange={e => setMs({ ...ms, due: e.target.value })} aria-label="Milestone due date" />
@@ -235,16 +241,16 @@ function TasksTab({ project, data, run, onChanged }: { project: Project; data: P
     const found = validateTask(input);
     if (found.title) { setError(found.title); return; }
     setError("");
-    await run(() => api.createTask(input));
-    setTitle(""); setDue("");
+    if (await run(() => api.createTask(input))) { setTitle(""); setDue(""); }
   }
   const setStatus = (t: Task, s: TaskStatus) => run(() => api.setTaskStatus(t.id, s));
   const groups: { id: string | null; name: string }[] = [...phases.map(p => ({ id: p.id, name: p.name })), { id: null, name: "Unphased" }];
 
-  const TaskRow = ({ t, sub }: { t: Task; sub?: boolean }) => {
+  // A plain function, not a component: a component defined here would remount every row (and drop focus) on each render.
+  const taskRow = (t: Task, sub?: boolean) => {
     const waiting = unmet(t);
     return (
-      <div className={`task-row${sub ? " sub" : ""}${t.status === "completed" || t.status === "cancelled" ? " done" : ""}`}>
+      <div key={t.id} className={`task-row${sub ? " sub" : ""}${t.status === "completed" || t.status === "cancelled" ? " done" : ""}`}>
         <input type="checkbox" aria-label={`Mark "${t.title}" complete`} checked={t.status === "completed"} onChange={e => setStatus(t, e.target.checked ? "completed" : "in_progress")} />
         <div className="task-main">
           <button className="link-btn" onClick={() => setEditing(t)}>{t.title}</button>
@@ -285,7 +291,7 @@ function TasksTab({ project, data, run, onChanged }: { project: Project; data: P
           <div className="panel phase-panel" key={g.id ?? "none"}>
             <div className="panel-heading"><div><h3>{g.name}</h3><p>{pp && pp.eligible ? `${pp.completed}/${pp.eligible} complete · ${formatPercent(pp.percent)}` : "No eligible tasks"}</p></div></div>
             {gt.length === 0 && <div className="panel-empty">No tasks in this phase.</div>}
-            {gt.map(t => <div key={t.id}><TaskRow t={t} />{tasks.filter(c => c.parentId === t.id).map(c => <TaskRow key={c.id} t={c} sub />)}</div>)}
+            {gt.map(t => <div key={t.id}>{taskRow(t)}{tasks.filter(c => c.parentId === t.id).map(c => taskRow(c, true))}</div>)}
           </div>
         );
       })}

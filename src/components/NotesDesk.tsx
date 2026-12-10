@@ -5,7 +5,13 @@ import type { Note, NoteInput } from "../types";
 import { formatDate } from "../lib";
 import { autoPlace, categoryClass, clampToDesk, DESK_CATEGORIES, NOTE_W, noteSaver, noteSize } from "../deskLayout";
 import { Markdown, saveLabel, useAutosave } from "./TasksNotes";
-import { useConfirm } from "./ui";
+import { useConfirm, useDialog } from "./ui";
+
+/** The open note: keeps Tab inside and gives focus back to the note that was opened. Escape is handled by the backdrop, which saves first. */
+function Sheet({ className, children }: { className: string; children: React.ReactNode }) {
+  const ref = useDialog<HTMLDivElement>();
+  return <div ref={ref} className={className} role="dialog" aria-modal="true" aria-label="Note">{children}</div>;
+}
 
 type Draft = NoteInput & { id: string | null };
 let handledIntent = 0; // module-level: survives the desk unmounting when another tab is shown
@@ -25,7 +31,12 @@ export function NotesDesk({ intent, onError }: { intent: number; onError: (s: st
   const confirm = useConfirm();
 
   const load = useCallback(() => api.listNotes(q, archived).then(setNotes).catch(e => onError(errorMessage(e))), [q, archived, onError]);
-  useEffect(() => { const t = setTimeout(() => void load(), 150); return () => clearTimeout(t); }, [load]);
+  // Typing in the search box: only the newest query's answer may replace the list.
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => { api.listNotes(q, archived).then(n => { if (live) setNotes(n); }).catch(e => { if (live) onError(errorMessage(e)); }); }, 150);
+    return () => { live = false; clearTimeout(t); };
+  }, [q, archived, onError]);
   useEffect(() => {
     const el = desk.current; if (!el) return;
     const ro = new ResizeObserver(() => setDeskW(el.clientWidth)); ro.observe(el); return () => ro.disconnect();
@@ -39,7 +50,7 @@ export function NotesDesk({ intent, onError }: { intent: number; onError: (s: st
     const saved = await saver.save(c); // a new note gets its id from the first save
     if (!c.id) setCur(x => (x && !x.id ? { ...x, id: saved.id } : x));
     void load();
-  }, !!cur, cur?.id ?? (cur ? "new" : ""));
+  }, !!cur, cur?.id ?? (cur ? "new" : ""), e => onError(errorMessage(e)));
 
   // Closing never loses typing: an edit still waiting for the autosave delay is saved first, and a save already
   // running is waited for. If that save fails the sheet stays open.
@@ -112,7 +123,7 @@ export function NotesDesk({ intent, onError }: { intent: number; onError: (s: st
       </div>
 
       {cur && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) void close(); }} onKeyDown={e => { if (e.key === "Escape") void close(); }}>
-        <div className={`desk-sheet ${categoryClass(cur.folder)}`} role="dialog" aria-modal="true" aria-label="Note">
+        <Sheet className={`desk-sheet ${categoryClass(cur.folder)}`}>
           <div className="btn-row">
             <input className="title" style={{ flex: 1 }} value={cur.title} onChange={e => setCur({ ...cur, title: e.target.value })} placeholder="Untitled note" aria-label="Note title" autoFocus={!cur.id} />
             <span className="save-state" aria-live="polite">{saveLabel[state]}</span>
@@ -129,7 +140,7 @@ export function NotesDesk({ intent, onError }: { intent: number; onError: (s: st
           </div>
           {preview ? <div className="desk-read"><Markdown text={cur.body || "*Empty note*"} /></div>
             : <textarea value={cur.body} onChange={e => setCur({ ...cur, body: e.target.value })} placeholder={"Markdown supported: # heading, **bold**, *italic*, `code`, - lists, [links](https://…)"} aria-label="Note body" autoFocus={!!cur.id} />}
-        </div>
+        </Sheet>
       </div>}
     </div>
   );

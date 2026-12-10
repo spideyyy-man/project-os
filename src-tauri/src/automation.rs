@@ -245,7 +245,9 @@ pub fn decide(conn: &Connection, approval_id: i64, approve: bool, note: &str) ->
     };
     if exec.status != expected { return Err(format!("Execution is {}, not {expected}", exec.status)); }
     let tx = conn.unchecked_transaction().map_err(e)?;
-    tx.execute("UPDATE approval_requests SET status=?1, note=?2, decided_at=?3 WHERE id=?4", params![if approve { "approved" } else { "rejected" }, note.trim(), now(), approval_id]).map_err(e)?;
+    // Only the first of two simultaneous decisions (two clicks, or the app and another process) may start the run.
+    let changed = tx.execute("UPDATE approval_requests SET status=?1, note=?2, decided_at=?3 WHERE id=?4 AND status='pending'", params![if approve { "approved" } else { "rejected" }, note.trim(), now(), approval_id]).map_err(e)?;
+    if changed == 0 { return Err("This request was already decided".into()); }
     tx.execute("UPDATE job_executions SET status=?1, ended_at=CASE WHEN ?1 IN ('completed','rejected') THEN COALESCE(ended_at, ?2) ELSE ended_at END WHERE id=?3", params![next, now(), exec_id]).map_err(e)?;
     audit(&tx, "user", if approve { "approval.approve" } else { "approval.reject" }, &format!("execution #{exec_id}"), &format!("{kind}{}", if note.trim().is_empty() { String::new() } else { format!(": {}", note.trim()) }))?;
     tx.commit().map_err(e)?;
@@ -277,11 +279,16 @@ pub fn retry(conn: &Connection, exec_id: i64) -> R<(Execution, bool)> {
 
 /// After a crash or reboot: runs still marked executing whose process is gone are marked failed, not left hanging.
 pub fn recover_interrupted(conn: &Connection) -> R<usize> {
-    let rows: Vec<(i64, Option<i64>, i64)> = conn.prepare("SELECT id,pid,created_at FROM job_executions WHERE status='executing'").map_err(e)?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e)?;
+    // `since` = the later of the request and its approval: an approved run has not been started yet when it is that recent.
+    let rows: Vec<(i64, Option<i64>, i64, Option<i64>)> = conn.prepare("SELECT x.id, x.pid, MAX(x.created_at, COALESCE((SELECT MAX(a.decided_at) FROM approval_requests a WHERE a.execution_id=x.id), 0)), x.started_at
+            FROM job_executions x WHERE x.status='executing'").map_err(e)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e)?;
     let mut n = 0;
-    for (id, pid, created) in rows {
-        if pid.is_some_and(pid_alive) || (pid.is_none() && now() - created < 120) { continue; }
+    for (id, pid, since, started) in rows {
+        // Past the runner's own time limit nothing is still supervising the run, whatever the pid says: after a reboot the pid
+        // may belong to an unrelated process, and a run orphaned by quitting the app would otherwise block its project forever.
+        let overdue = started.is_some_and(|s| now() - s > TIMEOUT.as_secs() as i64 + 300);
+        if !overdue && (pid.is_some_and(pid_alive) || (pid.is_none() && now() - since < 120)) { continue; }
         conn.execute("UPDATE job_executions SET status='failed', error='Interrupted: Project OS or the computer stopped before the run finished', ended_at=?1 WHERE id=?2", params![now(), id]).map_err(e)?;
         audit(conn, "system", "job.recovered", &format!("execution #{id}"), "marked failed after interruption")?;
         n += 1;
@@ -302,7 +309,10 @@ pub fn invocation(conn: &Connection, prompt: &str, mode: &str, project_id: &str,
         None => crate::claude::resolve_claude().ok_or("Could not find claude on PATH; set its full path in Settings")?,
     };
     let mut env = Vec::new();
-    if let Some(dir) = get_setting(conn, "automation.claude_config_dir")?.filter(|s| !s.trim().is_empty()) { env.push(("CLAUDE_CONFIG_DIR".into(), dir)); }
+    // Same folder the terminal launcher uses; without `claude.dir` a headless run would look for the session in the scheduler's default folder.
+    let mut cfg = None;
+    for key in ["automation.claude_config_dir", "claude.dir"] { if cfg.is_none() { cfg = get_setting(conn, key)?.filter(|s| !s.trim().is_empty()); } }
+    if let Some(dir) = cfg { env.push(("CLAUDE_CONFIG_DIR".into(), dir.trim().to_string())); }
     let mut args: Vec<String> = ["-p", "--permission-mode", mode, "--setting-sources", "user", "--strict-mcp-config"].map(String::from).to_vec();
     if let Some(sid) = session {
         // Resume mode: the session must still exist on disk, otherwise the run fails instead of silently starting fresh.
@@ -340,10 +350,12 @@ pub fn run_process(conn: &Connection, exec_id: i64, inv: &Invocation, timeout: D
     if let (Some(text), Some(mut pipe)) = (inv.stdin.clone(), child.stdin.take()) {
         std::thread::spawn(move || { let _ = pipe.write_all(text.as_bytes()); }); // dropping the pipe closes stdin
     }
-    let mut out_pipe = child.stdout.take().unwrap();
-    let mut err_pipe = child.stderr.take().unwrap();
-    let out_t = std::thread::spawn(move || { let mut s = String::new(); let _ = out_pipe.read_to_string(&mut s); s });
-    let err_t = std::thread::spawn(move || { let mut s = String::new(); let _ = err_pipe.read_to_string(&mut s); s });
+    let out_pipe = child.stdout.take().unwrap();
+    let err_pipe = child.stderr.take().unwrap();
+    // Bytes, then lossy text: read_to_string would stop at the first invalid UTF-8 byte, lose the output and leave the pipe undrained.
+    let drain = |mut p: Box<dyn Read + Send>| std::thread::spawn(move || { let mut v = Vec::new(); let _ = p.read_to_end(&mut v); String::from_utf8_lossy(&v).into_owned() });
+    let out_t = drain(Box::new(out_pipe));
+    let err_t = drain(Box::new(err_pipe));
     let start = Instant::now();
     let mut ticks = 0u32;
     let code = loop {
@@ -390,7 +402,8 @@ fn finish(conn: &Connection, exec_id: i64, job: &Job, code: Option<i64>, out: St
 }
 
 // ---------- Windows Task Scheduler ----------
-fn xml_escape(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;") }
+/// Control characters are not allowed in XML 1.0 at all (even escaped), so Task Scheduler would refuse the whole task.
+fn xml_escape(s: &str) -> String { s.chars().filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r')).collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;") }
 
 pub fn os_task_name(job_id: &str) -> String { format!("ProjectOS\\job-{job_id}") }
 
@@ -453,7 +466,10 @@ pub fn unregister_os_task(conn: &Connection, job_id: &str) -> R<()> {
     let name = os_task_name(job_id);
     let out = quiet_command("schtasks").args(["/Delete", "/TN", &name, "/F"]).output().map_err(|x| format!("Task Scheduler is unavailable: {x}"))?;
     let err = String::from_utf8_lossy(&out.stderr);
-    if !out.status.success() && !err.contains("cannot find") && !err.contains("does not exist") { return Err(format!("Could not remove the scheduled task: {}", err.trim())); }
+    // "Not found" is judged by asking Task Scheduler (/Query), not by matching its English message, which differs per Windows language.
+    if !out.status.success() && quiet_command("schtasks").args(["/Query", "/TN", &name]).output().map(|q| q.status.success()).unwrap_or(true) {
+        return Err(format!("Could not remove the scheduled task: {}", err.trim()));
+    }
     conn.execute("UPDATE scheduled_jobs SET os_task=NULL, updated_at=?1 WHERE id=?2", params![now(), job_id]).map_err(e)?;
     Ok(())
 }
@@ -480,6 +496,14 @@ pub fn occurrences(job: &Job, from: &str, to: &str) -> Vec<String> {
 
 /// Runs an `executing` execution to completion; setup problems (e.g. the folder vanished) are recorded as a failed run.
 pub fn start_blocking(conn: &Connection, exec_id: i64) -> R<Execution> {
+    let r = start_inner(conn, exec_id);
+    if let Err(err) = &r { // a setup error must not leave the run "executing": it would block the project until the next restart
+        let _ = conn.execute("UPDATE job_executions SET status='failed', error=?1, ended_at=?2 WHERE id=?3 AND status='executing'", params![format!("Could not run: {err}"), now(), exec_id]);
+    }
+    r
+}
+
+fn start_inner(conn: &Connection, exec_id: i64) -> R<Execution> {
     let x = get_execution(conn, exec_id)?;
     let job = get_job(conn, &x.job_id)?;
     let (prompt, mode): (String, String) = conn.query_row("SELECT prompt, permission_mode FROM job_executions WHERE id=?1", [exec_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?;
@@ -516,7 +540,10 @@ pub fn active_job_conflict(conn: &Connection, project_id: &str, except_job: &str
 pub fn resolve_session(conn: &Connection, job: &Job) -> R<Option<String>> {
     let exists = |id: &str| -> R<Option<i64>> {
         let row: Option<(String, i64)> = conn.query_row("SELECT file_path, file_mtime FROM claude_sessions WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(e)?;
-        Ok(row.filter(|(f, _)| Path::new(f).is_file()).map(|(_, m)| m))
+        // The transcript's own modified time, not the copy from the last discovery: a headless run may start with the app closed,
+        // when the stored value is old and a session someone is typing in right now would look idle.
+        let on_disk = |f: &str| std::fs::metadata(f).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+        Ok(row.filter(|(f, _)| Path::new(f).is_file()).map(|(f, m)| on_disk(&f).unwrap_or(m)))
     };
     if let Some(sid) = job.session_id.as_deref() { if exists(sid)?.is_some() { return Ok(Some(sid.to_string())); } }
     let mut s = conn.prepare("SELECT c.id FROM claude_sessions c JOIN session_project_links k ON k.session_id=c.id AND k.status='confirmed'
@@ -568,6 +595,7 @@ fn get_execution_mode(conn: &Connection, exec_id: i64) -> R<Option<String>> {
 /// Headless entry used by Task Scheduler: `project-os.exe --run-job <id>`.
 pub fn run_headless(db_path: &Path, job_id: &str) -> R<String> {
     let conn = crate::db::open(db_path).map_err(e)?;
+    recover_interrupted(&conn)?; // the app may not have been started since a crash; a stuck run would refuse this one
     let (x, start) = request_run(&conn, job_id, "schedule", 1)?;
     if !start { return Ok(format!("Execution #{} is waiting for approval", x.id)); }
     let job = get_job(&conn, job_id)?;
@@ -827,6 +855,7 @@ mod scheduler_v3 {
         let mk = |id: &str, age: i64| {
             let f = dir.join(format!("{id}.jsonl"));
             std::fs::write(&f, "{}").unwrap();
+            touch(&f, age);
             c.execute("INSERT INTO claude_sessions(id,file_path,file_mtime,ended_at,discovered_at) VALUES(?1,?2,?3,?3,0)", params![id, f.to_string_lossy(), now() - age]).unwrap();
             c.execute("INSERT INTO session_project_links(session_id,project_id,status,method) VALUES(?1,?2,'confirmed','folder')", params![id, a]).unwrap();
         };
@@ -839,6 +868,89 @@ mod scheduler_v3 {
         assert_eq!(resolve_session(&c, &job).unwrap().as_deref(), Some("00000000-0000-4000-8000-000000000002")); // explicit choice wins
         job.session_id = Some("00000000-0000-4000-8000-000000000009".into()); // chosen session no longer exists: fall back
         assert_eq!(resolve_session(&c, &job).unwrap().as_deref(), Some("00000000-0000-4000-8000-000000000001"));
+    }
+
+    /// Sets a file's modified time to `age` seconds ago (session activity is read from the transcript file itself).
+    fn touch(f: &std::path::Path, age: i64) {
+        let at = std::time::SystemTime::now() - Duration::from_secs(age as u64);
+        std::fs::OpenOptions::new().write(true).open(f).unwrap().set_modified(at).unwrap();
+    }
+
+    #[test]
+    fn a_session_written_to_right_now_is_in_use_even_if_the_stored_time_is_old() {
+        let c = memory();
+        let (a, dir) = project(&c, "A");
+        let f = dir.join("s.jsonl");
+        std::fs::write(&f, "{}").unwrap(); // just written: someone is using it
+        let id = "00000000-0000-4000-8000-000000000007";
+        c.execute("INSERT INTO claude_sessions(id,file_path,file_mtime,ended_at,discovered_at) VALUES(?1,?2,?3,?3,0)", params![id, f.to_string_lossy(), now() - 7200]).unwrap();
+        c.execute("INSERT INTO session_project_links(session_id,project_id,status,method) VALUES(?1,?2,'confirmed','folder')", params![id, a]).unwrap();
+        let job = get_job(&c, &create_job(&c, &input(&a, "j")).unwrap().id).unwrap();
+        assert_eq!(resolve_session(&c, &job).unwrap(), None, "the file was modified seconds ago, whatever discovery stored");
+        touch(&f, 3600);
+        assert_eq!(resolve_session(&c, &job).unwrap().as_deref(), Some(id));
+    }
+
+    #[test]
+    fn stuck_runs_are_recovered_and_headless_runs_recover_first() {
+        let c = memory();
+        let (a, _) = project(&c, "A");
+        let j = create_job(&c, &input(&a, "j")).unwrap();
+        // a live pid (this test process) that has been "executing" past the time limit is a recycled or orphaned pid
+        c.execute("INSERT INTO job_executions(job_id,status,trigger,pid,started_at,created_at) VALUES(?1,'executing','manual',?2,?3,?3)", params![j.id, std::process::id() as i64, now() - 60]).unwrap();
+        assert_eq!(recover_interrupted(&c).unwrap(), 0, "alive and within the limit: left alone");
+        c.execute("UPDATE job_executions SET started_at=?1, created_at=?1", [now() - (TIMEOUT.as_secs() as i64 + 600)]).unwrap();
+        assert_eq!(recover_interrupted(&c).unwrap(), 1);
+        assert!(request_run(&c, &j.id, "manual", 1).is_ok(), "the project is free again");
+        c.execute("UPDATE job_executions SET status='failed'", []).unwrap();
+        // an approved run that has not started yet (old request, fresh approval, no pid) is not "interrupted"
+        c.execute("INSERT INTO job_executions(job_id,status,trigger,created_at) VALUES(?1,'executing','manual',?2)", params![j.id, now() - 7200]).unwrap();
+        let x = c.last_insert_rowid();
+        c.execute("INSERT INTO approval_requests(kind,execution_id,project_id,summary,status,created_at,decided_at) VALUES('run_job',?1,?2,'s','approved',?3,?4)", params![x, a, now() - 7200, now() - 5]).unwrap();
+        assert_eq!(recover_interrupted(&c).unwrap(), 0);
+        // a headless run first clears what a crash left behind, then is refused by policy here (nothing is launched)
+        let path = std::env::temp_dir().join(format!("projos-headless-{}.sqlite", uuid::Uuid::new_v4()));
+        c.execute("UPDATE job_executions SET status='failed'", []).unwrap();
+        c.execute("INSERT INTO job_executions(job_id,status,trigger,pid,created_at) VALUES(?1,'executing','manual',999999,0)", [&j.id]).unwrap();
+        crate::projects::set_setting(&c, "automation.permission", "read_only").unwrap();
+        c.execute("UPDATE scheduled_jobs SET status='scheduled'", []).unwrap(); // scheduled runs of other states are skipped before the policy is checked
+        c.execute("VACUUM INTO ?1", [path.to_string_lossy()]).unwrap();
+        assert!(run_headless(&path, &j.id).unwrap_err().contains("read-only"));
+        let after = crate::db::open(&path).unwrap();
+        let stuck: i64 = after.query_row("SELECT COUNT(*) FROM job_executions WHERE status='executing'", [], |r| r.get(0)).unwrap();
+        assert_eq!(stuck, 0);
+    }
+
+    #[test]
+    fn setup_errors_do_not_leave_a_run_executing_and_non_utf8_output_is_kept() {
+        let c = memory();
+        let (a, dir) = project(&c, "A");
+        let j = create_job(&c, &input(&a, "j")).unwrap();
+        crate::projects::set_setting(&c, "automation.permission", "execute_low_risk").unwrap();
+        let (x, _) = request_run(&c, &j.id, "manual", 1).unwrap();
+        c.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+        c.execute("DELETE FROM scheduled_jobs WHERE id=?1", [&j.id]).unwrap();
+        assert!(start_blocking(&c, x.id).is_err());
+        assert_eq!(get_execution(&c, x.id).unwrap().status, "failed");
+        c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        // output that is not valid UTF-8 is not lost (and the pipe keeps draining)
+        let j2 = create_job(&c, &input(&a, "j2")).unwrap();
+        let (y, _) = request_run(&c, &j2.id, "manual", 1).unwrap();
+        let bytes = Invocation { program: "powershell".into(), args: vec!["-NoProfile".into(), "-Command".into(), "[Console]::OpenStandardOutput().Write([byte[]](255,65,66),0,3)".into()], env: vec![], cwd: dir.clone(), stdin: None };
+        assert!(run_process(&c, y.id, &bytes, Duration::from_secs(30)).unwrap().output.contains("AB"));
+        // headless runs look in the folder discovery uses, unless the automation folder is set
+        crate::projects::set_setting(&c, "automation.claude_path", "claude-test").unwrap();
+        crate::projects::set_setting(&c, "claude.dir", "D:/claude-home").unwrap();
+        assert_eq!(invocation(&c, "p", "plan", &a, None).unwrap().env, vec![("CLAUDE_CONFIG_DIR".to_string(), "D:/claude-home".to_string())]);
+        crate::projects::set_setting(&c, "automation.claude_config_dir", "D:/job-home").unwrap();
+        assert_eq!(invocation(&c, "p", "plan", &a, None).unwrap().env[0].1, "D:/job-home");
+        assert!(!xml_escape("a\u{7}b\u{1b}c&").contains(['\u{7}', '\u{1b}']) && xml_escape("a\u{7}b&") == "ab&amp;");
+    }
+
+    #[test]
+    fn removing_a_task_that_is_not_registered_is_not_an_error() {
+        let c = memory();
+        assert!(unregister_os_task(&c, &uuid::Uuid::new_v4().to_string()).is_ok());
     }
 
     #[test]

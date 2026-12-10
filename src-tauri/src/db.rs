@@ -1,4 +1,4 @@
-﻿//! SQLite open + versioned migrations (PRAGMA user_version).
+//! SQLite open + versioned migrations (PRAGMA user_version).
 use rusqlite::Connection;
 
 /// Migration v1 is the original scaffold schema, kept verbatim so existing databases upgrade in place.
@@ -324,13 +324,32 @@ CREATE TABLE inbox_candidates (
 );
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
+/// Indexes for lookups that scanned whole tables: date-range reads of the calendar/analytics, the one-running-prompt trigger,
+/// foreign-key children that are searched on every delete (phase, milestone, knowledge item, execution).
+const V13: &str = "
+CREATE INDEX IF NOT EXISTS idx_events_time ON project_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_terminal_started ON terminal_log(started_at);
+CREATE INDEX IF NOT EXISTS idx_claude_started ON claude_sessions(started_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_day ON work_sessions(day);
+CREATE INDEX IF NOT EXISTS idx_exec_status ON job_executions(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
+CREATE INDEX IF NOT EXISTS idx_tasks_phase ON tasks(phase_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_milestone ON tasks(milestone_id);
+CREATE INDEX IF NOT EXISTS idx_revisions_item ON knowledge_revisions(item_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_exec ON approval_requests(execution_id);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, include_str!("palace_worlds.sql"), include_str!("palace_registry.sql"), include_str!("palace_workforce.sql"), include_str!("palace_work.sql"), include_str!("palace_policy.sql"), include_str!("palace_local.sql"), include_str!("palace_skills.sql"),include_str!("company.sql")];
 /// The schema version this build migrates to.
 pub fn schema_version() -> i64 { MIGRATIONS.len() as i64 }
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let current = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    // An older build must not run against a newer schema: it would read and write tables it does not understand.
+    if current > MIGRATIONS.len() {
+        return Err(rusqlite::Error::ToSqlConversionFailure(format!("This database was created by a newer version of Project OS (schema v{current}; this build supports v{}). Update the app. The database was not changed.", MIGRATIONS.len()).into()));
+    }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
         // Each migration is atomic: schema change and version bump commit together.
         let tx = conn.transaction()?;
@@ -406,6 +425,22 @@ pub fn memory() -> Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v14_worlds_get_a_baseline_without_claiming_host_projects() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..14] { conn.execute_batch(sql).unwrap(); }
+        conn.execute_batch("PRAGMA user_version=14;
+            INSERT INTO palace_worlds(id,name,description,created_at) VALUES('legacy','Studio','Original','2026-01-01');
+            INSERT INTO projects(id,name,created_at,updated_at) VALUES('p','Existing',1,1);").unwrap();
+        migrate(&mut conn).unwrap();
+        let entry: (String,String,i64) = conn.query_row("SELECT description,recorded_at,revision FROM palace_world_revisions
+            WHERE world_id='legacy'", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(entry,("Original".into(),"2026-01-01".into(),1));
+        assert_eq!(conn.query_row("SELECT count(*) FROM projects",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM palace_world_projects",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert!(!conn.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+    }
 
     #[test]
     fn upgrading_a_v2_database_keeps_user_data_and_writes_a_snapshot() {
@@ -491,6 +526,34 @@ mod tests {
         assert!(restore(&mut c, &dir, "../db.sqlite").is_err());
         assert_eq!(restore(&mut c, &dir, "C:db.sqlite").unwrap_err(), "Invalid backup name");
         assert_eq!(list_backups(&dir).len(), 2); // the original + the pre-restore safety copy
+    }
+
+    #[test]
+    fn a_database_from_a_newer_build_is_refused_untouched() {
+        let mut c = memory();
+        c.execute_batch(&format!("PRAGMA user_version={};", schema_version() + 1)).unwrap();
+        let err = migrate(&mut c).unwrap_err().to_string();
+        assert!(err.contains("newer version"), "{err}");
+        assert_eq!(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), schema_version() + 1);
+    }
+
+    #[test]
+    fn v13_indexes_serve_range_and_status_lookups() {
+        let c = memory();
+        let plan = |sql: &str| -> String {
+            let mut s = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            s.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+        for (sql, index) in [
+            ("SELECT * FROM project_events WHERE created_at >= 1 AND created_at < 2", "idx_events_time"),
+            ("SELECT * FROM terminal_log WHERE started_at >= 1 AND started_at < 2", "idx_terminal_started"),
+            ("SELECT * FROM claude_sessions WHERE started_at >= 1 AND started_at < 2", "idx_claude_started"),
+            ("SELECT * FROM work_sessions WHERE day BETWEEN 'a' AND 'b'", "idx_sessions_day"),
+            ("SELECT * FROM job_executions WHERE status IN ('executing','pending_approval')", "idx_exec_status"),
+            ("SELECT * FROM tasks WHERE due_date < 'x'", "idx_tasks_due"),
+            ("SELECT * FROM tasks WHERE phase_id = 'x'", "idx_tasks_phase"),
+            ("SELECT * FROM knowledge_revisions WHERE item_id = 'x'", "idx_revisions_item"),
+        ] { let p = plan(sql); assert!(p.contains(index), "{sql} -> {p}"); }
     }
 
     #[test]

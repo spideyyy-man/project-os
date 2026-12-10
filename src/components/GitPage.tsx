@@ -107,13 +107,16 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!sel) { setDiff(""); return; }
-    api.gitDiff(project.id, sel.path, sel.staged).then(setDiff).catch(e => setDiff(String(errorMessage(e))));
+    let live = true; // choosing another file quickly must not show the earlier file's diff
+    api.gitDiff(project.id, sel.path, sel.staged).then(d => { if (live) setDiff(d); }).catch(e => { if (live) setDiff(errorMessage(e)); });
+    return () => { live = false; };
   }, [sel, project.id, status]);
 
+  /** Resolves true only when Git reported success, so forms (commit message, branch name) keep their text after a failure. */
   const op = async (label: string, fn: () => Promise<OpResult>, ok: string) => {
     setBusy(label); setOut(null);
-    try { const r = await fn(); setOut(r); if (r.ok) onNotice(ok); await load(); }
-    catch (e) { onError(errorMessage(e)); } finally { setBusy(""); }
+    try { const r = await fn(); setOut(r); if (r.ok) onNotice(ok); await load(); return r.ok; }
+    catch (e) { onError(errorMessage(e)); return false; } finally { setBusy(""); }
   };
 
   const switchTo = async (name: string) => {
@@ -122,7 +125,7 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
       await op("checkout", () => api.gitCheckout(project.id, name), `Switched to ${name}`);
   };
 
-  if (unavailable) return <Empty icon={<GitBranch size={20} />} title="Git is not available for this project" body={unavailable} />;
+  if (unavailable) return <Empty icon={<GitBranch size={20} />} title="Git is not available for this project" body={unavailable}><button className="secondary-btn small" onClick={() => void load()}><RefreshCw size={13} /> Try again</button></Empty>;
   if (!status) return <Skeleton rows={5} />;
   const staged = status.files.filter(f => f.index !== " " && f.index !== "?");
   const unstaged = status.files.filter(f => f.worktree !== " " || f.index === "?");
@@ -130,7 +133,7 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
   const local = branches.filter(b => !b.remote);
   const fileList = (files: typeof status.files, isStaged: boolean) => files.map(f => (
     <div key={`${isStaged}-${f.path}`} className={`file-row${sel?.path === f.path && sel.staged === isStaged ? " active" : ""}`} role="button" tabIndex={0}
-      onClick={() => setSel({ path: f.path, staged: isStaged })} onKeyDown={e => e.key === "Enter" && (e.currentTarget as HTMLElement).click()}>
+      onClick={() => setSel({ path: f.path, staged: isStaged })} onKeyDown={e => { if (e.target === e.currentTarget && e.key === "Enter") e.currentTarget.click(); }}>
       <span className={`st st-${statusChar(f, isStaged)}`}>{statusChar(f, isStaged)}</span><span className="path" title={f.path}>{f.path}</span>
       <button className="act" aria-label={isStaged ? `Unstage ${f.path}` : `Stage ${f.path}`} onClick={e => { e.stopPropagation(); void op("stage", () => (isStaged ? api.gitUnstage : api.gitStage)(project.id, [f.path]), isStaged ? "Unstaged" : "Staged"); }}>{isStaged ? <Minus size={10} /> : <Plus size={10} />}</button>
     </div>));
@@ -170,7 +173,7 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
           {staged.length ? fileList(staged, true) : <div className="panel-empty">Nothing staged.</div>}
           <div className="panel-heading" style={{ marginTop: 14 }}><div><h3>Changes ({unstaged.length})</h3></div>{unstaged.length > 0 && <button className="text-btn" onClick={() => void op("stage", () => api.gitStage(project.id, unstaged.map(f => f.path)), "Staged all")}>Stage all</button>}</div>
           {unstaged.length ? fileList(unstaged, false) : <div className="panel-empty">Working tree clean.</div>}
-          <form className="stack-form" style={{ marginTop: 14 }} onSubmit={e => { e.preventDefault(); void op("commit", () => api.gitCommit(project.id, msg), "Committed").then(() => setMsg("")); }}>
+          <form className="stack-form" style={{ marginTop: 14 }} onSubmit={e => { e.preventDefault(); void op("commit", () => api.gitCommit(project.id, msg), "Committed").then(ok => ok && setMsg("")); }}>
             <textarea rows={3} value={msg} onChange={e => setMsg(e.target.value)} placeholder="Commit message" aria-label="Commit message" />
             <button className="primary-btn tiny" type="submit" disabled={!staged.length || !msg.trim() || !!busy}><GitCommit size={13} /> Commit {staged.length} file(s)</button>
             <p className="hint">Your repository's own Git hooks run as usual. Discarding changes is intentionally not offered here.</p>
@@ -194,7 +197,7 @@ export function GitPanel({ project, onError, onNotice }: { project: Project; onE
               <button className="secondary-btn tiny" onClick={async () => { if (await confirm({ title: `Merge ${b.name} into ${status.branch}?`, body: "Creates a merge commit if needed. If there are conflicts you can resolve them or abort the merge.", confirmLabel: "Merge" })) void op("merge", () => api.gitMerge(project.id, b.name), "Merged"); }}><GitMerge size={12} /> Merge</button>
               {!b.remote && <button className="secondary-btn tiny" aria-label={`Delete branch ${b.name}`} onClick={async () => { if (await confirm({ title: `Delete branch ${b.name}?`, body: "Git deletes it only if it is fully merged. An unmerged branch is refused, so no commits can be lost.", confirmLabel: "Delete branch" })) void op("delete", () => api.gitDeleteBranch(project.id, b.name), `Deleted ${b.name}`); }}><Trash2 size={12} /> Delete</button>}
             </span>}</div>)}
-          <form className="task-add" style={{ marginTop: 12 }} onSubmit={e => { e.preventDefault(); void op("branch", () => api.gitCreateBranch(project.id, newBranch.trim(), true), `Created ${newBranch}`).then(() => setNewBranch("")); }}>
+          <form className="task-add" style={{ marginTop: 12 }} onSubmit={e => { e.preventDefault(); void op("branch", () => api.gitCreateBranch(project.id, newBranch.trim(), true), `Created ${newBranch}`).then(ok => ok && setNewBranch("")); }}>
             <input value={newBranch} onChange={e => setNewBranch(e.target.value)} placeholder="new-branch-name" aria-label="New branch name" />
             <button className="secondary-btn tiny" type="submit" disabled={!newBranch.trim()}><Plus size={12} /> Create & switch</button>
           </form>
